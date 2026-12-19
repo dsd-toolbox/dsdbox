@@ -4,6 +4,7 @@
 %global debug_package %{nil}
 %global __strip /bin/true
 %global appid org.dsdtoolbox.DsdToolbox
+%{!?_metainfodir: %global _metainfodir %{_datadir}/metainfo}
 # The release's version (0.1.0-beta.1); Version has ~ for - (0.1.0~beta.1).
 %global upstream_version @UPSTREAM@
 
