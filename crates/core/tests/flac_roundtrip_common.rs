@@ -6,6 +6,8 @@
 //! place that names the encoder, so another encoder (for example a pure-Rust one) is re-checked against
 //! exactly the same corpus, oracle and fuzz property by changing it alone.
 
+#![allow(dead_code)]
+
 use dsdbox_core::engine::flac::{encode_pcm, Container};
 use dsdbox_core::Tags;
 use std::path::Path;
@@ -53,21 +55,78 @@ pub fn decode(path: &Path) -> Result<(u32, u32, usize, Vec<i32>), String> {
     Ok((bits, rate, ch, out))
 }
 
+/// Decodes with the reference decoder (`flac -d`), the authority on what a stream holds. None when the `flac`
+/// command is not installed.
+pub fn decode_reference(path: &Path, bits: u32) -> Option<Result<Vec<i32>, String>> {
+    let o = std::process::Command::new("flac")
+        .args(["-d", "-s", "-c", "--force-raw-format", "--endian=little", "--sign=signed"])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !o.status.success() {
+        return Some(Err(format!("flac -d failed: {}", String::from_utf8_lossy(&o.stderr))));
+    }
+    let w = (bits / 8) as usize;
+    Some(Ok(o
+        .stdout
+        .chunks_exact(w)
+        .map(|c| {
+            if w == 2 {
+                i32::from(i16::from_le_bytes([c[0], c[1]]))
+            } else {
+                i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8
+            }
+        })
+        .collect()))
+}
+
+fn same(got: &[i32], samples: &[i32], who: &str) -> Result<(), String> {
+    if got != samples {
+        let i = got.iter().zip(samples).position(|(a, b)| a != b);
+        return Err(format!(
+            "{who}: samples differ (len {} vs {}, first at {:?})",
+            got.len(),
+            samples.len(),
+            i
+        ));
+    }
+    Ok(())
+}
+
 pub fn roundtrip(path: &Path, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
     roundtrip_in(path, false, rate, bits, ch, samples)
 }
 
+/// Encode, then require both decoders to return the input: symphonia (what dsdbox itself reads with) and `flac -d`.
 pub fn roundtrip_in(path: &Path, ogg: bool, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
     encode_under_test(path, ogg, rate, bits, ch, samples)?;
     let (b, r, c, got) = decode(path)?;
     if (r, b, c) != (rate, bits, usize::from(ch)) {
         return Err(format!("stream parameters {:?}", (r, b, c)));
     }
-    if got != samples {
-        let i = got.iter().zip(samples).position(|(a, b)| a != b);
-        return Err(format!("samples differ (len {} vs {}, first at {:?})", got.len(), samples.len(), i));
+    same(&got, samples, "symphonia")?;
+    if let Some(reference) = decode_reference(path, bits) {
+        same(&reference?, samples, "flac -d")?;
     }
     Ok(())
+}
+
+/// Encode, then require the reference decoder to return the input (symphonia if `flac` is not installed). This is
+/// the fuzz oracle: symphonia 0.6.1 loses sync in a stream whose verbatim frame holds many look-alike frame
+/// headers (found by the fuzzer: 233 frames of mono 24-bit noise; `flac -t` accepts it), which is the decoder's
+/// limit, not the encoder's, so random input must not be judged by it.
+pub fn roundtrip_reference(path: &Path, ogg: bool, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
+    encode_under_test(path, ogg, rate, bits, ch, samples)?;
+    match decode_reference(path, bits) {
+        Some(reference) => same(&reference?, samples, "flac -d"),
+        None => {
+            let (b, r, c, got) = decode(path)?;
+            if (r, b, c) != (rate, bits, usize::from(ch)) {
+                return Err(format!("stream parameters {:?}", (r, b, c)));
+            }
+            same(&got, samples, "symphonia")
+        }
+    }
 }
 
 /// The fuzz and smoke-test entry: parameters and samples from raw bytes.
@@ -98,7 +157,7 @@ pub fn from_bytes(data: &[u8], dir: &Path) {
     let ogg = data[0] & 0x80 != 0;
     let path = dir.join(if ogg { "f.oga" } else { "f.flac" });
     let _ = std::fs::remove_file(&path);
-    if let Err(e) = roundtrip_in(&path, ogg, rate, bits, ch, &samples) {
+    if let Err(e) = roundtrip_reference(&path, ogg, rate, bits, ch, &samples) {
         panic!(
             "{} round trip failed at {rate} Hz {bits}-bit {ch} ch, {} frames: {e}",
             if ogg { "Ogg FLAC" } else { "FLAC" },
