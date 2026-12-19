@@ -20,11 +20,18 @@ Source0:        %{url}/archive/v%{upstream_version}/%{name}-%{upstream_version}.
 # cargo vendor --locked --versioned-dirs, of Source0's Cargo.lock
 Source1:        %{name}-%{upstream_version}-vendor.tar.xz
 
-# The GUI needs WebKitGTK 4.1 (not in RHEL 9, which has 4.0 only, nor RHEL 10, which has no WebKitGTK).
+# The GUI needs WebKitGTK 4.1, which RHEL 9 and CentOS Stream 9 lack (4.0 on libsoup 2 only) and RHEL 10 and
+# CentOS Stream 10 lack (no WebKitGTK). On RHEL and CentOS Stream the package is the terminal app only.
+%if 0%{?rhel}
+%global with_gui 0
+%else
+%global with_gui 1
+%endif
 ExclusiveArch:  x86_64 aarch64
 BuildRequires:  cargo >= 1.94
 BuildRequires:  rust >= 1.94
 BuildRequires:  gcc
+%if %{with_gui}
 BuildRequires:  pkgconfig(webkit2gtk-4.1)
 BuildRequires:  pkgconfig(javascriptcoregtk-4.1)
 BuildRequires:  pkgconfig(libsoup-3.0)
@@ -42,6 +49,7 @@ Requires:       gtk3
 %endif
 Requires:       dsd-toolbox-tui = %{version}-%{release}
 Requires:       hicolor-icon-theme
+%endif
 
 %description
 DSD Toolbox is one application for working with DSD audio: measure files,
@@ -70,27 +78,37 @@ offline = true
 CFG
 
 %build
+%if %{with_gui}
 cargo build --release --offline --locked -p dsd-toolbox-tauri -p dsd-toolbox-tui
+%else
+cargo build --release --offline --locked -p dsd-toolbox-tui
+%endif
 
 %install
-install -Dpm 0755 target/release/dsd-toolbox-tauri %{buildroot}%{_bindir}/dsd-toolbox-tauri
 install -Dpm 0755 target/release/dsd-toolbox-tui %{buildroot}%{_bindir}/dsd-toolbox-tui
+%if %{with_gui}
+install -Dpm 0755 target/release/dsd-toolbox-tauri %{buildroot}%{_bindir}/dsd-toolbox-tauri
 install -Dpm 0644 packaging/data/%{appid}.desktop %{buildroot}%{_datadir}/applications/%{appid}.desktop
 mkdir -p %{buildroot}%{_datadir}/icons
 cp -r packaging/data/icons/hicolor %{buildroot}%{_datadir}/icons/
 install -Dpm 0644 packaging/data/%{appid}.metainfo.xml %{buildroot}%{_metainfodir}/%{appid}.metainfo.xml
+%endif
 
 %check
+%if %{with_gui}
 desktop-file-validate %{buildroot}%{_datadir}/applications/%{appid}.desktop
 appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{appid}.metainfo.xml
+%endif
 target/release/dsd-toolbox-tui --version
 
+%if %{with_gui}
 %files
 %license LICENSE
 %{_bindir}/dsd-toolbox-tauri
 %{_datadir}/applications/%{appid}.desktop
 %{_datadir}/icons/hicolor/*/apps/%{appid}.*
 %{_metainfodir}/%{appid}.metainfo.xml
+%endif
 
 %files tui
 %license LICENSE
