@@ -45,6 +45,14 @@ pub fn encode(
             data: data.clone(),
         });
     }
+    // flac-codec 1.3.3 writes an invalid stream (the reference decoder loses sync, symphonia reads wrong
+    // samples) when a block of exactly 8 frames uses Rice partition order above 0; found by the fuzz job.
+    // Only a stream whose last block is that short is affected, so only it gives up the higher orders.
+    if total_frames % BLOCK_FRAMES as u64 == 8 {
+        options = options
+            .max_partition_order(0)
+            .map_err(|e| EngineError::failed(format!("FLAC encoding failed: {e}")))?;
+    }
     let total = total_frames.checked_mul(u64::from(channels)).filter(|t| *t > 0);
     let mut w = FlacSampleWriter::create(path, options, rate, bits, channels, total).map_err(fail)?;
     let mut buf = Vec::new();
