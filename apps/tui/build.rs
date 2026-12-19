@@ -11,8 +11,14 @@ mod args;
 fn main() -> std::io::Result<()> {
     println!("cargo:rerun-if-changed=src/cli/args.rs");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
-    // OUT_DIR is <target>/<profile>/build/<crate>-<hash>/out
-    let profile_dir = out.ancestors().nth(3).map(Path::to_path_buf).unwrap_or_else(|| out.clone());
+    // OUT_DIR is <target>/<profile>/build/<crate>-<hash>/out (newer cargo: build/<crate>/<hash>/out):
+    // the profile folder is the parent of the `build` folder.
+    let profile_dir = out
+        .ancestors()
+        .find(|a| a.file_name().is_some_and(|n| n == "build"))
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| out.clone());
     let share = profile_dir.join("dsdbox-extras").join("share");
     let mut cmd = args::Cli::command();
     cmd.build();
@@ -22,7 +28,7 @@ fn main() -> std::io::Result<()> {
     let mut page = Vec::new();
     clap_mangen::Man::new(cmd.clone()).render(&mut page)?;
     std::fs::write(man.join("dsdbox.1"), &page)?;
-    for sub in cmd.get_subcommands().filter(|s| !s.is_hide_set()) {
+    for sub in cmd.get_subcommands().filter(|s| !s.is_hide_set() && s.get_name() != "help") {
         let name: &'static str = Box::leak(format!("dsdbox-{}", sub.get_name()).into_boxed_str());
         let mut p = Vec::new();
         clap_mangen::Man::new(sub.clone().name(name).bin_name(name)).render(&mut p)?;
@@ -37,7 +43,11 @@ fn main() -> std::io::Result<()> {
     ] {
         let d = share.join(dir);
         std::fs::create_dir_all(&d)?;
-        generate_to(shell, &mut cmd.clone(), "dsdbox", &d)?;
+        let file = generate_to(shell, &mut cmd.clone(), "dsdbox", &d)?;
+        // bash loads completions/<command>, with no extension
+        if shell == Shell::Bash {
+            std::fs::rename(&file, d.join("dsdbox"))?;
+        }
     }
     std::fs::write(out.join("dsdbox.1"), &page)?;
     Ok(())
