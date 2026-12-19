@@ -72,7 +72,7 @@ uploads each installer with a SHA256SUMS file. Install it and lint it:
 
 `github/release.yml` also builds the Linux packages on GitHub's runner, creates the release, signs and publishes the apt
 repository (`apt-repo.sh`, key fingerprint in `apt-signing-key.fpr`, secret `APT_SIGNING_KEY` of the environment `release`)
-and COPR builds `rpm/dsd-toolbox-copr.spec` through `.copr/Makefile`. User commands: `docs/install.md`.
+and COPR builds the release from source (`rpm/dsd-toolbox-src.spec`, vendored crates, offline) through `.copr/Makefile` and `rpm/make-srpm.sh`. User commands: `docs/install.md`.
 
 Local equivalent on a Mac or Windows machine, from `apps/tauri/src-tauri`:
 

@@ -9,8 +9,8 @@
 #   - dsd-toolbox-<version>-aarch64-macos.dmg (built on GitHub's macOS runner, unsigned until the Apple Developer ID is added);
 #   - SHA256SUMS of all of them and a build provenance attestation.
 # Outside the release: the apt repository (job apt-publish, branch gh-pages, signed with the environment "release" secret
-# APT_SIGNING_KEY, fingerprint pinned in packaging/apt-signing-key.fpr) and COPR (a webhook builds .copr/Makefile from the tag;
-# it waits for the release's tarball). A run by hand (workflow_dispatch) or on a pull request builds everything and publishes nothing.
+# APT_SIGNING_KEY, fingerprint pinned in packaging/apt-signing-key.fpr) and COPR (a webhook builds the tag from source through .copr/Makefile;
+# it needs nothing from this workflow). A run by hand (workflow_dispatch) or on a pull request builds everything and publishes nothing.
 name: release
 on:
   push:

@@ -14,7 +14,10 @@ On macOS use `shasum -a 256 -c SHA256SUMS 2>/dev/null | grep OK`.
 
 ## Fedora: COPR (updates through dnf)
 
-Fedora 44 and 45, x86_64. The COPR package repackages the release's Linux archive.
+Fedora 44, 45 and rawhide, and openSUSE Tumbleweed, on x86_64 (aarch64 where COPR builds it). COPR builds the package from the
+release's source on each tag, so every release arrives through `dnf` without a separate step. RHEL 9 and 10, Alma, Rocky and
+CentOS Stream are not in the list: their repositories have no WebKitGTK 4.1, which the app needs (RHEL 9 has 4.0 only, RHEL 10
+and CentOS Stream 10 have none). Use the `.rpm` file or the Flatpak there.
 
 ```sh
 sudo dnf copr enable aclater/dsd-toolbox-app
