@@ -1,5 +1,5 @@
 //! Progress events: what a copy reports to its caller. Serialises to one JSON object per
-//! event (`"event"` names the kind), which is the `--progress-json` stream of the CLI.
+//! event (`"event"` names the kind), which is the `dsdbox copy --json` stream of the CLI.
 
 use serde::Serialize;
 

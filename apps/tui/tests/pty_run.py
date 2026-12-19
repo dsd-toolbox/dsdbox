@@ -35,7 +35,7 @@ def app_pid(pane):
     while todo:
         p = todo.pop()
         try:
-            if open(f"/proc/{p}/comm").read().strip() == "dsd-toolbox-tui":
+            if open(f"/proc/{p}/comm").read().strip() == "dsdbox":
                 return p
         except OSError:
             continue

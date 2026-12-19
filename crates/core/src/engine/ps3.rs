@@ -1,10 +1,10 @@
-//! Copy a disc from a PS3 running SACD Ripper, with the `dsd-toolbox-sacd` crate (pure Rust).
+//! Copy a disc from a PS3 running SACD Ripper, with the `dsdbox-sacd` crate (pure Rust).
 //! The [`Ps3Backend`] trait stays as the seam for tests and other clients.
 
 use super::disc;
 use super::{Ctx, EngineError, EngineOutput};
 use crate::model::{DiscInfo, Ps3Spec, ToolStatus};
-use dsd_toolbox_sacd::Ps3Source;
+use dsdbox_sacd::Ps3Source;
 use std::time::Duration;
 
 pub trait Ps3Backend: Send + Sync {
@@ -24,7 +24,7 @@ impl Ps3Backend for SacdPs3 {
         ToolStatus {
             installed: true,
             path: String::new(),
-            version: format!("dsd-toolbox-sacd {}", env!("CARGO_PKG_VERSION")),
+            version: format!("dsdbox-sacd {}", env!("CARGO_PKG_VERSION")),
             problem: String::new(),
         }
     }

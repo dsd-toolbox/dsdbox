@@ -197,7 +197,7 @@ impl Default for Options {
             portable_names: false,
             id3_version: 3,
             dry_run: false,
-            encoder: format!("dsd-toolbox-sacd {}", env!("CARGO_PKG_VERSION")),
+            encoder: format!("dsdbox-sacd {}", env!("CARGO_PKG_VERSION")),
             workdir: None,
             exact: false,
             seek_min_gap: None,

@@ -1,0 +1,152 @@
+//! The `dsdbox` command line, run as a process: subcommands, the settings folder, the disc commands.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn dsdbox(args: &[&str]) -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_dsdbox"));
+    c.args(args);
+    c
+}
+
+fn text(o: &[u8]) -> String {
+    String::from_utf8_lossy(o).into_owned()
+}
+
+fn testdata(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata").join(name)
+}
+
+fn run(c: &mut Command) -> Output {
+    c.output().expect("run dsdbox")
+}
+
+#[test]
+fn help_lists_the_subcommands() {
+    let o = run(&mut dsdbox(&["--help"]));
+    assert!(o.status.success());
+    let t = text(&o.stdout);
+    for s in ["copy", "upsample", "convert", "measure", "info", "settings"] {
+        assert!(t.contains(s), "--help lacks {s}: {t}");
+    }
+    assert!(!t.contains("ps3sim"), "the developer command is hidden");
+}
+
+#[test]
+fn version_names_the_command() {
+    let o = run(&mut dsdbox(&["--version"]));
+    assert!(text(&o.stdout).starts_with("dsdbox "));
+}
+
+#[test]
+fn settings_path_is_in_the_dsdbox_folder() {
+    let t = tempfile::tempdir().unwrap();
+    let o = run(dsdbox(&["settings", "path"]).env("XDG_CONFIG_HOME", t.path()));
+    assert!(o.status.success());
+    assert_eq!(text(&o.stdout).trim(), t.path().join("dsdbox/settings.toml").display().to_string());
+}
+
+#[test]
+fn settings_show_and_reset() {
+    let t = tempfile::tempdir().unwrap();
+    let show = |t: &Path| run(dsdbox(&["settings", "show"]).env("XDG_CONFIG_HOME", t));
+    assert!(text(&show(t.path()).stdout).contains("no settings file"));
+    std::fs::create_dir_all(t.path().join("dsdbox")).unwrap();
+    std::fs::write(t.path().join("dsdbox/settings.toml"), "x = 1\n").unwrap();
+    assert_eq!(text(&show(t.path()).stdout), "x = 1\n");
+    let o = run(dsdbox(&["settings", "reset"]).env("XDG_CONFIG_HOME", t.path()));
+    assert!(o.status.success());
+    assert!(!t.path().join("dsdbox/settings.toml").exists());
+    assert!(text(&show(t.path()).stdout).contains("no settings file"));
+}
+
+#[test]
+fn info_prints_the_disc_and_json() {
+    let iso = testdata("full-text.iso");
+    let o = run(&mut dsdbox(&["info", iso.to_str().unwrap()]));
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(text(&o.stdout).contains("Area"), "{}", text(&o.stdout));
+    let o = run(&mut dsdbox(&["info", "--json", iso.to_str().unwrap()]));
+    assert!(o.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).expect("JSON");
+    assert!(v.get("disc").is_some());
+}
+
+#[test]
+fn info_of_a_missing_image_fails() {
+    let o = run(&mut dsdbox(&["info", "/nonexistent/disc.iso"]));
+    assert_eq!(o.status.code(), Some(1));
+}
+
+#[test]
+fn copy_dry_run_plans_files_without_writing() {
+    let iso = testdata("full-text.iso");
+    let out = tempfile::tempdir().unwrap();
+    let o = run(&mut dsdbox(&[
+        "copy",
+        "--dry-run",
+        "--no-musicbrainz",
+        "-o",
+        out.path().to_str().unwrap(),
+        iso.to_str().unwrap(),
+    ]));
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(text(&o.stdout).contains(".dsf"), "{}", text(&o.stdout));
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn copy_accepts_multi_as_the_multichannel_area() {
+    let o = run(&mut dsdbox(&["copy", "--area", "nonsense", "x.iso"]));
+    assert_eq!(o.status.code(), Some(2));
+    assert!(text(&o.stderr).contains("--area is stereo, multichannel (multi) or both"));
+}
+
+#[test]
+fn convert_writes_one_flac() {
+    let out = tempfile::tempdir().unwrap();
+    let src = testdata("test-stereo-dsd64-1khz.dsf");
+    let o = run(&mut dsdbox(&[
+        "convert",
+        "--to",
+        "flac",
+        "--bits",
+        "24",
+        "-o",
+        out.path().to_str().unwrap(),
+        src.to_str().unwrap(),
+    ]));
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let files: Vec<_> = std::fs::read_dir(out.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(files[0].to_string_lossy().ends_with(".flac"));
+}
+
+#[test]
+fn convert_rejects_alac_at_24_bits() {
+    let o = run(&mut dsdbox(&["convert", "--to", "alac", "--bits", "24", "x.dsf"]));
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn upsample_rejects_an_unknown_rate() {
+    let o = run(&mut dsdbox(&["upsample", "--rate", "100", "x.dsf"]));
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn measure_prints_json_results() {
+    let out = tempfile::tempdir().unwrap();
+    let src = testdata("test-stereo-dsd64-1khz.dsf");
+    let o = run(&mut dsdbox(&[
+        "measure",
+        "--json",
+        "-o",
+        out.path().to_str().unwrap(),
+        src.to_str().unwrap(),
+    ]));
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let first = text(&o.stdout).lines().next().unwrap().to_string();
+    let v: serde_json::Value = serde_json::from_str(&first).expect("JSON");
+    assert_eq!(v["outcome"], "done");
+}

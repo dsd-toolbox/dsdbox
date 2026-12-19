@@ -1,5 +1,6 @@
-//! DSD Toolbox terminal app. GPL-3.0-or-later.
+//! dsdbox terminal app. GPL-3.0-or-later.
 mod app;
+mod cli;
 mod core_engine;
 mod engine;
 mod fsbrowse;
@@ -9,12 +10,13 @@ mod snapshot;
 mod ui;
 
 use app::App;
+use cli::args::Cli;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind};
 use ratatui::crossterm::execute;
 use std::time::{Duration, Instant};
 
 pub fn default_out() -> String {
-    dsd_toolbox_core::default_output_dir().display().to_string()
+    dsdbox_core::default_output_dir().display().to_string()
 }
 
 /// True when the locale does not promise UTF-8 (LC_ALL, then LC_CTYPE, then LANG; none set means C).
@@ -33,9 +35,21 @@ pub fn locale_is_ascii() -> bool {
 pub fn build_app(engine: Box<dyn engine::Engine>, files: &[String], ascii: bool) -> App {
     let color = std::env::var_os("NO_COLOR").map(|v| v.is_empty()).unwrap_or(true);
     let mut m = model::Model::new(engine, default_out());
+    let mut iso = None;
     for p in files {
+        if p.to_lowercase().ends_with(".iso") {
+            iso = Some(p);
+            continue;
+        }
         let _ = m.convert.add(p);
         let _ = m.upsample.add(p);
+    }
+    // A disc image opens Copy a disc, loaded.
+    if let Some(p) = iso {
+        m.page = model::Page::Disc;
+        m.disc.ps3 = false;
+        m.disc.iso = p.clone();
+        m.connect();
     }
     App::new(m, color, ascii)
 }
@@ -48,29 +62,11 @@ pub fn make_engine(demo: bool) -> Box<dyn engine::Engine> {
     }
 }
 
-/// DSD Toolbox terminal app. Press ? inside for keys; NO_COLOR is respected.
-#[derive(clap::Parser)]
-#[command(name = "dsd-toolbox-tui", version)]
-struct Cli {
-    /// Draw with plain ASCII (also automatic when the locale is not UTF-8)
-    #[arg(long)]
-    ascii: bool,
-    /// Simulate all work with timers instead of using the core
-    #[arg(long)]
-    demo: bool,
-    /// Output folder (default ~/Music/DSD Toolbox)
-    #[arg(long, value_name = "DIR")]
-    out: Option<String>,
-    /// Render every page to text files and exit (no terminal needed)
-    #[arg(long, value_name = "DIR")]
-    dump: Option<String>,
-    /// DSF or DFF files to add
-    #[arg(value_name = "FILE.dsf|FILE.dff")]
-    files: Vec<String>,
-}
-
 fn main() -> std::io::Result<()> {
     let cli = <Cli as clap::Parser>::parse();
+    if let Some(cmd) = cli.cmd {
+        std::process::exit(cli::run(cmd));
+    }
     let (dump, out, args, ascii_flag, demo) = (cli.dump, cli.out, cli.files, cli.ascii, cli.demo);
     let ascii = ascii_flag || locale_is_ascii();
     if let Some(dir) = dump {

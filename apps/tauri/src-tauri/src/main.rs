@@ -1,7 +1,7 @@
-// DSD Toolbox desktop app. GPL-3.0-or-later. A thin shell over dsd-toolbox-core.
+// dsdbox desktop app. GPL-3.0-or-later. A thin shell over dsdbox-core.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use dsd_toolbox_core::{Core, DiscInfo, Event, ExistingCheck, Job, JobId, JobResult, JobSpec, MeasureStatus, Ps3Status};
+use dsdbox_core::{Core, DiscInfo, Event, ExistingCheck, Job, JobId, JobResult, JobSpec, MeasureStatus, Ps3Status};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -65,7 +65,7 @@ fn demo_files() -> Vec<String> {
 
 #[tauri::command]
 fn default_output() -> String {
-    dsd_toolbox_core::default_output_dir().to_string_lossy().into_owned()
+    dsdbox_core::default_output_dir().to_string_lossy().into_owned()
 }
 
 #[tauri::command]
@@ -304,7 +304,7 @@ fn main() {
                 let out = MenuItemBuilder::with_id("out", "Choose output folder…")
                     .accelerator("CmdOrCtrl+Shift+O")
                     .build(app)?;
-                let about = MenuItemBuilder::with_id("about", "About DSD Toolbox").build(app)?;
+                let about = MenuItemBuilder::with_id("about", "About dsdbox").build(app)?;
                 let file = SubmenuBuilder::new(app, "File").item(&add).item(&out).separator().quit().build()?;
                 let help = SubmenuBuilder::new(app, "Help").item(&about).build()?;
                 let menu = MenuBuilder::new(app).items(&[&file, &help]).build()?;
@@ -346,7 +346,7 @@ fn main() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("error while running DSD Toolbox");
+        .expect("error while running dsdbox");
 }
 
 #[cfg(test)]

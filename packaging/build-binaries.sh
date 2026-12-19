@@ -14,6 +14,6 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends build-essential pkg-config curl ca-certificates \
   libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev librsvg2-dev libssl-dev >/dev/null
 command -v cargo >/dev/null || curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null
-cargo build --release --locked -p dsd-toolbox-tauri -p dsd-toolbox-tui
+cargo build --release --locked -p dsdbox-gui -p dsdbox
 '
 "$here/stage.sh" "$cache/target/release"

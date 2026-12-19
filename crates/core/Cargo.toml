@@ -1,17 +1,17 @@
 [package]
-name = "dsd-toolbox-core"
+name = "dsdbox-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Shell-independent engine of the DSD Toolbox app: convert, upsample, copy a disc, measure"
+description = "Shell-independent engine of the dsdbox app: convert, upsample, copy a disc, measure"
 
 [lib]
-name = "dsd_toolbox_core"
+name = "dsdbox_core"
 
 [dependencies]
 dsd2pcm = "0.2.1"
 dsd-upsample = "=0.2.0"
-dsd-toolbox-sacd = { path = "../sacd" }
+dsdbox-sacd = { path = "../sacd" }
 # dsd-measure is vendored (temporary until it is published): see vendor/VENDORED.md.
 dsd-measure = { path = "../../vendor/dsd-measure" }
 serde_json.workspace = true

@@ -1,9 +1,9 @@
 //! The Python tests of the protocol (tests/test_remote.py) ported: client against the Rust
 //! simulator, hostile servers, resume, pace limits, cancellation.
 
-use dsd_toolbox_sacd::ps3::codec::{encode_message, Field};
-use dsd_toolbox_sacd::ps3::sim::{SimOptions, Simulator};
-use dsd_toolbox_sacd::ps3::{
+use dsdbox_sacd::ps3::codec::{encode_message, Field};
+use dsdbox_sacd::ps3::sim::{SimOptions, Simulator};
+use dsdbox_sacd::ps3::{
     fetch, needed_ranges, parse_address, Area, CancelToken, Client, Disc, FetchOptions, Options, RemoteError, Stage, MAX_BLOCK,
     MAX_DISC_SECTORS, REQ_READ, RESP_READ,
 };

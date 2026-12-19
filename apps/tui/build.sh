@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build in a Fedora 45 container limited to 3 CPUs and 6 GB. Run from anywhere.
-#   ./build.sh        glibc build  -> ~/.cache/dsdtb-tui-target/release/dsd-toolbox-tui
-#   ./build.sh musl   static build -> ~/.cache/dsdtb-tui-target/x86_64-unknown-linux-musl/release/dsd-toolbox-tui
+#   ./build.sh        glibc build  -> ~/.cache/dsdtb-tui-target/release/dsdbox
+#   ./build.sh musl   static build -> ~/.cache/dsdtb-tui-target/x86_64-unknown-linux-musl/release/dsdbox
 #   ./build.sh test   cargo test in the container
 # Images: see container/Containerfile (glibc) and container/Containerfile.musl (static).
 set -e
@@ -23,7 +23,7 @@ run1() {
     -v "$PWD":/ws:z -v "$HOME/.cache/dsdtb-cargo":/root/.cargo/registry:z -w /ws "$img" "$@"
 }
 case "$1" in
-  musl) run dsdtui-musl cargo build --release -p dsd-toolbox-tui --target x86_64-unknown-linux-musl ;;
-  test) run dsdtui-build cargo test -p dsd-toolbox-tui ;;
-  *) run dsdtui-build cargo build --release -p dsd-toolbox-tui ;;
+  musl) run dsdtui-musl cargo build --release -p dsdbox --target x86_64-unknown-linux-musl ;;
+  test) run dsdtui-build cargo test -p dsdbox ;;
+  *) run dsdtui-build cargo build --release -p dsdbox ;;
 esac

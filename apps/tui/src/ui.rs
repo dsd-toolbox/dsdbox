@@ -176,7 +176,7 @@ fn draw_nav(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
     let focused = app.focus == Focus::Nav;
     let blk = th
         .block(if focused { th.accent() } else { th.dim() })
-        .title(Span::styled(" DSD Toolbox ", if focused { th.accent() } else { th.bold() }));
+        .title(Span::styled(" dsdbox ", if focused { th.accent() } else { th.bold() }));
     let inner = blk.inner(area);
     f.render_widget(blk, area);
     app.nav_rect = (area.x + area.width, inner.y, PAGES.len() as u16);
@@ -753,7 +753,7 @@ fn draw_help(f: &mut Frame, m: &Model, th: &Th, area: Rect) {
     ];
     lines.push(Line::styled(
         if m.engine.is_real() {
-            "Work runs on dsd-toolbox-core."
+            "Work runs on dsdbox-core."
         } else {
             "Demo mode: all work is simulated with timers."
         },

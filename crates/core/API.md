@@ -1,4 +1,4 @@
-# dsd_toolbox_core API
+# dsdbox_core API
 
 Shell-independent. No UI types; every type is `serde` (JSON). Work runs on worker threads.
 
@@ -9,7 +9,7 @@ Shell-independent. No UI types; every type is `serde` (JSON). Work runs on worke
 - `core.retry(id)` (failed/cancelled only), `core.remove(id)` (finished only), `core.jobs()`, `core.job(id)`, `core.results()`, `core.clear_results()`, `core.wait(id, timeout)` (tests).
 - `core.probe_iso(path) -> Result<DiscInfo, String>`: areas, tracks, titles, seconds of an SACD ISO.
 - `core.ps3_status(host, port)`, `core.measure_status()`: both report "coming in a later beta" for now.
-- `default_output_dir()`: `~/Music/DSD Toolbox`.
+- `default_output_dir()`: `~/Music/dsdbox`.
 
 ## Job specs (`JobSpec`, tagged by `kind`)
 - `Convert(ConvertSpec{input, out_dir, rate_hz, format, bits})`: DSF/DFF (DSD64) to PCM, rate 88200/176400/352800 (dsd2pcm 0.2.1). `format` `wav|flac|aiff|alac` (default wav; ALAC `.m4a` is 16-bit only, title/artist/album are carried over from a DSF's ID3 tag), `bits` 16|24 (default 24; 16-bit is TPDF-dithered with a fixed seed). FLAC is written with flac-codec (streaming; title/artist/album as Vorbis comments and the cover as a PICTURE block, from a DSF's ID3 tag). Output `<out_dir>/<stem>-<rate>[-16bit].<ext>`.

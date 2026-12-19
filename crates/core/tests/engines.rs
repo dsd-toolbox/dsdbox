@@ -1,4 +1,4 @@
-use dsd_toolbox_core::*;
+use dsdbox_core::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -199,10 +199,10 @@ fn measure_says_later_beta() {
     assert!(j.message.contains("later beta"));
 }
 
-fn simulator(rate: f64) -> dsd_toolbox_sacd::ps3::sim::Simulator {
-    use dsd_toolbox_sacd::ps3::sim::{SimOptions, Simulator};
-    use dsd_toolbox_sacd::source::{open_disc, Ctx, IsoSource};
-    use dsd_toolbox_sacd::{CancelToken, DiscSource, Want};
+fn simulator(rate: f64) -> dsdbox_sacd::ps3::sim::Simulator {
+    use dsdbox_sacd::ps3::sim::{SimOptions, Simulator};
+    use dsdbox_sacd::source::{open_disc, Ctx, IsoSource};
+    use dsdbox_sacd::{CancelToken, DiscSource, Want};
     let iso = testdata("full-text.iso");
     let opened = IsoSource(iso.clone())
         .open(
@@ -570,7 +570,7 @@ fn tagged_dsf_with(dir: &Path, cover: bool) -> PathBuf {
 
 #[test]
 fn alac_carries_title_artist_album() {
-    use dsd_toolbox_core::engine::tags::read_dsf_tags;
+    use dsdbox_core::engine::tags::read_dsf_tags;
     let dir = tempfile::tempdir().unwrap();
     let src = tagged_dsf(dir.path());
     let t = read_dsf_tags(&src);
@@ -662,7 +662,7 @@ fn upsample_reads_aiff_and_alac_inputs() {
         let (core, _rx) = Core::new();
         let id = core.submit(JobSpec::Upsample(UpsampleSpec {
             // both inputs have the same stem, so the second output is the first one's name: replace it
-            existing: dsd_toolbox_core::Existing::Replace,
+            existing: dsdbox_core::Existing::Replace,
             input: src.clone(),
             out_dir: out.clone(),
             mult: 128,
@@ -714,7 +714,7 @@ fn flac_carries_tags_and_cover() {
 
 #[test]
 fn an_existing_output_is_skipped_replaced_or_kept_as_the_user_chose() {
-    use dsd_toolbox_core::{Existing, Summary};
+    use dsdbox_core::{Existing, Summary};
     let dir = tempfile::tempdir().unwrap();
     let (core, _rx) = Core::new();
     let spec = |existing| ConvertSpec {

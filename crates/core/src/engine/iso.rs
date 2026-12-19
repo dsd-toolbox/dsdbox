@@ -1,10 +1,10 @@
 //! SACD ISO: list areas and tracks, and extract tracks to DSF or DSDIFF, through the
-//! `dsd-toolbox-sacd` crate (pysacd's names and tags).
+//! `dsdbox-sacd` crate (pysacd's names and tags).
 
 use super::disc;
 use super::{Ctx, EngineError, EngineOutput};
 use crate::model::{DiscInfo, IsoSpec};
-use dsd_toolbox_sacd::IsoSource;
+use dsdbox_sacd::IsoSource;
 use std::path::Path;
 
 /// The areas and tracks of an ISO.

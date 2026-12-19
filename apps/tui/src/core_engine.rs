@@ -1,8 +1,8 @@
-//! `Engine` backed by `dsd_toolbox_core`. Jobs run on the core's worker threads; disc probes (an ISO read
+//! `Engine` backed by `dsdbox_core`. Jobs run on the core's worker threads; disc probes (an ISO read
 //! or a PS3 connection) run on a short thread of their own so the screen never waits.
 
 use crate::engine::*;
-use dsd_toolbox_core as c;
+use dsdbox_core as c;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};

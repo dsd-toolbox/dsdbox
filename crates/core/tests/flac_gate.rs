@@ -8,8 +8,8 @@
 
 mod flac_roundtrip_common;
 
-use dsd_toolbox_core::engine::flac::encode_pcm;
-use dsd_toolbox_core::Tags;
+use dsdbox_core::engine::flac::encode_pcm;
+use dsdbox_core::Tags;
 use flac_roundtrip_common::{decode, roundtrip, RATES};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -225,7 +225,7 @@ fn baseline(key: &str) -> Option<f64> {
 /// A few seconds of the test DSD files as 24-bit PCM (a real recording of tones, with the converter's noise floor),
 /// repeated to about 30 s so the timing is steady.
 fn music(rate: u32, file: &str) -> (Vec<i32>, PathBuf, tempfile::TempDir) {
-    use dsd_toolbox_core::{ConvertSpec, Core, JobSpec, JobState, PcmFormat};
+    use dsdbox_core::{ConvertSpec, Core, JobSpec, JobState, PcmFormat};
     let dir = tmp();
     let (core, _rx) = Core::new();
     let id = core.submit(JobSpec::Convert(ConvertSpec {

@@ -1,152 +1,33 @@
-//! `dsd-toolbox-sacd`: the pysacd commands in Rust. Copies SACDs from an ISO image or a PS3
-//! running SACD Ripper (`HOST:PORT`) to DSF or DSDIFF, and lists their TOC.
+//! `dsdbox copy`, `dsdbox info` and the hidden `dsdbox ps3sim`: the user-facing commands of the former
+//! `dsdbox-sacd` command line, on the sacd library.
 
-use clap::{Parser, Subcommand};
-use dsd_toolbox_sacd::event::Event;
-use dsd_toolbox_sacd::text::for_terminal;
-use dsd_toolbox_sacd::{copy, from_spec, read_info, Areas, CancelToken, Container, DiscSource, Error, Options, Want};
+use super::args::{CopyArgs, InfoArgs, Ps3simArgs};
+use dsdbox_sacd::event::Event;
+use dsdbox_sacd::text::for_terminal;
+use dsdbox_sacd::{copy, from_spec, read_info, Areas, CancelToken, Container, DiscSource, Error, Options, Want};
 use std::io::Write;
-use std::path::PathBuf;
 
-#[derive(Parser)]
-#[command(
-    name = "dsd-toolbox-sacd",
-    version,
-    about = "Copy SACDs from an ISO image or a PS3 (SACD Ripper) to DSF and DSDIFF files"
-)]
-struct Cli {
-    #[command(subcommand)]
-    cmd: Cmd,
+/// A PS3 can be written `ps3://HOST[:PORT]` (port 2002 by default) as well as `HOST:PORT`.
+pub fn normalise_spec(spec: &str) -> String {
+    match spec.strip_prefix("ps3://") {
+        Some(rest) => {
+            let rest = rest.trim_end_matches('/');
+            if rest.contains(':') {
+                rest.to_string()
+            } else {
+                format!("{rest}:2002")
+            }
+        }
+        None => spec.to_string(),
+    }
 }
 
-#[derive(Subcommand)]
-#[allow(clippy::large_enum_variant)]
-enum Cmd {
-    /// Print the TOC of SACD ISO images, or of a disc in a PS3 (HOST:PORT)
-    Toc {
-        /// Emit JSON
-        #[arg(long)]
-        json: bool,
-        images: Vec<String>,
-    },
-    /// Extract tracks to DSF or DSDIFF and tag them
-    Convert(ConvertArgs),
-    /// Serve an ISO like a PS3 running SACD Ripper (for testing network clients)
-    Ps3sim {
-        image: PathBuf,
-        /// Address to listen on (a free port with 127.0.0.1:0)
-        #[arg(long, default_value = "127.0.0.1:2002")]
-        listen: std::net::SocketAddr,
-        /// Bytes per second the PS3 drive delivers (0: unlimited)
-        #[arg(long, default_value_t = 0.0)]
-        rate: f64,
-        /// Seconds of delay per request
-        #[arg(long, default_value_t = 0.0)]
-        latency: f64,
-    },
-}
-
-#[derive(clap::Args)]
-struct ConvertArgs {
-    /// Output format: dsf, dff (DSDIFF, DST decoded) or dff-dst (DSDIFF keeping DST)
-    #[arg(short = 'f', long, default_value = "dsf")]
-    format: String,
-    #[arg(short = 'o', long, default_value = ".")]
-    output_dir: PathBuf,
-    #[arg(long)]
-    dir_template: Option<String>,
-    #[arg(long)]
-    file_template: Option<String>,
-    #[arg(long)]
-    stereo_edition: Option<String>,
-    #[arg(long)]
-    multichannel_edition: Option<String>,
-    /// stereo, multichannel or both
-    #[arg(short = 'a', long, default_value = "stereo")]
-    areas: String,
-    /// This is disc N of an M-disc set
-    #[arg(long, value_name = "N/M")]
-    disc: Option<String>,
-    /// Only these tracks, e.g. 1,4,5
-    #[arg(short = 't', long)]
-    tracks: Option<String>,
-    #[arg(long)]
-    pauses: bool,
-    #[arg(long)]
-    allow_silence: bool,
-    #[arg(long)]
-    salvage: bool,
-    /// Read the area up to a track far into it instead of starting there provisionally
-    /// (exact on a well-formed disc; slower from a network share)
-    #[arg(long)]
-    exact: bool,
-    #[arg(long, hide = true)]
-    seek_min_gap: Option<u64>,
-    #[arg(long)]
-    overwrite: bool,
-    #[arg(long)]
-    portable_names: bool,
-    /// ID3 version for DSF (3 or 4)
-    #[arg(long, default_value_t = 3)]
-    id3_version: u8,
-    /// Show the paths only
-    #[arg(short = 'n', long)]
-    dry_run: bool,
-    /// Value of the ENCODER tag
-    #[arg(long)]
-    encoder: Option<String>,
-    /// Worker threads for DST decoding (default: all CPUs)
-    #[arg(short = 'j', long)]
-    jobs: Option<usize>,
-    /// One JSON object per progress event on standard output
-    #[arg(long)]
-    progress_json: bool,
-    /// Do not look the disc up on MusicBrainz (the lookup is on by default, as in pysacd)
-    #[arg(long)]
-    no_musicbrainz: bool,
-    /// Use this MusicBrainz release (an id) instead of searching
-    #[arg(long)]
-    mb_release: Option<String>,
-    /// Search MusicBrainz by title and artist when the barcode and catalogue number find nothing
-    #[arg(long)]
-    mb_text_search: bool,
-    /// Do not embed the front cover (the cover file is still saved)
-    #[arg(long)]
-    no_cover: bool,
-    /// Cover size: 250, 500, 1200 or full
-    #[arg(long, default_value = "1200")]
-    cover_size: String,
-    /// Name of the cover file saved next to the tracks ("" for none)
-    #[arg(long, default_value = "cover.jpg")]
-    cover_file: String,
-    /// Developer: answer MusicBrainz and cover requests from the recordings in this folder
-    #[arg(long, hide = true)]
-    mb_replay: Option<PathBuf>,
-    /// Developer: record the MusicBrainz and cover responses into this folder
-    #[arg(long, hide = true)]
-    mb_record: Option<PathBuf>,
-    images: Vec<String>,
-}
-
-fn main() {
-    let cli = Cli::parse();
-    let code = match cli.cmd {
-        Cmd::Toc { json, images } => toc(json, &images),
-        Cmd::Convert(a) => convert(a),
-        Cmd::Ps3sim {
-            image,
-            listen,
-            rate,
-            latency,
-        } => ps3sim(&image, listen, rate, latency),
-    };
-    std::process::exit(code);
-}
-
-fn toc(json: bool, images: &[String]) -> i32 {
+pub fn info(a: InfoArgs) -> i32 {
+    let (json, images) = (a.json, a.images);
     let mut rc = 0;
     let mut out = Vec::new();
-    for spec in images {
+    for spec in &images {
+        let spec = &normalise_spec(spec);
         let src = from_spec(spec);
         let cancel = CancelToken::new();
         let mut sink = |_: Event| {};
@@ -154,7 +35,7 @@ fn toc(json: bool, images: &[String]) -> i32 {
         let r = src
             .open(
                 Want::Toc,
-                &mut dsd_toolbox_sacd::source::Ctx {
+                &mut dsdbox_sacd::source::Ctx {
                     cancel: &cancel,
                     events: &mut sink,
                     workdir: &dir,
@@ -186,7 +67,7 @@ fn toc(json: bool, images: &[String]) -> i32 {
     rc
 }
 
-fn print_info(path: &str, d: &dsd_toolbox_sacd::DiscInfo) {
+fn print_info(path: &str, d: &dsdbox_sacd::DiscInfo) {
     let t = |s: &str| for_terminal(s);
     println!("== {}", t(path));
     let title = if d.disc_title.is_empty() { &d.album_title } else { &d.disc_title };
@@ -237,21 +118,18 @@ fn print_info(path: &str, d: &dsd_toolbox_sacd::DiscInfo) {
     }
 }
 
-fn convert(a: ConvertArgs) -> i32 {
+pub fn copy_discs(a: CopyArgs) -> i32 {
     let Some(container) = Container::parse(&a.format) else {
-        eprintln!(
-            "dsd-toolbox-sacd convert: format {:?} is not available here (dsf, dff, dff-dst)",
-            a.format
-        );
+        eprintln!("dsdbox copy: format {:?} is not available here (dsf, dff, dff-dst)", a.format);
         return 2;
     };
-    let Some(areas) = Areas::parse(&a.areas) else {
-        eprintln!("dsd-toolbox-sacd convert: --areas is stereo, multichannel or both");
+    let Some(areas) = Areas::parse(if a.area == "multi" { "multichannel" } else { &a.area }) else {
+        eprintln!("dsdbox copy: --area is stereo, multichannel (multi) or both");
         return 2;
     };
     let mut o = Options {
         container,
-        output_dir: a.output_dir.clone(),
+        output_dir: a.out.clone().unwrap_or_else(dsdbox_core::default_output_dir),
         areas,
         ..Options::default()
     };
@@ -274,7 +152,7 @@ fn convert(a: ConvertArgs) -> i32 {
         match t.split(',').map(|s| s.trim().parse::<u32>()).collect::<Result<Vec<_>, _>>() {
             Ok(v) => o.tracks = v,
             Err(_) => {
-                eprintln!("dsd-toolbox-sacd convert: --tracks is a list of numbers like 1,4,5");
+                eprintln!("dsdbox copy: --tracks is a list of numbers like 1,4,5");
                 return 2;
             }
         }
@@ -286,7 +164,7 @@ fn convert(a: ConvertArgs) -> i32 {
         {
             Some(nm) => o.disc = Some(nm),
             None => {
-                eprintln!("dsd-toolbox-sacd convert: --disc must be N/M with 1 <= N <= M, got {d:?}");
+                eprintln!("dsdbox copy: --disc must be N/M with 1 <= N <= M, got {d:?}");
                 return 2;
             }
         }
@@ -302,17 +180,17 @@ fn convert(a: ConvertArgs) -> i32 {
     o.cover_size = a.cover_size.clone();
     o.cover_file = a.cover_file.clone();
     if let Some(dir) = &a.mb_replay {
-        match dsd_toolbox_sacd::musicbrainz::Replay::from_dir(dir) {
-            Ok(r) => o.fetch = Some(dsd_toolbox_sacd::extract::FetchHandle(std::sync::Arc::new(r))),
+        match dsdbox_sacd::musicbrainz::Replay::from_dir(dir) {
+            Ok(r) => o.fetch = Some(dsdbox_sacd::extract::FetchHandle(std::sync::Arc::new(r))),
             Err(e) => {
-                eprintln!("dsd-toolbox-sacd convert: --mb-replay {}: {e}", dir.display());
+                eprintln!("dsdbox copy: --mb-replay {}: {e}", dir.display());
                 return 2;
             }
         }
     } else if let Some(dir) = &a.mb_record {
-        o.fetch = Some(dsd_toolbox_sacd::extract::FetchHandle(std::sync::Arc::new(
-            dsd_toolbox_sacd::musicbrainz::Recorder {
-                inner: dsd_toolbox_sacd::musicbrainz::Live::new(),
+        o.fetch = Some(dsdbox_sacd::extract::FetchHandle(std::sync::Arc::new(
+            dsdbox_sacd::musicbrainz::Recorder {
+                inner: dsdbox_sacd::musicbrainz::Live::new(),
                 dir: dir.clone(),
             },
         )));
@@ -322,12 +200,13 @@ fn convert(a: ConvertArgs) -> i32 {
     o.portable_names = a.portable_names;
     o.id3_version = a.id3_version;
     o.dry_run = a.dry_run;
-    let json = a.progress_json;
+    let json = a.json;
     if let Some(j) = a.jobs {
         std::env::set_var("RAYON_NUM_THREADS", j.to_string());
     }
     let mut rc = 0;
     for spec in &a.images {
+        let spec = &normalise_spec(spec);
         let src = from_spec(spec);
         let cancel = CancelToken::new();
         let mut last_pct = -1i64;
@@ -427,18 +306,25 @@ fn human(e: &Event, last: &mut i64) {
     }
 }
 
-fn ps3sim(image: &std::path::Path, listen: std::net::SocketAddr, rate: f64, latency: f64) -> i32 {
-    use dsd_toolbox_sacd::ps3::sim::{SimOptions, Simulator};
-    let areas = match dsd_toolbox_sacd::source::IsoSource(image.to_path_buf())
+pub fn ps3sim(a: Ps3simArgs) -> i32 {
+    let Ps3simArgs {
+        image,
+        listen,
+        rate,
+        latency,
+    } = a;
+    let image = image.as_path();
+    use dsdbox_sacd::ps3::sim::{SimOptions, Simulator};
+    let areas = match dsdbox_sacd::source::IsoSource(image.to_path_buf())
         .open(
             Want::Toc,
-            &mut dsd_toolbox_sacd::source::Ctx {
+            &mut dsdbox_sacd::source::Ctx {
                 cancel: &CancelToken::new(),
                 events: &mut |_| {},
                 workdir: &std::env::temp_dir(),
             },
         )
-        .and_then(|o| dsd_toolbox_sacd::source::open_disc(&o.image))
+        .and_then(|o| dsdbox_sacd::source::open_disc(&o.image))
     {
         Ok(d) => d
             .toc()

@@ -13,7 +13,7 @@ function previewCore() {
       emit('job', { ...j });
       const iv = setInterval(() => {
         j.pct += 10; if (j.pct >= 100) { clearInterval(iv); j.state = 'done'; j.pct = 100;
-          const r = { id, kind: spec.kind, name, input: j.input, preset: j.preset, output: '/path/to/Music/DSD Toolbox/' + name + '.out', outputs: [], out_dir: '/path/to/Music/DSD Toolbox', duration_ms: 1000, outcome: 'done', detail: 'preview only' };
+          const r = { id, kind: spec.kind, name, input: j.input, preset: j.preset, output: '/path/to/Music/dsdbox/' + name + '.out', outputs: [], out_dir: '/path/to/Music/dsdbox', duration_ms: 1000, outcome: 'done', detail: 'preview only' };
           results.push(r); emit('result', r); }
         emit('job', { ...j });
       }, 200);
@@ -36,8 +36,8 @@ function previewCore() {
     window.shell = {
       name: 'preview',
       openFiles: async () => demo, openIso: async () => '/path/to/Music/demo.iso',
-      openFolder: async () => '/path/to/Music/DSD Toolbox', fileSize: async () => 1500000,
-      showFolder: async () => {}, defaultOutput: async () => '/path/to/Music/DSD Toolbox',
+      openFolder: async () => '/path/to/Music/dsdbox', fileSize: async () => 1500000,
+      showFolder: async () => {}, defaultOutput: async () => '/path/to/Music/dsdbox',
       demoFiles: async () => demo, notify: async (t, b) => console.log('notify', t, b),
       onDrop() {}, onMenu() {}, onOpenFile() {}, takeOpenFile: async () => null,
       ...previewCore(),

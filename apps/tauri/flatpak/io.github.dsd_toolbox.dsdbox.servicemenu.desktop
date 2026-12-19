@@ -5,6 +5,6 @@ MimeType=application/x-sacd-image;application/x-cd-image;application/vnd.efi.iso
 Actions=copysacd;
 
 [Desktop Action copysacd]
-Name=Copy SACD with DSD Toolbox
-Icon=org.dsdtoolbox.DsdToolbox
-Exec=flatpak run org.dsdtoolbox.DsdToolbox %f
+Name=Copy SACD with dsdbox
+Icon=io.github.dsd_toolbox.dsdbox
+Exec=flatpak run io.github.dsd_toolbox.dsdbox %f

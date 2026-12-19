@@ -2,8 +2,8 @@
 //! encode with the app's FLAC wrapper, decode with an independent decoder (symphonia), and require the
 //! samples to match bit for bit.
 
-use dsd_toolbox_core::engine::flac::encode_pcm;
-use dsd_toolbox_core::Tags;
+use dsdbox_core::engine::flac::encode_pcm;
+use dsdbox_core::Tags;
 use std::path::Path;
 
 pub const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 352_800];

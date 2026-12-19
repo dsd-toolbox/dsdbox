@@ -1,12 +1,12 @@
-//! The shared part of copying a disc: listing and copying through `dsd-toolbox-sacd`, for an
+//! The shared part of copying a disc: listing and copying through `dsdbox-sacd`, for an
 //! ISO file and for a PS3 alike. Maps the crate's events to the job's progress, and the job's
 //! cancel flag to the crate's cancel token.
 
 use super::lookup::{self, Cached};
 use super::{ensure_dir, Ctx, EngineError, EngineOutput};
 use crate::model::{AreaChoice, AreaInfo, DiscInfo, DsdContainer, Existing, Summary, TrackInfo};
-use dsd_toolbox_sacd::source::Ctx as SrcCtx;
-use dsd_toolbox_sacd::{copy as sacd_copy, read_info, Areas, CancelToken, Container, DiscSource, Error, Event, Options, Want};
+use dsdbox_sacd::source::Ctx as SrcCtx;
+use dsdbox_sacd::{copy as sacd_copy, read_info, Areas, CancelToken, Container, DiscSource, Error, Event, Options, Want};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -71,7 +71,7 @@ pub fn probe(source: &dyn DiscSource) -> Result<DiscInfo, EngineError> {
         .first()
         .map(|a| a.tracks.iter().map(|t| Some(t.performer.clone())).collect())
         .unwrap_or_default();
-    let (title, artist, swapped) = dsd_toolbox_sacd::tags::unswap(Some(title), Some(artist), &performers);
+    let (title, artist, swapped) = dsdbox_sacd::tags::unswap(Some(title), Some(artist), &performers);
     let (title, artist) = (title.unwrap_or_default(), artist.unwrap_or_default());
     let note = if swapped {
         "The disc's own text has the album and the artist swapped; corrected.".to_string()

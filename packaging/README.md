@@ -1,7 +1,7 @@
 # Packaging
 
-Version 0.1.0-beta.1 (file `VERSION`). App id org.dsdtoolbox.DsdToolbox, licence GPL-3.0-or-later.
-Every Linux target repackages two release binaries, `dsd-toolbox-tauri` (GUI) and `dsd-toolbox-tui` (terminal).
+Version 0.1.0-beta.1 (file `VERSION`). App id io.github.dsd_toolbox.dsdbox, licence GPL-3.0-or-later.
+Every Linux target repackages two release binaries, `dsdbox-gui` (GUI) and `dsdbox` (terminal).
 Artefacts land in `packaging/dist/`. Run every command from the `packaging` folder.
 
 ## 0. Build and stage the binaries
@@ -17,23 +17,23 @@ serves every package: Debian 13, Ubuntu 24.04, Fedora 45 and the GNOME 51 Flatpa
 Needs `org.gnome.Platform//51` installed.
 
     flatpak/build.sh
-    flatpak install --user -y dist/org.dsdtoolbox.DsdToolbox-0.1.0-beta.1.flatpak
-    flatpak run org.dsdtoolbox.DsdToolbox
-    flatpak run --command=dsd-toolbox-tui org.dsdtoolbox.DsdToolbox --version
+    flatpak install --user -y dist/io.github.dsd_toolbox.dsdbox-0.1.0-beta.1.flatpak
+    flatpak run io.github.dsd_toolbox.dsdbox
+    flatpak run --command=dsdbox io.github.dsd_toolbox.dsdbox --version
 
-`flatpak/org.dsdtoolbox.DsdToolbox.yml` is the same layout as a flatpak-builder manifest (not built here).
+`flatpak/io.github.dsd_toolbox.dsdbox.yml` is the same layout as a flatpak-builder manifest (not built here).
 Files are opened through the portal; the app also gets `xdg-music` for its default output folder.
 
 ## 2. Linux tarball and curl installer
 
     tarball.sh x86_64-linux
 
-writes `dist/dsd-toolbox-0.1.0-beta.1-x86_64-linux.tar.gz` and appends to `dist/SHA256SUMS`. Upload both, plus `install.sh`,
-to the GitHub release of dsd-toolbox/dsd-toolbox-app. Users then run:
+writes `dist/dsdbox-0.1.0-beta.1-x86_64-linux.tar.gz` and appends to `dist/SHA256SUMS`. Upload both, plus `install.sh`,
+to the GitHub release of dsd-toolbox/dsdbox. Users then run:
 
-    curl -fsSL https://github.com/dsd-toolbox/dsd-toolbox-app/releases/download/v0.1.0-beta.1/install.sh | sh
-    curl -fsSL https://github.com/dsd-toolbox/dsd-toolbox-app/releases/download/v0.1.0-beta.1/install.sh | sh -s -- --system
-    curl -fsSL https://github.com/dsd-toolbox/dsd-toolbox-app/releases/download/v0.1.0-beta.1/install.sh | sh -s -- --uninstall
+    curl -fsSL https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/install.sh | sh
+    curl -fsSL https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/install.sh | sh -s -- --system
+    curl -fsSL https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/install.sh | sh -s -- --uninstall
 
 The default installs to `~/.local`; `--system` installs to `/usr/local` with sudo. The installer verifies the tarball against
 `SHA256SUMS` and installs nothing on a mismatch. Test against a local server:
@@ -47,19 +47,19 @@ Check the scripts with `shellcheck install.sh stage.sh tarball.sh rpm/build.sh d
 
     rpm/build.sh
 
-Builds in a fedora:45 container (3 CPUs, 6 GB) and writes `dist/rpm/dsd-toolbox-0.1.0~beta.1-1.fc45.x86_64.rpm` and
-`dist/rpm/dsd-toolbox-tui-0.1.0~beta.1-1.fc45.x86_64.rpm`. Install test:
+Builds in a fedora:45 container (3 CPUs, 6 GB) and writes `dist/rpm/dsdbox-0.1.0~beta.1-1.fc45.x86_64.rpm` and
+`dist/rpm/dsdbox-cli-0.1.0~beta.1-1.fc45.x86_64.rpm`. Install test:
 
-    podman run --rm -v packaging/dist/rpm:/r:Z registry.fedoraproject.org/fedora:45 sh -c 'dnf -y install /r/*.rpm && dsd-toolbox-tui --version'
+    podman run --rm -v packaging/dist/rpm:/r:Z registry.fedoraproject.org/fedora:45 sh -c 'dnf -y install /r/*.rpm && dsdbox --version'
 
 ## 4. DEB (Debian 13, Ubuntu 24.04)
 
     deb/build.sh
 
-Builds with dpkg-deb in a debian:13 container and writes `dist/deb/dsd-toolbox_0.1.0~beta.1-1_amd64.deb` and
-`dist/deb/dsd-toolbox-tui_0.1.0~beta.1-1_amd64.deb`. Install test. The `.deb` is copied into the container before `apt install` because apt cannot read the mount:
+Builds with dpkg-deb in a debian:13 container and writes `dist/deb/dsdbox_0.1.0~beta.1-1_amd64.deb` and
+`dist/deb/dsdbox-cli_0.1.0~beta.1-1_amd64.deb`. Install test. The `.deb` is copied into the container before `apt install` because apt cannot read the mount:
 
-    podman run --rm -v packaging/dist/deb:/d:Z docker.io/library/ubuntu:24.04 sh -c 'mkdir /tmp/i && cp /d/*.deb /tmp/i && chmod -R a+rX /tmp/i && apt-get update -qq && apt-get install -y /tmp/i/*.deb && dsd-toolbox-tui --version'
+    podman run --rm -v packaging/dist/deb:/d:Z docker.io/library/ubuntu:24.04 sh -c 'mkdir /tmp/i && cp /d/*.deb /tmp/i && chmod -R a+rX /tmp/i && apt-get update -qq && apt-get install -y /tmp/i/*.deb && dsdbox --version'
 
 ## 5. macOS and Windows (untested)
 
@@ -72,7 +72,7 @@ uploads each installer with a SHA256SUMS file. Install it and lint it:
 
 `github/release.yml` also builds the Linux packages on GitHub's runner, creates the release, signs and publishes the apt
 repository (`apt-repo.sh`, key fingerprint in `apt-signing-key.fpr`, secret `APT_SIGNING_KEY` of the environment `release`)
-and COPR builds the release from source (`rpm/dsd-toolbox-src.spec`, vendored crates, offline) through `.copr/Makefile` and `rpm/make-srpm.sh`. User commands: `docs/install.md`.
+and COPR builds the release from source (`rpm/dsdbox-src.spec`, vendored crates, offline) through `.copr/Makefile` and `rpm/make-srpm.sh`. User commands: `docs/install.md`.
 
 Local equivalent on a Mac or Windows machine, from `apps/tauri/src-tauri`:
 
@@ -85,7 +85,7 @@ Local equivalent on a Mac or Windows machine, from `apps/tauri/src-tauri`:
 `size-budget.json` records the size of each artifact; `check-size-budget.sh KEY FILE` fails when the file is more than 10% larger.
 CI checks the terminal binary on every PR. After a packaging build run it for the others:
 
-    ./check-size-budget.sh desktop_linux_binary stage/bin/dsd-toolbox-tauri
-    ./check-size-budget.sh flatpak_bundle dist/org.dsdtoolbox.DsdToolbox-0.1.0-beta.1.flatpak
+    ./check-size-budget.sh desktop_linux_binary stage/bin/dsdbox-gui
+    ./check-size-budget.sh flatpak_bundle dist/io.github.dsd_toolbox.dsdbox-0.1.0-beta.1.flatpak
 
 To accept growth, change the recorded `bytes` in the same PR and give the new one-line `reason`.

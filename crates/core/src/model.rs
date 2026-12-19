@@ -226,7 +226,7 @@ pub enum AreaChoice {
     Multichannel,
 }
 
-/// Extract tracks of an SACD ISO to DSF or DFF (the `dsd-toolbox-sacd` crate).
+/// Extract tracks of an SACD ISO to DSF or DFF (the `dsdbox-sacd` crate).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IsoSpec {
     pub iso: PathBuf,

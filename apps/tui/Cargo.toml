@@ -1,19 +1,27 @@
 [package]
-name = "dsd-toolbox-tui"
+name = "dsdbox"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "DSD Toolbox terminal app (ratatui)"
+description = "dsdbox terminal app (ratatui)"
 
 [[bin]]
-name = "dsd-toolbox-tui"
+name = "dsdbox"
 path = "src/main.rs"
 
 [dependencies]
 ratatui = "0.30"
-dsd-toolbox-core = { path = "../../crates/core" }
+dsdbox-core = { path = "../../crates/core" }
+dsdbox-sacd = { path = "../../crates/sacd" }
 clap.workspace = true
 dirs.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+clap.workspace = true
+clap_complete = "4"
+clap_mangen = "0.2"
 
 [dev-dependencies]
 tempfile.workspace = true
+serde_json.workspace = true

@@ -1,9 +1,9 @@
 [package]
-name = "dsd-toolbox-tauri"
+name = "dsdbox-gui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "DSD Toolbox app prototype (Tauri track)"
+description = "dsdbox app prototype (Tauri track)"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -20,4 +20,4 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"
 serde.workspace = true
 serde_json.workspace = true
-dsd-toolbox-core = { path = "../../../crates/core" }
+dsdbox-core = { path = "../../../crates/core" }

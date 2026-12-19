@@ -1,12 +1,12 @@
-# Copy to .github/workflows/release.yml. The release of DSD Toolbox on a version tag (v0.1.0-beta.1 and so on).
+# Copy to .github/workflows/release.yml. The release of dsdbox on a version tag (v0.1.0-beta.1 and so on).
 # The tag must equal v + packaging/VERSION. Tags reach GitHub only through the lab's publish mirror.
 #
 # What a release carries (beta naming kept: 0.1.0-beta.1, RPM and DEB write it 0.1.0~beta.1):
-#   - dsd-toolbox-<version>-x86_64-linux.tar.gz and install.sh (the curl installer checks SHA256SUMS);
-#   - dsd-toolbox-<version>-1.x86_64 RPMs and dsd-toolbox_<version>-1_amd64 DEBs (GUI and terminal app each);
-#   - org.dsdtoolbox.DsdToolbox-<version>.flatpak;
-#   - dsd-toolbox-<version>-x86_64-windows-setup.exe (NSIS, UNSIGNED until the signing token arrives);
-#   - dsd-toolbox-<version>-aarch64-macos.dmg (built on GitHub's macOS runner, unsigned until the Apple Developer ID is added);
+#   - dsdbox-<version>-x86_64-linux.tar.gz and install.sh (the curl installer checks SHA256SUMS);
+#   - dsdbox-<version>-1.x86_64 RPMs and dsdbox_<version>-1_amd64 DEBs (GUI and terminal app each);
+#   - io.github.dsd_toolbox.dsdbox-<version>.flatpak;
+#   - dsdbox-<version>-x86_64-windows-setup.exe (NSIS, UNSIGNED until the signing token arrives);
+#   - dsdbox-<version>-aarch64-macos.dmg (built on GitHub's macOS runner, unsigned until the Apple Developer ID is added);
 #   - SHA256SUMS of all of them and a build provenance attestation.
 # Outside the release: the apt repository (job apt-publish, branch gh-pages, signed with the environment "release" secret
 # APT_SIGNING_KEY, fingerprint pinned in packaging/apt-signing-key.fpr) and COPR (a webhook builds the tag from source through .copr/Makefile;
@@ -58,7 +58,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libssl-dev libxdo-dev libayatana-appindicator3-dev pkg-config flatpak
       - name: Build the two binaries
-        run: cargo build --release --locked -p dsd-toolbox-tui -p dsd-toolbox-tauri
+        run: cargo build --release --locked -p dsdbox -p dsdbox-gui
       - name: Stage, tarball, RPM, DEB
         working-directory: packaging
         run: |
@@ -75,9 +75,9 @@ jobs:
       - name: Size budget
         working-directory: packaging
         run: |
-          ./check-size-budget.sh desktop_linux_binary ../target/release/dsd-toolbox-tauri
-          ./check-size-budget.sh terminal_linux_binary ../target/release/dsd-toolbox-tui
-          ./check-size-budget.sh flatpak_bundle dist/org.dsdtoolbox.DsdToolbox-"$(cat VERSION)".flatpak
+          ./check-size-budget.sh desktop_linux_binary ../target/release/dsdbox-gui
+          ./check-size-budget.sh terminal_linux_binary ../target/release/dsdbox
+          ./check-size-budget.sh flatpak_bundle dist/io.github.dsd_toolbox.dsdbox-"$(cat VERSION)".flatpak
       - name: Collect
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
@@ -129,7 +129,7 @@ jobs:
           VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           mkdir out
-          cp ${{ matrix.pattern }} "out/dsd-toolbox-$VERSION-${{ matrix.final }}"
+          cp ${{ matrix.pattern }} "out/dsdbox-$VERSION-${{ matrix.final }}"
           ls -l out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -172,7 +172,7 @@ jobs:
         run: |
           flag=()
           [[ $VERSION == *-* ]] && flag=(--prerelease)
-          gh release create "$TAG" "${flag[@]}" --title "DSD Toolbox $VERSION" \
+          gh release create "$TAG" "${flag[@]}" --title "dsdbox $VERSION" \
             --notes "Beta release. The Windows and macOS installers are unsigned. Install guide: https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/install.md" \
             dist/*
 
@@ -229,7 +229,7 @@ jobs:
           export APT_KEY_FPR
           mkdir "$RUNNER_TEMP/deb"
           rv=${VERSION/-/\~}
-          cp "$RUNNER_TEMP"/a/dsd-toolbox*_"$rv"-1_*.deb "$RUNNER_TEMP/deb/"
+          cp "$RUNNER_TEMP"/a/dsdbox*_"$rv"-1_*.deb "$RUNNER_TEMP/deb/"
           ls "$RUNNER_TEMP/deb"
           packaging/apt-repo.sh site "$RUNNER_TEMP/deb" "$key"
           gpgconf --kill gpg-agent || :
@@ -241,5 +241,5 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git diff --cached --quiet && { echo "nothing changed"; exit 0; }
-          git commit -q -m "apt repository: DSD Toolbox $VERSION"
+          git commit -q -m "apt repository: dsdbox $VERSION"
           git push origin HEAD:gh-pages

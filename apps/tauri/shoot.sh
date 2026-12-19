@@ -2,7 +2,7 @@
 # Runs inside the build container (workspace mounted at /work): starts the app under Xvfb, clicks Start on
 # Convert for the two demo files, and screenshots every page in light and dark.
 set -e
-BIN=/work/target/release/dsd-toolbox-tauri
+BIN=/work/target/release/dsdbox-gui
 OUT=/work/out/shots; mkdir -p $OUT
 export HOME=/tmp/home; mkdir -p $HOME
 for mode in light dark; do
@@ -14,7 +14,7 @@ for mode in light dark; do
   export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1
   DSDTB_DEMO=/work/testdata/test-stereo-dsd64-1khz.dsf:/work/testdata/test-stereo-dsd64-440hz.dsf $BIN >/tmp/app-$mode.log 2>&1 & AP=$!
   sleep 5
-  WID=$(xdotool search --name "DSD Toolbox" | head -1)
+  WID=$(xdotool search --name "dsdbox" | head -1)
   xdotool windowmove $WID 0 0 windowsize $WID 1100 720; sleep 1
   xdotool windowfocus $WID
   xdotool mousemove 80 169 click 1; sleep 1
@@ -26,5 +26,5 @@ for mode in light dark; do
     import -window root -crop 1100x720+0+0 $OUT/$1-$mode.png
   done
   kill $AP $OB $XP $DBUS_SESSION_BUS_PID 2>/dev/null || true; sleep 1
-  ls "$HOME/Music/DSD Toolbox" 2>/dev/null || true
+  ls "$HOME/Music/dsdbox" 2>/dev/null || true
 done

@@ -662,6 +662,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "clap_complete"
+version = "4.6.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a35200383f20018d41c14d1ab19c1727c697f544492143f7d93aa39f0187848"
+dependencies = [
+ "clap",
+]
+
+[[package]]
 name = "clap_derive"
 version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -678,6 +687,16 @@ name = "clap_lex"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
+
+[[package]]
+name = "clap_mangen"
+version = "0.2.33"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e30ffc187e2e3aeafcd1c6e2aa416e29739454c0ccaa419226d5ecd181f2d78"
+dependencies = [
+ "clap",
+ "roff",
+]
 
 [[package]]
 name = "claxon"
@@ -1190,69 +1209,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dsd-toolbox-core"
-version = "0.1.0"
-dependencies = [
- "alac-encoder",
- "claxon",
- "dirs",
- "dsd-measure",
- "dsd-toolbox-sacd",
- "dsd-upsample",
- "dsd2pcm 0.2.1",
- "flac-codec",
- "md5",
- "serde",
- "serde_json",
- "symphonia",
- "tempfile",
-]
-
-[[package]]
-name = "dsd-toolbox-sacd"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "clap",
- "http",
- "scarletbook",
- "serde",
- "serde_json",
- "tempfile",
- "unicode-general-category",
- "unicode-normalization",
- "unicode-segmentation",
- "ureq",
-]
-
-[[package]]
-name = "dsd-toolbox-tauri"
-version = "0.1.0"
-dependencies = [
- "dsd-toolbox-core",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
- "tauri-plugin-window-state",
-]
-
-[[package]]
-name = "dsd-toolbox-tui"
-version = "0.1.0"
-dependencies = [
- "clap",
- "dirs",
- "dsd-toolbox-core",
- "ratatui",
- "tempfile",
-]
-
-[[package]]
 name = "dsd-upsample"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1278,6 +1234,72 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "904186099469e17d4e70597bf3d4e87e9446f130eb894be506aaef928353079e"
 dependencies = [
  "claxon",
+]
+
+[[package]]
+name = "dsdbox"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "clap_complete",
+ "clap_mangen",
+ "dirs",
+ "dsdbox-core",
+ "dsdbox-sacd",
+ "ratatui",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "dsdbox-core"
+version = "0.1.0"
+dependencies = [
+ "alac-encoder",
+ "claxon",
+ "dirs",
+ "dsd-measure",
+ "dsd-upsample",
+ "dsd2pcm 0.2.1",
+ "dsdbox-sacd",
+ "flac-codec",
+ "md5",
+ "serde",
+ "serde_json",
+ "symphonia",
+ "tempfile",
+]
+
+[[package]]
+name = "dsdbox-gui"
+version = "0.1.0"
+dependencies = [
+ "dsdbox-core",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-notification",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-window-state",
+]
+
+[[package]]
+name = "dsdbox-sacd"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "http",
+ "scarletbook",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "unicode-general-category",
+ "unicode-normalization",
+ "unicode-segmentation",
+ "ureq",
 ]
 
 [[package]]
@@ -3855,6 +3877,12 @@ dependencies = [
  "untrusted",
  "windows-sys 0.52.0",
 ]
+
+[[package]]
+name = "roff"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "323c417e1d9665a65b263ec744ba09030cfb277e9daa0b018a4ab62e57bc8189"
 
 [[package]]
 name = "rustc-hash"

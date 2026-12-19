@@ -24,7 +24,7 @@ lto = true
 codegen-units = 1
 strip = true
 
-[profile.release.package.dsd-toolbox-tauri]
+[profile.release.package.dsdbox-gui]
 opt-level = "s"
 
 [profile.dev.package.scarletbook]

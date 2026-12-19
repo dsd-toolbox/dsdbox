@@ -1,4 +1,4 @@
-// DSD Toolbox. GPL-3.0-or-later. The engines are the core's; this file only shows them.
+// dsdbox. GPL-3.0-or-later. The engines are the core's; this file only shows them.
 const shell = window.shell;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -23,7 +23,7 @@ for (const [fmt, label] of [['wav', 'WAV'], ['flac', 'FLAC'], ['aiff', 'AIFF'], 
       CONVERT_PRESETS.push([`${label} ${bits}-bit / ${khz} kHz`, ok, ok ? '' : 'FLAC output is limited to 88.2 kHz', { rate_hz: hz, format: fmt, bits }]);
     }
 const UPSAMPLE_PRESETS = [['DSD64 (PCM input only)', true, '', 64], ['DSD128', true, '', 128], ['DSD256', true, '', 256], ['DSD512', true, '', 512], ['DSD1024 (about 2.7 GB per 4-minute stereo track)', true, '', 1024]];
-// "~/Music/DSD Toolbox", shortened from the left when long; the full path is the tooltip.
+// "~/Music/dsdbox" (or an existing "~/Music/DSD Toolbox"), shortened from the left when long; the full path is the tooltip.
 let HOME = '';
 function shortPath(p) {
   if (!p) return 'Not chosen (default used)';
@@ -207,7 +207,7 @@ function onJob(j) {
   for (const q of [st.convert, st.upsample]) {
     if (!q.files.some(f => f.jobId === j.id)) continue;
     if (j.state === 'failed') toast(`${j.name}: ${j.message}`);
-    if (j.state === 'done' && !busy(q)) shell.notify('DSD Toolbox', `${q === st.convert ? 'Conversion' : 'Upsampling'} queue finished`).catch(() => {});
+    if (j.state === 'done' && !busy(q)) shell.notify('dsdbox', `${q === st.convert ? 'Conversion' : 'Upsampling'} queue finished`).catch(() => {});
   }
   if (st.page === 'Convert' || st.page === 'Upsample') {
     const q = activeList(); updateRows(q);
@@ -399,7 +399,7 @@ function render() {
 (async function () {
   buildNav();
   st.outDir = await shell.defaultOutput();
-  HOME = st.outDir.replace(/[\\/]Music[\\/]DSD Toolbox$/, '');
+  HOME = st.outDir.replace(/[\\/]Music[\\/](?:dsdbox|DSD Toolbox)$/, '');
   const about = $('#aboutbtn'); if (about) about.onclick = () => $('#about').showModal();
   const snap = await shell.snapshot();
   snap.jobs.forEach(j => st.jobs[j.id] = j); st.results = snap.results;
@@ -415,7 +415,7 @@ function render() {
     if (st.page === 'Copy a disc' && !typing) render();
   });
   // the file manager's "Open With": a file on the command line, or handed over by a second launch
-  const openFile = async f => { if (/\.iso$/i.test(f)) await loadIso(f); else toast('DSD Toolbox opens disc images (.iso) this way.'); };
+  const openFile = async f => { if (/\.iso$/i.test(f)) await loadIso(f); else toast('dsdbox opens disc images (.iso) this way.'); };
   shell.onOpenFile(openFile);
   const first = await shell.takeOpenFile();
   if (first) await openFile(first);
