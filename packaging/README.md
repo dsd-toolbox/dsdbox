@@ -70,6 +70,10 @@ uploads each installer with a SHA256SUMS file. Install it and lint it:
     mkdir -p ../.github/workflows && cp github/release.yml ../.github/workflows/release.yml
     podman run --rm -v ..:/w:Z -w /w docker.io/rhysd/actionlint:latest
 
+`github/release.yml` also builds the Linux packages on GitHub's runner, creates the release, signs and publishes the apt
+repository (`apt-repo.sh`, key fingerprint in `apt-signing-key.fpr`, secret `APT_SIGNING_KEY` of the environment `release`)
+and COPR builds the release from source (`rpm/dsd-toolbox-src.spec`, vendored crates, offline) through `.copr/Makefile` and `rpm/make-srpm.sh`. User commands: `docs/install.md`.
+
 Local equivalent on a Mac or Windows machine, from `apps/tauri/src-tauri`:
 
     cargo install tauri-cli --version "^2" --locked

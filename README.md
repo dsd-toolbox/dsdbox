@@ -15,6 +15,17 @@ shells sit on top of it: a Tauri desktop app (`apps/tauri`) and a terminal UI (`
 
 This is a beta. Windows and macOS builds are described in `packaging/README.md`.
 
+## Install
+
+Every channel, with its commands: [docs/install.md](docs/install.md).
+
+    sudo dnf copr enable aclater/dsd-toolbox-app && sudo dnf install dsd-toolbox
+    flatpak install --user -y ./org.dsdtoolbox.DsdToolbox-0.1.0-beta.1.flatpak
+    curl -fsSL https://github.com/dsd-toolbox/dsd-toolbox-app/releases/download/v0.1.0-beta.1/install.sh | sh
+
+Fedora (COPR), Debian and Ubuntu (apt repository and `.deb`), Flatpak, a Linux archive with `install.sh`, a Windows
+installer and a macOS disk image. The Windows and macOS installers are unsigned in this beta.
+
 ## Build
 
     cargo build --release -p dsd-toolbox-tui

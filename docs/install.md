@@ -1,0 +1,126 @@
+# Install DSD Toolbox
+
+DSD Toolbox 0.1.0-beta.1 is a beta. Every file below comes from the
+[release page](https://github.com/dsd-toolbox/dsd-toolbox-app/releases/tag/v0.1.0-beta.1), with its checksum in `SHA256SUMS`
+and a build provenance attestation. The Windows and macOS installers are not signed yet; the steps below say what to expect.
+
+Check a download before you install it (Linux and macOS), in the folder that holds the file and `SHA256SUMS`:
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
+On macOS use `shasum -a 256 -c SHA256SUMS 2>/dev/null | grep OK`.
+
+## Fedora: COPR (updates through dnf)
+
+The COPR packages are built from the release's source on each tag, so every release arrives through `dnf` without a separate step.
+
+- Full app (`dsd-toolbox` and `dsd-toolbox-tui`): Fedora 44, 45 and rawhide, and openSUSE Tumbleweed, on x86_64.
+- Terminal app only (`dsd-toolbox-tui`): RHEL 9 and 10 and CentOS Stream 9 and 10 (so also Alma and Rocky). Their repositories have no
+  WebKitGTK 4.1, which the graphical app needs (RHEL 9 and Stream 9 have 4.0 only, RHEL 10 and Stream 10 have none). For the
+  graphical app there, use the Flatpak.
+
+```sh
+sudo dnf copr enable aclater/dsd-toolbox-app
+sudo dnf install dsd-toolbox
+```
+
+`dsd-toolbox` is the desktop app and pulls in `dsd-toolbox-tui`, the terminal app. For the terminal app alone, install `dsd-toolbox-tui`.
+Start the app with `dsd-toolbox-tauri` or from the application menu, the terminal app with `dsd-toolbox-tui`.
+
+## Fedora and RHEL: the .rpm file
+
+```sh
+curl -fsSLO https://github.com/dsd-toolbox/dsd-toolbox-app/releases/download/v0.1.0-beta.1/dsd-toolbox-0.1.0~beta.1-1.fc45.x86_64.rpm
+curl -fsSLO https://github.com/dsd-toolbox/dsd-toolbox-app/releases/download/v0.1.0-beta.1/dsd-toolbox-tui-0.1.0~beta.1-1.fc45.x86_64.rpm
+sudo dnf install ./dsd-toolbox-0.1.0~beta.1-1.fc45.x86_64.rpm ./dsd-toolbox-tui-0.1.0~beta.1-1.fc45.x86_64.rpm
+```
+
+## Debian and Ubuntu: apt repository (updates through apt)
+
+Debian 13 and Ubuntu 24.04, amd64. The repository is signed; the signing key's fingerprint is
+`0308 A97B E189 3069 1CF1 9B49 FCC5 6ACC 3142 0D37`. Check it after step 1 with
+`gpg --show-keys --with-fingerprint /etc/apt/keyrings/dsd-toolbox-archive-keyring.asc`.
+
+1. Fetch the key and the source file:
+
+   ```sh
+   sudo install -d -m 0755 /etc/apt/keyrings
+   sudo curl -fsSL -o /etc/apt/keyrings/dsd-toolbox-archive-keyring.asc https://dsd-toolbox.github.io/dsd-toolbox-app/dsd-toolbox-archive-keyring.asc
+   sudo curl -fsSL -o /etc/apt/sources.list.d/dsd-toolbox.sources https://dsd-toolbox.github.io/dsd-toolbox-app/dsd-toolbox.sources
+   ```
+
+2. Install:
+
+   ```sh
+   sudo apt update
+   sudo apt install dsd-toolbox
+   ```
+
+The repository has one suite, `stable`, and carries the betas: apt sorts 0.1.0~beta.1 below 0.1.0, so a beta upgrades to the final release.
+
+## Debian and Ubuntu: the .deb file
+
+```sh
+curl -fsSLO https://github.com/dsd-toolbox/dsd-toolbox-app/releases/download/v0.1.0-beta.1/dsd-toolbox_0.1.0~beta.1-1_amd64.deb
+curl -fsSLO https://github.com/dsd-toolbox/dsd-toolbox-app/releases/download/v0.1.0-beta.1/dsd-toolbox-tui_0.1.0~beta.1-1_amd64.deb
+sudo apt install ./dsd-toolbox_0.1.0~beta.1-1_amd64.deb ./dsd-toolbox-tui_0.1.0~beta.1-1_amd64.deb
+```
+
+## Flatpak
+
+Needs the GNOME 51 runtime (`flatpak install flathub org.gnome.Platform//51`).
+
+```sh
+curl -fsSLO https://github.com/dsd-toolbox/dsd-toolbox-app/releases/download/v0.1.0-beta.1/org.dsdtoolbox.DsdToolbox-0.1.0-beta.1.flatpak
+flatpak install --user -y ./org.dsdtoolbox.DsdToolbox-0.1.0-beta.1.flatpak
+flatpak run org.dsdtoolbox.DsdToolbox
+```
+
+The terminal app is in the same Flatpak: `flatpak run --command=dsd-toolbox-tui org.dsdtoolbox.DsdToolbox --version`.
+Files are opened through the desktop portal (KDE and GNOME); the app also reads the Music folder.
+
+## Any Linux: archive and installer
+
+Installs into `~/.local` and checks the archive against `SHA256SUMS` first; it installs nothing when they differ.
+
+```sh
+curl -fsSL https://github.com/dsd-toolbox/dsd-toolbox-app/releases/download/v0.1.0-beta.1/install.sh | sh
+```
+
+For all users (with sudo), or to remove it again:
+
+```sh
+curl -fsSL https://github.com/dsd-toolbox/dsd-toolbox-app/releases/download/v0.1.0-beta.1/install.sh | sh -s -- --system
+curl -fsSL https://github.com/dsd-toolbox/dsd-toolbox-app/releases/download/v0.1.0-beta.1/install.sh | sh -s -- --uninstall
+```
+
+## Windows 10 and 11
+
+Download `dsd-toolbox-0.1.0-beta.1-x86_64-windows-setup.exe` from the release page and check it in PowerShell:
+
+```powershell
+Get-FileHash .\dsd-toolbox-0.1.0-beta.1-x86_64-windows-setup.exe -Algorithm SHA256
+```
+
+The hash must equal the line for this file in `SHA256SUMS`. The installer is not signed yet, so Windows SmartScreen says
+"Windows protected your PC": choose "More info", then "Run anyway". It installs for the current user only.
+
+## macOS (Apple silicon)
+
+Download `dsd-toolbox-0.1.0-beta.1-aarch64-macos.dmg`, check it with `shasum -a 256 dsd-toolbox-0.1.0-beta.1-aarch64-macos.dmg`
+against `SHA256SUMS`, open it and drag DSD Toolbox to Applications. The app is not signed or notarised yet: on the first start
+Control-click the app, choose Open, then Open again. Or remove the quarantine mark once:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/DSD\ Toolbox.app
+```
+
+## Build from source
+
+```sh
+cargo build --release -p dsd-toolbox-tui
+```
+
+builds the terminal app. The desktop app also needs the webkit2gtk-4.1 and gtk3 development packages (`apps/tauri/NOTES.md`).
