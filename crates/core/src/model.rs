@@ -90,13 +90,15 @@ impl JobKind {
     }
 }
 
-/// PCM file formats the app writes itself (pure Rust).
+/// PCM file formats the app writes itself (FLAC and Ogg FLAC through libFLAC, the rest in Rust).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PcmFormat {
     #[default]
     Wav,
     Flac,
+    /// FLAC in an Ogg container (`.oga`).
+    OggFlac,
     Aiff,
     /// 16-bit only: the encoder crate has no 24-bit path.
     Alac,
@@ -107,6 +109,7 @@ impl PcmFormat {
         match self {
             PcmFormat::Wav => "wav",
             PcmFormat::Flac => "flac",
+            PcmFormat::OggFlac => "oga",
             PcmFormat::Aiff => "aiff",
             PcmFormat::Alac => "m4a",
         }
@@ -115,6 +118,7 @@ impl PcmFormat {
         match self {
             PcmFormat::Wav => "WAV",
             PcmFormat::Flac => "FLAC",
+            PcmFormat::OggFlac => "Ogg FLAC",
             PcmFormat::Aiff => "AIFF",
             PcmFormat::Alac => "ALAC",
         }

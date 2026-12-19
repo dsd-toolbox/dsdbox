@@ -35,7 +35,7 @@ pub enum Cmd {
     Copy(CopyArgs),
     /// Raise DSD or PCM files to a higher DSD rate
     Upsample(UpsampleArgs),
-    /// Turn DSF and DFF files into PCM (WAV, FLAC, AIFF, ALAC)
+    /// Turn DSF and DFF files into PCM (WAV, FLAC, Ogg FLAC, AIFF, ALAC)
     Convert(ConvertArgs),
     /// Measure a DSD file: levels, dynamic range, bands
     Measure(MeasureArgs),
@@ -167,7 +167,7 @@ pub struct UpsampleArgs {
 
 #[derive(Args)]
 pub struct ConvertArgs {
-    /// Output format: wav, flac, aiff or alac (16-bit only)
+    /// Output format: wav, flac, oga (Ogg FLAC), aiff or alac (16-bit only)
     #[arg(long, default_value = "flac")]
     pub to: String,
     /// Bits per sample: 16 or 24

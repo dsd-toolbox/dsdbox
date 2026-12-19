@@ -123,6 +123,24 @@ fn convert_writes_one_flac() {
 }
 
 #[test]
+fn convert_writes_one_ogg_flac() {
+    let out = tempfile::tempdir().unwrap();
+    let src = testdata("test-stereo-dsd64-1khz.dsf");
+    let o = run(&mut dsdbox(&[
+        "convert",
+        "--to",
+        "oga",
+        "-o",
+        out.path().to_str().unwrap(),
+        src.to_str().unwrap(),
+    ]));
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let files: Vec<_> = std::fs::read_dir(out.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(files[0].to_string_lossy().ends_with(".oga"));
+}
+
+#[test]
 fn convert_rejects_alac_at_24_bits() {
     let o = run(&mut dsdbox(&["convert", "--to", "alac", "--bits", "24", "x.dsf"]));
     assert_eq!(o.status.code(), Some(2));

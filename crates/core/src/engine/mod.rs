@@ -6,6 +6,8 @@ pub mod convert;
 pub mod disc;
 pub mod flac;
 pub mod iso;
+#[allow(unsafe_code)]
+mod libflac;
 pub mod lookup;
 pub mod m4a;
 pub mod measure;

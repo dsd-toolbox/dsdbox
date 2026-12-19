@@ -1,10 +1,20 @@
 //! Shared by tests/flac_gate.rs and the cargo-fuzz target (fuzz/fuzz_targets/flac_roundtrip.rs):
 //! encode with the app's FLAC wrapper, decode with an independent decoder (symphonia), and require the
 //! samples to match bit for bit.
+//!
+//! The harness does not care which encoder is behind `encode_under_test`: that one function is the only
+//! place that names the encoder, so another encoder (for example a pure-Rust one) is re-checked against
+//! exactly the same corpus, oracle and fuzz property by changing it alone.
 
-use dsdbox_core::engine::flac::encode_pcm;
+use dsdbox_core::engine::flac::{encode_pcm, Container};
 use dsdbox_core::Tags;
 use std::path::Path;
+
+/// Encodes `samples` (interleaved) to `path`; `ogg` selects Ogg FLAC instead of native FLAC.
+pub fn encode_under_test(path: &Path, ogg: bool, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
+    let c = if ogg { Container::Ogg } else { Container::Flac };
+    encode_pcm(path, c, rate, bits, ch, samples, &Tags::default()).map_err(|e| format!("encode: {e:?}"))
+}
 
 pub const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 352_800];
 
@@ -44,7 +54,11 @@ pub fn decode(path: &Path) -> Result<(u32, u32, usize, Vec<i32>), String> {
 }
 
 pub fn roundtrip(path: &Path, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
-    encode_pcm(path, rate, bits, ch, samples, &Tags::default()).map_err(|e| format!("encode: {e:?}"))?;
+    roundtrip_in(path, false, rate, bits, ch, samples)
+}
+
+pub fn roundtrip_in(path: &Path, ogg: bool, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
+    encode_under_test(path, ogg, rate, bits, ch, samples)?;
     let (b, r, c, got) = decode(path)?;
     if (r, b, c) != (rate, bits, usize::from(ch)) {
         return Err(format!("stream parameters {:?}", (r, b, c)));
@@ -61,7 +75,7 @@ pub fn from_bytes(data: &[u8], dir: &Path) {
     if data.len() < 4 {
         return;
     }
-    let rate = RATES[usize::from(data[0]) % RATES.len()];
+    let rate = RATES[usize::from(data[0] & 0x7F) % RATES.len()];
     let bits = [16u32, 24][usize::from(data[1]) % 2];
     let ch = [1u8, 2, 6][usize::from(data[2]) % 3];
     let body = &data[3..];
@@ -81,11 +95,13 @@ pub fn from_bytes(data: &[u8], dir: &Path) {
             }
         })
         .collect();
-    let path = dir.join("f.flac");
+    let ogg = data[0] & 0x80 != 0;
+    let path = dir.join(if ogg { "f.oga" } else { "f.flac" });
     let _ = std::fs::remove_file(&path);
-    if let Err(e) = roundtrip(&path, rate, bits, ch, &samples) {
+    if let Err(e) = roundtrip_in(&path, ogg, rate, bits, ch, &samples) {
         panic!(
-            "FLAC round trip failed at {rate} Hz {bits}-bit {ch} ch, {} frames: {e}",
+            "{} round trip failed at {rate} Hz {bits}-bit {ch} ch, {} frames: {e}",
+            if ogg { "Ogg FLAC" } else { "FLAC" },
             samples.len() / usize::from(ch)
         );
     }

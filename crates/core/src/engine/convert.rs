@@ -3,6 +3,7 @@
 //! FLAC (`flac-codec`, streaming, with Vorbis comments and the cover), AIFF or 16-bit WAV. The intermediate 24-bit WAV is a temporary file next to
 //! the output, removed on every path.
 
+use super::flac::Container;
 use super::tags::Tags;
 use super::{ensure_dir, stem, Ctx, EngineError, EngineOutput};
 use crate::model::{ConvertSpec, PcmFormat};
@@ -144,7 +145,8 @@ pub fn encode(wav: &Path, out: &Path, format: PcmFormat, bits: u32, tags: &Tags,
     let part = out.with_extension(format!("{}.part", format.ext()));
     let res = (|| -> Result<(), EngineError> {
         match format {
-            PcmFormat::Flac => write_flac(&mut rd, &part, bits, tags, ctx, label),
+            PcmFormat::Flac => write_flac(&mut rd, &part, Container::Flac, bits, tags, ctx, label),
+            PcmFormat::OggFlac => write_flac(&mut rd, &part, Container::Ogg, bits, tags, ctx, label),
             PcmFormat::Aiff => write_aiff(&mut rd, &part, bits, ctx, label),
             PcmFormat::Wav => write_wav(&mut rd, &part, bits, ctx, label),
             PcmFormat::Alac => write_alac(&mut rd, &part, tags, ctx, label),
@@ -187,19 +189,36 @@ fn next_block(
     Ok(got)
 }
 
-fn write_flac(rd: &mut WavReader<BufReader<File>>, part: &Path, bits: u32, tags: &Tags, ctx: &Ctx, label: &str) -> Result<(), EngineError> {
+fn write_flac(
+    rd: &mut WavReader<BufReader<File>>,
+    part: &Path,
+    container: Container,
+    bits: u32,
+    tags: &Tags,
+    ctx: &Ctx,
+    label: &str,
+) -> Result<(), EngineError> {
     let info = rd.info();
     let ch = usize::from(info.channels);
     let (mut q, mut bufs) = (Quantizer::new(bits), vec![Vec::new(); ch]);
     let mut done = 0u64;
-    super::flac::encode(part, info.sample_rate, bits, info.channels as u8, info.frames, tags, |inter| {
-        if !ctx.progress(80.0 + done as f64 / info.frames.max(1) as f64 * 20.0, label) {
-            return Err(EngineError::Cancelled);
-        }
-        let n = next_block(rd, &mut q, BLOCK, &mut bufs, inter)?;
-        done += n as u64;
-        Ok(n)
-    })
+    super::flac::encode(
+        part,
+        container,
+        info.sample_rate,
+        bits,
+        info.channels as u8,
+        info.frames,
+        tags,
+        |inter| {
+            if !ctx.progress(80.0 + done as f64 / info.frames.max(1) as f64 * 20.0, label) {
+                return Err(EngineError::Cancelled);
+            }
+            let n = next_block(rd, &mut q, BLOCK, &mut bufs, inter)?;
+            done += n as u64;
+            Ok(n)
+        },
+    )
 }
 
 fn write_wav(rd: &mut WavReader<BufReader<File>>, part: &Path, bits: u32, ctx: &Ctx, label: &str) -> Result<(), EngineError> {

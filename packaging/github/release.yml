@@ -56,7 +56,7 @@ jobs:
       - name: Build dependencies
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libssl-dev libxdo-dev libayatana-appindicator3-dev pkg-config flatpak
+          sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libssl-dev libxdo-dev libayatana-appindicator3-dev pkg-config cmake flatpak
       - name: Build the two binaries
         run: cargo build --release --locked -p dsdbox -p dsdbox-gui
       - name: Stage, tarball, RPM, DEB
@@ -115,6 +115,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+      - name: cmake (libflac-sys builds libFLAC and libogg with it)
+        shell: bash
+        run: cmake --version
       - name: Install the Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
       - name: Generate icons

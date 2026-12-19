@@ -9,9 +9,14 @@ description = "dsdbox terminal app (ratatui)"
 name = "dsdbox"
 path = "src/main.rs"
 
+[features]
+default = ["bundled-flac"]
+# Off for distro packages, which link the system libFLAC.
+bundled-flac = ["dsdbox-core/bundled-flac"]
+
 [dependencies]
 ratatui = "0.30"
-dsdbox-core = { path = "../../crates/core" }
+dsdbox-core = { path = "../../crates/core", default-features = false }
 dsdbox-sacd = { path = "../../crates/sacd" }
 clap.workspace = true
 dirs.workspace = true

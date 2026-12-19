@@ -1,16 +1,16 @@
-//! The permanent FLAC quality gate. We do not maintain a FLAC library: every flac-codec update must pass
-//! this before it is merged. Parts: (1) bit-exact round trips over a generated corpus, (2) conformance with
-//! the reference `flac` and `metaflac` and with symphonia, (3) a seeded smoke run of the fuzz property,
-//! (4) size and speed against `flac -5` and `flac -8` (baseline in tests/flac_baseline.txt).
+//! The permanent FLAC quality gate. The encoder is libFLAC; this gate also stays the check for any other encoder
+//! that is ever tried (see tests/flac_roundtrip_common.rs). Parts: (1) bit-exact round trips over a generated
+//! corpus, in FLAC and in Ogg FLAC, (2) conformance with the reference `flac` and `metaflac` and with symphonia,
+//! (3) a seeded smoke run of the fuzz property, (4) size and speed against the `flac -8` command.
 //!
 //! The reference tools come from the CI image (Fedora `flac`). When they are missing the tests that need them
 //! fail if DSDTB_REQUIRE_FLAC=1 (set in CI) and are skipped with a message otherwise.
 
 mod flac_roundtrip_common;
 
-use dsdbox_core::engine::flac::encode_pcm;
+use dsdbox_core::engine::flac::{encode_pcm, Container};
 use dsdbox_core::Tags;
-use flac_roundtrip_common::{decode, roundtrip, RATES};
+use flac_roundtrip_common::{decode, roundtrip, roundtrip_in, RATES};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -98,7 +98,8 @@ fn round_trip_short_and_odd_lengths() {
     }
 }
 
-/// The inputs the fuzz job found: a last block of 4 or 8 frames made flac-codec 1.3.3 write a broken stream.
+/// The inputs the fuzz job found with flac-codec (a last block of 4 or 8 frames gave a broken stream); kept as
+/// regression cases for whatever encoder is behind the wrapper.
 #[test]
 fn a_very_short_last_block_round_trips() {
     let d = tmp();
@@ -107,6 +108,78 @@ fn a_very_short_last_block_round_trips() {
     roundtrip(&p, 96_000, 24, 2, &[0, 0, 0, 256, -256, 0, 0, 12_288 * 256]).unwrap();
     let long: Vec<i32> = (0..4096 + 8).map(|i| if i == 4100 { 12_288 } else { (i % 3) - 1 }).collect();
     roundtrip(&p, 88_200, 16, 1, &long).unwrap();
+}
+
+#[test]
+fn ogg_flac_round_trips() {
+    let dir = tmp();
+    let p = dir.path().join("t.oga");
+    for rate in [44_100u32, 88_200, 352_800] {
+        for bits in [16u32, 24] {
+            for ch in [1usize, 2, 6] {
+                for (name, s) in signals(bits, ch, 9_001) {
+                    roundtrip_in(&p, true, rate, bits, ch as u8, &s)
+                        .unwrap_or_else(|e| panic!("ogg {rate} Hz {bits}-bit {ch} ch {name}: {e}"));
+                }
+            }
+        }
+    }
+    for frames in [1usize, 2, 15, 4096, 4097, 12_345] {
+        let s: Vec<i32> = (0..frames * 2).map(|i| (i as i32 * 37) % 2001 - 1000).collect();
+        roundtrip_in(&p, true, 96_000, 24, 2, &s).unwrap_or_else(|e| panic!("ogg {frames} frames: {e}"));
+    }
+}
+
+#[test]
+fn ogg_flac_is_accepted_by_the_reference_decoder_with_tags_and_cover() {
+    if !have("flac") {
+        return;
+    }
+    let dir = tmp();
+    let tags = Tags {
+        title: Some("Title \u{e9}".into()),
+        artist: Some("Artist".into()),
+        album: Some("Album".into()),
+        cover: Some(("image/jpeg".into(), b"\xFF\xD8\xFF\xE0cover\xFF\xD9".to_vec())),
+    };
+    for (rate, bits, ch) in [(88_200u32, 24u32, 2usize), (176_400, 16, 2), (88_200, 24, 6)] {
+        let s = signals(bits, ch, 20_000).remove(3).1;
+        let p = dir.path().join(format!("o-{rate}-{bits}-{ch}.oga"));
+        encode_pcm(&p, Container::Ogg, rate, bits, ch as u8, &s, &tags).unwrap();
+        let bytes = std::fs::read(&p).unwrap();
+        assert_eq!(&bytes[..4], b"OggS");
+        assert!(bytes.windows(5).any(|w| w == b"\x7FFLAC"), "Ogg FLAC mapping header");
+        let t = Command::new("flac").args(["-t", "-s"]).arg(&p).output().unwrap();
+        assert!(t.status.success(), "flac -t: {}", String::from_utf8_lossy(&t.stderr));
+        // The reference decoder is the oracle for the samples.
+        let d = Command::new("flac")
+            .args(["-d", "-s", "-c", "--force-raw-format", "--endian=little", "--sign=signed"])
+            .arg(&p)
+            .output()
+            .unwrap();
+        assert!(d.status.success());
+        let w = (bits / 8) as usize;
+        let got: Vec<i32> = d
+            .stdout
+            .chunks_exact(w)
+            .map(|c| {
+                if w == 2 {
+                    i32::from(i16::from_le_bytes([c[0], c[1]]))
+                } else {
+                    i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8
+                }
+            })
+            .collect();
+        assert!(got == s, "flac -d samples differ at {rate} Hz {bits}-bit {ch} ch");
+        // tags and picture are in the packets libFLAC wrote
+        for want in [&b"TITLE=Title \xC3\xA9"[..], b"ARTIST=Artist", b"ALBUM=Album", b"image/jpeg"] {
+            assert!(
+                bytes.windows(want.len()).any(|x| x == want),
+                "missing {:?}",
+                String::from_utf8_lossy(want)
+            );
+        }
+    }
 }
 
 #[test]
@@ -181,7 +254,7 @@ fn conformance_with_reference_tools_and_symphonia() {
             for (ch, frames) in [(1usize, 20_000usize), (2, 20_000), (6, 9_000), (2, 100)] {
                 let s = signals(bits, ch, frames).remove(3).1; // white noise: the hardest for the coder
                 let p = dir.path().join(format!("c-{rate}-{bits}-{ch}-{frames}.flac"));
-                encode_pcm(&p, rate, bits, ch as u8, &s, &tags).unwrap();
+                encode_pcm(&p, Container::Flac, rate, bits, ch as u8, &s, &tags).unwrap();
                 let what = format!("{rate} Hz {bits}-bit {ch} ch {frames} frames");
                 // the reference decoder
                 let t = Command::new("flac").args(["-t", "-s"]).arg(&p).output().unwrap();
@@ -224,14 +297,6 @@ fn conformance_with_reference_tools_and_symphonia() {
 }
 
 // ---- compression and speed against the reference encoder ---------------------------------------
-
-const BASELINE: &str = include_str!("flac_baseline.txt");
-
-fn baseline(key: &str) -> Option<f64> {
-    BASELINE
-        .lines()
-        .find_map(|l| l.strip_prefix(key)?.trim().strip_prefix('=')?.trim().parse().ok())
-}
 
 /// A few seconds of the test DSD files as 24-bit PCM (a real recording of tones, with the converter's noise floor),
 /// repeated to about 30 s so the timing is steady.
@@ -302,60 +367,41 @@ fn best_of<F: FnMut()>(n: usize, mut f: F) -> f64 {
         .fold(f64::MAX, f64::min)
 }
 
+/// Our wrapper against the `flac -8` command on the same PCM: the same encoder, so the size must agree to within
+/// the tags and the time must not be far off (the command's start-up and WAV parsing are in its time).
 #[test]
 fn size_and_speed_against_the_reference_encoder() {
     if !have("flac") {
         return;
     }
-    let mut report = String::new();
     let mut failures = Vec::new();
     for (name, file) in [("a", "test-stereo-dsd64-440hz.dsf"), ("b", "test-stereo-dsd64-1khz.dsf")] {
         let (samples, wav, dir) = music(176_400, file);
         let ours = dir.path().join("ours.flac");
-        let t_ours = best_of(3, || encode_pcm(&ours, 176_400, 24, 2, &samples, &Tags::default()).unwrap());
+        let t_ours = best_of(3, || {
+            encode_pcm(&ours, Container::Flac, 176_400, 24, 2, &samples, &Tags::default()).unwrap()
+        });
         let size = std::fs::metadata(&ours).unwrap().len() as f64;
-        let mut refs = Vec::new();
-        for level in ["-5", "-8"] {
-            let out = dir.path().join(format!("ref{level}.flac"));
-            let t = best_of(3, || {
-                assert!(Command::new("flac")
-                    .args([level, "-s", "-f", "--no-padding", "--no-seektable", "-o"])
-                    .arg(&out)
-                    .arg(&wav)
-                    .status()
-                    .unwrap()
-                    .success());
-            });
-            refs.push((level, std::fs::metadata(&out).unwrap().len() as f64, t));
+        let out = dir.path().join("ref8.flac");
+        let t_ref = best_of(3, || {
+            assert!(Command::new("flac")
+                .args(["-8", "-s", "-f", "--no-padding", "--no-seektable", "-o"])
+                .arg(&out)
+                .arg(&wav)
+                .status()
+                .unwrap()
+                .success());
+        });
+        let ref_size = std::fs::metadata(&out).unwrap().len() as f64;
+        eprintln!("{name}: ours {size} B in {t_ours:.3} s; flac -8 {ref_size} B in {t_ref:.3} s");
+        if size > ref_size * 1.001 {
+            failures.push(format!("{name}: size {size} is more than 0.1% above flac -8 ({ref_size})"));
         }
-        let (r5, r8) = (&refs[0], &refs[1]);
-        report.push_str(&format!(
-            "{name}_size = {size}\n{name}_flac5_size = {}\n{name}_flac8_size = {}\n",
-            r5.1, r8.1
-        ));
-        let ratio = t_ours / r5.2;
-        report.push_str(&format!("{name}_time_vs_flac5 = {ratio:.3}\n"));
-        eprintln!(
-            "{name}: ours {size} B in {t_ours:.3} s; flac -5 {} B in {:.3} s; flac -8 {} B in {:.3} s",
-            r5.1, r5.2, r8.1, r8.2
-        );
-        if std::env::var("DSDTB_UPDATE_BASELINE").is_err() {
-            if let Some(b) = baseline(&format!("{name}_size")) {
-                if size > b * 1.01 {
-                    failures.push(format!("{name}: size {size} is more than 1% above the baseline {b}"));
-                }
-            }
-            if let Some(b) = baseline(&format!("{name}_time_vs_flac5")) {
-                if ratio > b * 1.25 {
-                    failures.push(format!(
-                        "{name}: encode time {ratio:.3} x flac -5 is more than 25% above the baseline {b}"
-                    ));
-                }
-            }
+        if t_ours > t_ref * 1.5 {
+            failures.push(format!(
+                "{name}: encode time {t_ours:.3} s is more than 1.5 x flac -8 ({t_ref:.3} s)"
+            ));
         }
-    }
-    if std::env::var("DSDTB_UPDATE_BASELINE").is_ok() {
-        std::fs::write("tests/flac_baseline.txt", report).unwrap();
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }

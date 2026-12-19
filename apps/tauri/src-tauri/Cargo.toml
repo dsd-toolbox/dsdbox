@@ -5,6 +5,11 @@ edition.workspace = true
 license.workspace = true
 description = "dsdbox app prototype (Tauri track)"
 
+[features]
+default = ["bundled-flac"]
+# Off for distro packages, which link the system libFLAC.
+bundled-flac = ["dsdbox-core/bundled-flac"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -20,4 +25,4 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"
 serde.workspace = true
 serde_json.workspace = true
-dsdbox-core = { path = "../../../crates/core" }
+dsdbox-core = { path = "../../../crates/core", default-features = false }

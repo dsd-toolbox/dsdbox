@@ -10,7 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 dsdbox-core = { path = "../crates/core" }
-symphonia = { version = "0.6", default-features = false, features = ["flac"] }
+symphonia = { version = "0.6", default-features = false, features = ["flac", "ogg"] }
 tempfile = "3"
 
 [[bin]]

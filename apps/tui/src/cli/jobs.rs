@@ -27,9 +27,10 @@ fn pcm_format(s: &str) -> Result<PcmFormat, String> {
     match s {
         "wav" => Ok(PcmFormat::Wav),
         "flac" => Ok(PcmFormat::Flac),
+        "oga" | "ogg-flac" | "ogg_flac" => Ok(PcmFormat::OggFlac),
         "aiff" => Ok(PcmFormat::Aiff),
         "alac" | "m4a" => Ok(PcmFormat::Alac),
-        _ => Err(format!("--to is wav, flac, aiff or alac, not {s:?}")),
+        _ => Err(format!("--to is wav, flac, oga, aiff or alac, not {s:?}")),
     }
 }
 

@@ -16,6 +16,9 @@ Requires:       dsdbox-cli = %{version}-%{release}
 Requires:       webkit2gtk4.1
 Requires:       gtk3
 Requires:       hicolor-icon-theme
+# libFLAC and libogg are built into the prebuilt binaries (libflac-sys); see docs/third-party-notices.md.
+Provides:       bundled(flac-libs) = 1.5.0
+Provides:       bundled(libogg) = 1.3.6
 
 %description
 dsdbox is one application for working with DSD audio: measure files,
@@ -24,6 +27,8 @@ This package contains the graphical application.
 
 %package cli
 Summary:        dsdbox command line and terminal app
+Provides:       bundled(flac-libs) = 1.5.0
+Provides:       bundled(libogg) = 1.3.6
 
 %description cli
 The dsdbox command: the terminal app (no arguments) and the commands copy, convert,

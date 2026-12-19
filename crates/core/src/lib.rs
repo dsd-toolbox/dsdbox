@@ -3,6 +3,8 @@
 //! No UI types. Work runs on worker threads and reports through [`Event`]s; a cancel flag
 //! stops a job at its next progress call. See `API.md`.
 
+#![deny(unsafe_code)]
+
 pub mod core;
 pub mod engine;
 pub mod model;

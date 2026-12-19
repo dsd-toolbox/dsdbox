@@ -356,6 +356,58 @@ fn flac_samples(path: &Path) -> (u32, u32, u32, Vec<i32>) {
     (i.channels, i.sample_rate, i.bits_per_sample, v)
 }
 
+/// PICTURE blocks of a native FLAC file: (picture type, MIME type, image bytes).
+fn flac_pictures(path: &Path) -> Vec<(u32, String, Vec<u8>)> {
+    let b = std::fs::read(path).unwrap();
+    assert_eq!(&b[..4], b"fLaC");
+    let be = |o: usize| u32::from_be_bytes(b[o..o + 4].try_into().unwrap()) as usize;
+    let (mut o, mut out) = (4, Vec::new());
+    loop {
+        let (last, kind) = (b[o] & 0x80 != 0, b[o] & 0x7F);
+        let len = usize::from(b[o + 1]) << 16 | usize::from(b[o + 2]) << 8 | usize::from(b[o + 3]);
+        o += 4;
+        if kind == 6 {
+            let mime_len = be(o + 4);
+            let mime = String::from_utf8(b[o + 8..o + 8 + mime_len].to_vec()).unwrap();
+            let p = o + 8 + mime_len;
+            let p = p + 4 + be(p) + 16;
+            out.push((be(o) as u32, mime, b[p + 4..p + 4 + be(p)].to_vec()));
+        }
+        o += len;
+        if last {
+            return out;
+        }
+    }
+}
+
+#[test]
+fn ogg_flac_is_written_as_oga_and_decodes_to_the_same_samples() {
+    let dir = tempfile::tempdir().unwrap();
+    let wav = run_convert(PcmFormat::Wav, 24, 88_200, dir.path());
+    let oga = run_convert(PcmFormat::OggFlac, 24, 88_200, dir.path());
+    assert_eq!(oga.extension().and_then(|e| e.to_str()), Some("oga"));
+    assert_eq!(&std::fs::read(&oga).unwrap()[..4], b"OggS");
+    if let Ok(o) = std::process::Command::new("flac").args(["-t", "-s"]).arg(&oga).output() {
+        assert!(o.status.success(), "flac -t: {}", String::from_utf8_lossy(&o.stderr));
+    }
+    let (_, _, w) = wav_samples(&wav);
+    let raw = std::process::Command::new("flac")
+        .args(["-d", "-s", "-c", "--force-raw-format", "--endian=little", "--sign=signed"])
+        .arg(&oga)
+        .output();
+    if let Ok(raw) = raw {
+        assert!(raw.status.success());
+        let got: Vec<i32> = raw
+            .stdout
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|c| i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8)
+            .collect();
+        assert!(got == w, "Ogg FLAC samples differ from WAV samples");
+    }
+}
+
 #[test]
 fn flac_24_is_bit_exact_with_wav() {
     let dir = tempfile::tempdir().unwrap();
@@ -703,11 +755,11 @@ fn flac_carries_tags_and_cover() {
     assert_eq!(r.get_tag("ARTIST").collect::<Vec<_>>(), ["Test Artist"]);
     assert_eq!(r.get_tag("ALBUM").collect::<Vec<_>>(), ["Test Album"]);
     // the front-cover picture block is in the file with the image bytes
-    let pics: Vec<flac_codec::metadata::Picture> = flac_codec::metadata::blocks_of(&out).map(|p| p.unwrap()).collect();
+    let pics = flac_pictures(Path::new(&out));
     assert_eq!(pics.len(), 1);
-    assert_eq!(pics[0].picture_type, flac_codec::metadata::PictureType::FrontCover);
-    assert_eq!(pics[0].media_type, "image/jpeg");
-    assert_eq!(pics[0].data, FAKE_JPEG);
+    assert_eq!(pics[0].0, 3, "front cover");
+    assert_eq!(pics[0].1, "image/jpeg");
+    assert_eq!(pics[0].2, FAKE_JPEG);
     // audio is still intact
     assert!(r.samples().count() > 1000);
 }

@@ -127,6 +127,7 @@ dsdbox copy disc.iso --area stereo --out ~/Music/dsdbox
 dsdbox copy ps3://192.0.2.20
 dsdbox info disc.iso --json
 dsdbox convert track.dsf --to flac --bits 24
+dsdbox convert track.dsf --to oga --bits 24   # Ogg FLAC
 dsdbox upsample track.dsf --rate 256
 dsdbox measure track.dsf
 dsdbox settings path

@@ -16,7 +16,7 @@ const PAGES = ['Copy a disc', 'Convert', 'Upsample', 'Measure'];
 // Results sits alone at the bottom of the sidebar, so it does not compete with the main functions.
 const BOTTOM = ['Results'];
 const CONVERT_PRESETS = [];
-for (const [fmt, label] of [['wav', 'WAV'], ['flac', 'FLAC'], ['aiff', 'AIFF'], ['alac', 'ALAC (m4a)']])
+for (const [fmt, label] of [['wav', 'WAV'], ['flac', 'FLAC'], ['ogg_flac', 'Ogg FLAC'], ['aiff', 'AIFF'], ['alac', 'ALAC (m4a)']])
   for (const [hz, khz] of [[88200, '88.2'], [176400, '176.4'], [352800, '352.8']])
     for (const bits of fmt === 'alac' ? [16] : [24, 16]) {
       const ok = true;
@@ -158,7 +158,7 @@ function queueCard(q, kind, presets) {
   const rows = q.files.map((f, i) => `<li class="q" id="row${i}" title="${esc((jobOf(f) && jobOf(f).message) || '')}"><span class="name" title="${esc(f.path)}">${esc(f.name)}</span><span class="muted">${fmtSize(f.size)}</span><span class="muted">${esc(q.preset)}</span><progress max="100" value="${fpct(f)}" aria-label="Progress ${Math.round(fpct(f))}%"></progress><span class="state ${fstate(f)}">${stateText(f)}</span></li>`).join('');
   const has = s => q.files.some(f => f.jobId && fstate(f) === s);
   const fresh = q.files.some(f => !f.jobId);
-  const note = kind === 'Convert' ? 'Output: WAV, AIFF, FLAC or ALAC (16-bit only), 16 or 24 bit (16-bit is dithered). Input must be DSD64.' : 'DSD input goes to DSD128 and up; DSD64 output needs a PCM input (WAV, FLAC, AIFF, ALAC, MP3, AAC or Ogg Vorbis).';
+  const note = kind === 'Convert' ? 'Output: WAV, AIFF, FLAC, Ogg FLAC (.oga) or ALAC (16-bit only), 16 or 24 bit (16-bit is dithered). Input must be DSD64.' : 'DSD input goes to DSD128 and up; DSD64 output needs a PCM input (WAV, FLAC, AIFF, ALAC, MP3, AAC or Ogg Vorbis).';
   const rs = q.files.map(resOf).filter(Boolean);
   const sum = rs.reduce((a, r) => { const x = r.data; if (x && x.written !== undefined) { a.written += x.written; a.skipped += x.skipped; a.replaced += x.replaced; a.failed += x.failed; } else if (r.outcome === 'failed') a.failed++; return a; }, { written: 0, skipped: 0, replaced: 0, failed: 0 });
   const summary = rs.length && !busy(q) ? `<div class="row progline"><span class="summary" role="status">${esc(summaryText(sum))}</span><button class="btn small" id="openq">Open folder</button></div>` : '';

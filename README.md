@@ -33,7 +33,7 @@ installer and a macOS disk image. The Windows and macOS installers are unsigned 
     dsdbox disc.iso              # terminal app on Copy a disc
     dsdbox copy disc.iso --out ~/Music/dsdbox
     dsdbox info disc.iso --json
-    dsdbox convert a.dsf --to flac --bits 24
+    dsdbox convert a.dsf --to flac --bits 24      # or --to oga for Ogg FLAC
     dsdbox upsample a.dsf --rate 256
     dsdbox measure a.dsf
     dsdbox settings path

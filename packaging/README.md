@@ -4,6 +4,16 @@ Version 0.1.0-beta.1 (file `VERSION`). App id io.github.dsd_toolbox.dsdbox, lice
 Every Linux target repackages two release binaries, `dsdbox-gui` (GUI) and `dsdbox` (terminal).
 Artefacts land in `packaging/dist/`. Run every command from the `packaging` folder.
 
+## Which libFLAC
+
+FLAC and Ogg FLAC output uses libFLAC. The binaries built here (and so the release `.rpm`, `.deb`, Flatpak, tarball,
+Windows and macOS installers) bundle libFLAC and libogg: `libflac-sys` builds them with cmake, which the Ubuntu
+container and the GitHub runners have. They are bundled on purpose: one binary serves every Linux target, and the
+system library's soname differs between them (libFLAC.so.12 on Ubuntu 24.04, .14 on Debian 13 and Fedora 45). A package
+that a distribution builds from source (`rpm/dsdbox-src.spec`, the COPR package) uses `--no-default-features` and links
+the system libFLAC (`BuildRequires: pkgconfig(flac)`, the library is found by the ELF dependency). libFLAC 1.3.3 (RHEL 9,
+Ubuntu 22.04) is enough: dsdbox writes 16 and 24 bit only (32-bit PCM needs 1.4). Licences: `docs/third-party-notices.md`.
+
 ## 0. Build and stage the binaries
 
     ./build-binaries.sh

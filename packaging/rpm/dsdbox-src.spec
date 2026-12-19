@@ -31,6 +31,9 @@ ExclusiveArch:  x86_64 aarch64
 BuildRequires:  cargo >= 1.94
 BuildRequires:  rust >= 1.94
 BuildRequires:  gcc
+# FLAC and Ogg FLAC output: link the distribution's libFLAC (libflac-sys without its bundled build, so no cmake).
+# 1.3.3 (RHEL 9) is enough: dsdbox writes 16 and 24 bit only, and the calls it makes are all in 1.3.
+BuildRequires:  pkgconfig(flac)
 %if %{with_gui}
 BuildRequires:  pkgconfig(webkit2gtk-4.1)
 BuildRequires:  pkgconfig(javascriptcoregtk-4.1)
@@ -80,9 +83,9 @@ CFG
 
 %build
 %if %{with_gui}
-cargo build --release --offline --locked -p dsdbox-gui -p dsdbox
+cargo build --release --offline --locked --no-default-features -p dsdbox-gui -p dsdbox
 %else
-cargo build --release --offline --locked -p dsdbox
+cargo build --release --offline --locked --no-default-features -p dsdbox
 %endif
 
 %install
