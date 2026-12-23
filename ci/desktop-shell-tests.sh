@@ -7,8 +7,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 work=$(mktemp -d)
-trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
+core=
+trap '[ -z "$core" ] || kill "$core" 2>/dev/null || true; chmod -R u+w "$work"; rm -rf "$work"' EXIT
 mkdir "$work/rpms" "$work/root" "$work/home" "$work/keys"
+
+# The engine needs none of the packages: compile it while they download.
+export CARGO_PROFILE_DEV_DEBUG=0
+cargo build --locked -p dsdbox-core > "$work/core.log" 2>&1 &
+core=$!
 
 packages=(webkit2gtk4.1-devel gtk3-devel libsoup3-devel javascriptcoregtk4.1-devel librsvg2-devel openssl-devel)
 HOME="$work/home" dnf -y -q --setopt=install_weak_deps=False --setopt=retries=5 \
@@ -24,10 +30,11 @@ rpmkeys --dbpath "$work/keys" --define '_pkgverify_level all' --checksig "$work"
 }
 
 rm -f "$work"/rpms/glibc-*.rpm # keep the image's own C library
+# One tar for all (-i: go on after each archive's end), so that read-only folders are set only at the very end.
 for rpm in "$work"/rpms/*.rpm; do
-  rpm2archive -n - < "$rpm" | tar -x --no-same-owner --delay-directory-restore -C "$work/root"
-  chmod -R u+w "$work/root"
-done
+  rpm2archive -n - < "$rpm"
+done | tar -xi --no-same-owner --delay-directory-restore -C "$work/root"
+chmod -R u+w "$work/root"
 
 # A library that the image already has is not downloaded: point its development link at the image's copy.
 lib="$work/root/usr/lib64"
@@ -41,6 +48,12 @@ done < <(find "$lib" -maxdepth 1 -xtype l -name '*.so')
 export PKG_CONFIG_PATH="$lib/pkgconfig:$work/root/usr/share/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$work/root"
 pkg-config --modversion webkit2gtk-4.1 gtk+-3.0
 echo "packages ready after ${SECONDS} s"
+wait "$core" || {
+  tail -n 40 "$work/core.log"
+  exit 1
+}
+core=
+echo "engine ready after ${SECONDS} s"
 
-export LIBRARY_PATH="$lib" LD_LIBRARY_PATH="$lib" CARGO_PROFILE_DEV_DEBUG=0
+export LIBRARY_PATH="$lib" LD_LIBRARY_PATH="$lib"
 cargo test --locked -p dsdbox-gui
