@@ -21,8 +21,8 @@ The three ways to use it do not offer the same yet:
 |---|---|---|---|
 | Copy a disc | DSF, DFF | DSF, DFF | also `dff-dst`, track choice, names, salvage |
 | Convert | every format and rate | 15 presets | every format and rate |
-| Upsample | DSD64 to DSD1024, DSF or DFF; also DSD64 to PCM | DSD128 to DSD1024, DSF or DFF | DSD64 to DSD1024, DSF or DFF |
-| Upsample input | DSF, DFF, WAV, FLAC, AIFF, M4A, MP3, AAC, OGG | DSF, DFF, WAV, FLAC | as the desktop app |
+| Upsample | DSD64 to DSD1024, DSF or DFF; also DSD64 to PCM | as the desktop app | DSD64 to DSD1024, DSF or DFF |
+| Upsample input | DSF, DFF, WAV, FLAC, AIFF, M4A, MP3, AAC, OGG | as the desktop app | as the desktop app |
 | Measure a file | yes | not yet | `measure` |
 | Submit ISRCs | no | no | `isrc-submit` ([guide](docs/isrc-submit.md)) |
 
