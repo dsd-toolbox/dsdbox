@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const FILE_NAME: &str = "dsd-toolbox.log";
+pub const FILE_NAME: &str = "dsdbox.log";
 /// The file before the current one.
-pub const OLD_NAME: &str = "dsd-toolbox.old.log";
+pub const OLD_NAME: &str = "dsdbox.old.log";
 pub const MAX_BYTES: u64 = 512 * 1024;
 /// One line is cut here, so a runaway message cannot push everything else out.
 const MAX_LINE: usize = 4000;

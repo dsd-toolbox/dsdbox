@@ -53,10 +53,22 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// `~/Music/DSD Toolbox` (or the user profile on Windows).
+/// `~/Music/dsdbox` (or the user profile on Windows). An existing `~/Music/DSD Toolbox`, the folder of the
+/// app's earlier name, is kept in use when there is no `~/Music/dsdbox` yet.
 pub fn default_output_dir() -> PathBuf {
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    home.join("Music").join("DSD Toolbox")
+    output_dir_in(&home.join("Music"))
+}
+
+/// The output folder inside a Music folder: `dsdbox`, unless only the legacy `DSD Toolbox` exists.
+pub fn output_dir_in(music: &Path) -> PathBuf {
+    let new = music.join("dsdbox");
+    let legacy = music.join("DSD Toolbox");
+    if !new.exists() && legacy.is_dir() {
+        legacy
+    } else {
+        new
+    }
 }
 
 impl Core {

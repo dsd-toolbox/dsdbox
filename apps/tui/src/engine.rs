@@ -1,5 +1,5 @@
 //! The narrow adapter between the UI and whatever does the work. The UI and `model` only know this trait;
-//! `FakeEngine` (timers, used by `--dump` and UI tests) and `CoreEngine` (dsd_toolbox_core) implement it.
+//! `FakeEngine` (timers, used by `--dump` and UI tests) and `CoreEngine` (dsdbox_core) implement it.
 
 use std::collections::HashMap;
 

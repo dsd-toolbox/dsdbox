@@ -1,9 +1,14 @@
 [package]
-name = "dsd-toolbox-tauri"
+name = "dsdbox-gui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "DSD Toolbox app prototype (Tauri track)"
+description = "dsdbox app prototype (Tauri track)"
+
+[features]
+default = ["bundled-flac"]
+# Off for distro packages, which link the system libFLAC.
+bundled-flac = ["dsdbox-core/bundled-flac"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -19,7 +24,7 @@ tauri-plugin-notification = "2"
 tauri-plugin-window-state = "2"
 serde.workspace = true
 serde_json.workspace = true
-dsd-toolbox-core = { path = "../../../crates/core" }
+dsdbox-core = { path = "../../../crates/core", default-features = false }
 
 # A second launch (the file manager's "Open With") hands its file to the open window. Not on macOS: there the system
 # itself keeps an app to one instance, and the plugin's channel would be a socket with a fixed name in /tmp.

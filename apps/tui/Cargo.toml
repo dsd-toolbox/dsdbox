@@ -1,19 +1,41 @@
 [package]
-name = "dsd-toolbox-tui"
+name = "dsdbox"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "DSD Toolbox terminal app (ratatui)"
+description = "dsdbox terminal app (ratatui)"
 
 [[bin]]
-name = "dsd-toolbox-tui"
+name = "dsdbox"
 path = "src/main.rs"
+
+[features]
+default = ["bundled-flac"]
+# Off for distro packages, which link the system libFLAC.
+bundled-flac = ["dsdbox-core/bundled-flac"]
 
 [dependencies]
 ratatui = "0.30"
-dsd-toolbox-core = { path = "../../crates/core" }
+dsdbox-core = { path = "../../crates/core", default-features = false }
+dsdbox-sacd = { path = "../../crates/sacd" }
 clap.workspace = true
 dirs.workspace = true
+serde_json.workspace = true
+
+# The password prompt: terminal echo, and its restoration on Ctrl-C.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rustix = { version = "1", features = ["termios"] }
+signal-hook = "0.3"
+
+[build-dependencies]
+clap.workspace = true
+clap_complete = "4"
+clap_mangen = "0.2"
 
 [dev-dependencies]
 tempfile.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { version = "1", features = ["process", "pty", "termios"] }

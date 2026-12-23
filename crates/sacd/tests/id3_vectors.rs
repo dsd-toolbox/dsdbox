@@ -1,8 +1,8 @@
 //! ID3 tags against mutagen: the expected bytes were made by pysacd's `tagging.id3_bytes`
 //! (mutagen 1.48) for these tag sets.
 
-use dsd_toolbox_sacd::id3::{id3_bytes, read_id3, Picture};
-use dsd_toolbox_sacd::tags::Tags;
+use dsdbox_sacd::id3::{id3_bytes, read_id3, Picture};
+use dsdbox_sacd::tags::Tags;
 
 fn unhex(s: &str) -> Vec<u8> {
     (0..s.len() / 2)

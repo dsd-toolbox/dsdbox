@@ -2,12 +2,12 @@
 //! (here: built) responses instead of the live service. With `DSDTB_PYSACD_SRC` the files are also
 //! compared byte for byte with pysacd's, which gets the same responses.
 
-use dsd_toolbox_sacd::event::Event;
-use dsd_toolbox_sacd::extract::FetchHandle;
-use dsd_toolbox_sacd::id3;
-use dsd_toolbox_sacd::musicbrainz::{self as mb, Replay};
-use dsd_toolbox_sacd::source::{open_disc, Ctx, DiscSource};
-use dsd_toolbox_sacd::{copy, CancelToken, Container, IsoSource, Options, Want};
+use dsdbox_sacd::event::Event;
+use dsdbox_sacd::extract::FetchHandle;
+use dsdbox_sacd::id3;
+use dsdbox_sacd::musicbrainz::{self as mb, Replay};
+use dsdbox_sacd::source::{open_disc, Ctx, DiscSource};
+use dsdbox_sacd::{copy, CancelToken, Container, IsoSource, Options, Want};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -136,7 +136,7 @@ fn tree(dir: &Path) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-fn run(o: &Options) -> (Vec<Event>, dsd_toolbox_sacd::Report) {
+fn run(o: &Options) -> (Vec<Event>, dsdbox_sacd::Report) {
     let mut ev = Vec::new();
     let r = copy(&IsoSource(iso()), o, &CancelToken::new(), &mut |e| ev.push(e)).unwrap();
     (ev, r)

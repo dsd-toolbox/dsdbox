@@ -2,10 +2,10 @@
 //! the release comes from canned responses, and the "service" records the POST it receives.
 //! Nothing here reaches the network.
 
-use dsd_toolbox_sacd::isrc;
-use dsd_toolbox_sacd::musicbrainz::{self as mb, Client, Credentials, Fetch, GetOptions, MbError, Replay};
-use dsd_toolbox_sacd::source::{open_disc, Ctx, DiscSource};
-use dsd_toolbox_sacd::{CancelToken, IsoSource, Want};
+use dsdbox_sacd::isrc;
+use dsdbox_sacd::musicbrainz::{self as mb, Client, Credentials, Fetch, GetOptions, MbError, Replay};
+use dsdbox_sacd::source::{open_disc, Ctx, DiscSource};
+use dsdbox_sacd::{CancelToken, IsoSource, Want};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -193,7 +193,7 @@ mod prompt {
     use std::process::{Child, Command, ExitStatus};
     use std::time::{Duration, Instant};
 
-    const BIN: &str = env!("CARGO_BIN_EXE_dsd-toolbox-sacd");
+    const BIN: &str = env!("CARGO_BIN_EXE_dsdbox");
 
     /// Waits for `f` to give a value; ends the child and fails after 30 s.
     fn wait<T>(child: &mut Child, what: &str, mut f: impl FnMut(&mut Child) -> Option<T>) -> T {

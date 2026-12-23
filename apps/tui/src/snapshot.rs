@@ -73,8 +73,7 @@ pub fn dump(dir: &str, files: &[String], ascii: bool, demo: bool) -> std::io::Re
         Box::new(crate::core_engine::CoreEngine::new())
     };
     let mut app = crate::build_app(engine, &files, ascii);
-    app.model.out_dir =
-        std::env::var("DSD_TUI_OUT").unwrap_or_else(|_| format!("{}/dsd-toolbox-tui-shots", std::env::temp_dir().display()));
+    app.model.out_dir = std::env::var("DSD_TUI_OUT").unwrap_or_else(|_| format!("{}/dsdbox-shots", std::env::temp_dir().display()));
     let out = |name: &str, w: u16, h: u16, app: &mut App| -> std::io::Result<()> {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         t.draw(|f| ui::draw(f, app)).unwrap();

@@ -1,10 +1,22 @@
 //! Shared by tests/flac_gate.rs and the cargo-fuzz target (fuzz/fuzz_targets/flac_roundtrip.rs):
 //! encode with the app's FLAC wrapper, decode with an independent decoder (symphonia), and require the
 //! samples to match bit for bit.
+//!
+//! The harness does not care which encoder is behind `encode_under_test`: that one function is the only
+//! place that names the encoder, so another encoder (for example a pure-Rust one) is re-checked against
+//! exactly the same corpus, oracle and fuzz property by changing it alone.
 
-use dsd_toolbox_core::engine::flac::encode_pcm;
-use dsd_toolbox_core::Tags;
+#![allow(dead_code)]
+
+use dsdbox_core::engine::flac::{encode_pcm, Container};
+use dsdbox_core::Tags;
 use std::path::Path;
+
+/// Encodes `samples` (interleaved) to `path`; `ogg` selects Ogg FLAC instead of native FLAC.
+pub fn encode_under_test(path: &Path, ogg: bool, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
+    let c = if ogg { Container::Ogg } else { Container::Flac };
+    encode_pcm(path, c, rate, bits, ch, samples, &Tags::default()).map_err(|e| format!("encode: {e:?}"))
+}
 
 pub const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 352_800];
 
@@ -43,95 +55,110 @@ pub fn decode(path: &Path) -> Result<(u32, u32, usize, Vec<i32>), String> {
     Ok((bits, rate, ch, out))
 }
 
-/// Decodes with the reference decoder (`flac -d`, libFLAC) to raw interleaved samples. None when the tool is missing
-/// or refuses the file.
-pub fn reference_decode(path: &Path, bits: u32) -> Option<Vec<i32>> {
-    let raw = path.with_extension("ref.raw");
-    let ok = std::process::Command::new("flac")
-        .args(["-d", "-s", "-f", "--force-raw-format", "--endian=little", "--sign=signed", "-o"])
-        .arg(&raw)
-        .arg(path)
-        .status()
-        .ok()?
-        .success();
-    let bytes = ok.then(|| std::fs::read(&raw).ok()).flatten()?;
-    let _ = std::fs::remove_file(&raw);
-    let per = if bits == 16 { 2 } else { 3 };
-    Some(
-        bytes
-            .chunks_exact(per)
-            .map(|c| {
-                if per == 2 {
-                    i32::from(i16::from_le_bytes([c[0], c[1]]))
-                } else {
-                    i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8
-                }
-            })
-            .collect(),
-    )
-}
-
-/// Sample rate, bits per sample and channels from STREAMINFO, read by `metaflac`. None when the tool is missing or refuses
-/// the file. `flac -d` itself refuses a stream whose frame headers disagree with STREAMINFO.
-fn reference_params(path: &Path) -> Option<(u32, u32, usize)> {
-    let o = std::process::Command::new("metaflac")
-        .args(["--show-sample-rate", "--show-bps", "--show-channels"])
+/// Decodes with the reference decoder (`flac -d`), the authority on what a stream holds. None when the `flac`
+/// command is not installed.
+pub fn decode_reference(path: &Path, bits: u32) -> Option<Result<Vec<i32>, String>> {
+    let o = std::process::Command::new("flac")
+        .args(["-d", "-s", "-c", "--force-raw-format", "--endian=little", "--sign=signed"])
         .arg(path)
         .output()
         .ok()?;
     if !o.status.success() {
-        return None;
+        return Some(Err(format!("flac -d failed: {}", String::from_utf8_lossy(&o.stderr))));
     }
-    let text = String::from_utf8(o.stdout).ok()?;
-    let mut lines = text.lines().map(str::trim);
-    Some((
-        lines.next()?.parse().ok()?,
-        lines.next()?.parse().ok()?,
-        lines.next()?.parse().ok()?,
-    ))
+    let w = (bits / 8) as usize;
+    Some(Ok(o
+        .stdout
+        .chunks_exact(w)
+        .map(|c| {
+            if w == 2 {
+                i32::from(i16::from_le_bytes([c[0], c[1]]))
+            } else {
+                i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8
+            }
+        })
+        .collect()))
 }
 
-pub static OVERRULED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+fn same(got: &[i32], samples: &[i32], who: &str) -> Result<(), String> {
+    if got != samples {
+        let i = got.iter().zip(samples).position(|(a, b)| a != b);
+        return Err(format!(
+            "{who}: samples differ (len {} vs {}, first at {:?})",
+            got.len(),
+            samples.len(),
+            i
+        ));
+    }
+    Ok(())
+}
 
-/// Symphonia first (fast, in process). When it disagrees, libFLAC decides: Symphonia 0.6.1 resyncs on frame-header look-alikes
-/// inside a frame's payload and then reports no packets for a stream that `flac -t`, `flac -d` and ffmpeg all read correctly
-/// (issue 110). A file that the reference tools read as exactly our input, with our rate, bit depth and channel count, is right;
-/// anything else is still a failure (issue 130: raw samples alone do not show a wrong rate or channel count).
 pub fn roundtrip(path: &Path, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
-    encode_pcm(path, rate, bits, ch, samples, &Tags::default()).map_err(|e| format!("encode: {e:?}"))?;
-    check(path, rate, bits, ch, samples)
+    roundtrip_in(path, false, rate, bits, ch, samples)
 }
 
-/// The judging half of `roundtrip`: does the file at `path` hold these samples with these parameters?
-pub fn check(path: &Path, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
-    let Err(e) = check_with_symphonia(path, rate, bits, ch, samples) else {
-        return Ok(());
-    };
-    match reference_params(path) {
-        Some(got) if got == (rate, bits, usize::from(ch)) => {}
-        Some(got) => return Err(format!("{e}; metaflac reads {got:?}")),
-        None => return Err(e),
-    }
-    match reference_decode(path, bits) {
-        Some(got) if got == samples => {
-            // Counted and printed so that a rise is noticed: each line is a stream Symphonia misread and libFLAC read right.
-            let n = OVERRULED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-            eprintln!("libFLAC overruled Symphonia ({e}); {n} so far in this process");
-            Ok(())
-        }
-        Some(_) => Err(format!("{e}; libFLAC decodes other samples too")),
-        None => Err(e),
-    }
-}
-
-fn check_with_symphonia(path: &Path, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
+/// Encode, then require both decoders to return the input: symphonia (what dsdbox itself reads with) and `flac -d`.
+pub fn roundtrip_in(path: &Path, ogg: bool, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
+    encode_under_test(path, ogg, rate, bits, ch, samples)?;
     let (b, r, c, got) = decode(path)?;
     if (r, b, c) != (rate, bits, usize::from(ch)) {
         return Err(format!("stream parameters {:?}", (r, b, c)));
     }
-    if got != samples {
-        let i = got.iter().zip(samples).position(|(a, b)| a != b);
-        return Err(format!("samples differ (len {} vs {}, first at {:?})", got.len(), samples.len(), i));
+    same(&got, samples, "symphonia")?;
+    if let Some(reference) = decode_reference(path, bits) {
+        same(&reference?, samples, "flac -d")?;
+    }
+    Ok(())
+}
+
+/// Sample rate, bits per sample and channels from STREAMINFO, at its fixed place in the first bytes of a FLAC or an Ogg
+/// FLAC file. `flac -d` itself refuses a stream whose frame headers disagree with STREAMINFO.
+fn stream_params(path: &Path) -> Result<(u32, u32, usize), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("read: {e}"))?;
+    // Ogg FLAC: a page header with one lacing value (28 bytes), then 0x7F "FLAC", the version and the header count.
+    let start = if bytes.starts_with(b"OggS") { 28 + 9 } else { 0 };
+    let head = bytes.get(start..start + 42).ok_or("no STREAMINFO")?;
+    if !head.starts_with(b"fLaC") || head[4] & 0x7F != 0 {
+        return Err("no STREAMINFO".into());
+    }
+    // "fLaC", a block header of 4 bytes, 10 bytes of block and frame sizes, then rate:20, channels-1:3, bits-1:5.
+    let v = u32::from_be_bytes([head[18], head[19], head[20], head[21]]);
+    Ok((v >> 12, ((v >> 4) & 0x1F) + 1, ((v >> 9) & 7) as usize + 1))
+}
+
+pub static OVERRULED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Encode, then `check`. This is the fuzz oracle.
+pub fn roundtrip_reference(path: &Path, ogg: bool, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
+    encode_under_test(path, ogg, rate, bits, ch, samples)?;
+    check(path, rate, bits, ch, samples)
+}
+
+/// Does the file at `path` hold these samples with these parameters? The reference decoder decides on the samples
+/// (symphonia if `flac` is not installed): symphonia 0.6.1 loses sync in a stream whose verbatim frame holds many
+/// look-alike frame headers (issue 110), which is the decoder's limit, not the encoder's, so random input must not be
+/// judged by it. The stream parameters must be right in every case (issue 130: raw samples alone do not show a wrong
+/// rate or channel count).
+pub fn check(path: &Path, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
+    let want = (rate, bits, usize::from(ch));
+    let params = stream_params(path)?;
+    if params != want {
+        return Err(format!("STREAMINFO holds {params:?}, not {want:?}"));
+    }
+    let symphonia = decode(path).and_then(|(b, r, c, got)| {
+        if (r, b, c) != want {
+            return Err(format!("stream parameters {:?}", (r, b, c)));
+        }
+        same(&got, samples, "symphonia")
+    });
+    let Some(reference) = decode_reference(path, bits) else {
+        return symphonia;
+    };
+    same(&reference?, samples, "flac -d")?;
+    if let Err(e) = symphonia {
+        // Counted and printed so that a rise is noticed: each line is a stream libFLAC reads right and symphonia does not.
+        let n = OVERRULED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        eprintln!("libFLAC overruled symphonia ({e}); {n} so far in this process");
     }
     Ok(())
 }
@@ -141,7 +168,7 @@ pub fn from_bytes(data: &[u8], dir: &Path) {
     if data.len() < 4 {
         return;
     }
-    let rate = RATES[usize::from(data[0]) % RATES.len()];
+    let rate = RATES[usize::from(data[0] & 0x7F) % RATES.len()];
     let bits = [16u32, 24][usize::from(data[1]) % 2];
     let ch = [1u8, 2, 6][usize::from(data[2]) % 3];
     let body = &data[3..];
@@ -161,11 +188,13 @@ pub fn from_bytes(data: &[u8], dir: &Path) {
             }
         })
         .collect();
-    let path = dir.join("f.flac");
+    let ogg = data[0] & 0x80 != 0;
+    let path = dir.join(if ogg { "f.oga" } else { "f.flac" });
     let _ = std::fs::remove_file(&path);
-    if let Err(e) = roundtrip(&path, rate, bits, ch, &samples) {
+    if let Err(e) = roundtrip_reference(&path, ogg, rate, bits, ch, &samples) {
         panic!(
-            "FLAC round trip failed at {rate} Hz {bits}-bit {ch} ch, {} frames: {e}",
+            "{} round trip failed at {rate} Hz {bits}-bit {ch} ch, {} frames: {e}",
+            if ogg { "Ogg FLAC" } else { "FLAC" },
             samples.len() / usize::from(ch)
         );
     }

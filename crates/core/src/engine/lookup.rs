@@ -5,8 +5,8 @@
 
 use super::Ctx;
 use crate::model::{LookupInfo, LookupStatus};
-use dsd_toolbox_sacd::musicbrainz::credit_name;
-use dsd_toolbox_sacd::{lookup_areas, Areas, CancelToken, IsoSource, Options, Prefetched, Ps3Source};
+use dsdbox_sacd::musicbrainz::credit_name;
+use dsdbox_sacd::{lookup_areas, Areas, CancelToken, IsoSource, Options, Prefetched, Ps3Source};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
@@ -86,7 +86,7 @@ pub fn info_of(key: &str, p: &Prefetched) -> LookupInfo {
     let best = p
         .areas
         .iter()
-        .find(|a| a.matched.is_some() && dsd_toolbox_sacd::info::area_name(a.slot) == "stereo")
+        .find(|a| a.matched.is_some() && dsdbox_sacd::info::area_name(a.slot) == "stereo")
         .or_else(|| p.areas.iter().find(|a| a.matched.is_some()));
     match best {
         Some(a) => {

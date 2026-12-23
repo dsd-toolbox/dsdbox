@@ -52,15 +52,15 @@ skip = [
 wildcards = "allow"
 # Crates we chose against, one per job, so a second implementation cannot come back unnoticed. Each entry says why.
 deny = [
-    # FLAC writing: flac-codec. FLAC input of Upsample: dsd-upsample 0.2.0 reads it itself, with claxon through
-    # dsd2pcm 0.1 (it also salvages damaged files). claxon is otherwise only a test oracle in dsd-toolbox-core
+    # FLAC writing: libflac-sys (libFLAC). FLAC input of Upsample: dsd-upsample 0.2.0 reads it itself, with claxon through
+    # dsd2pcm 0.1 (it also salvages damaged files). claxon is otherwise only a test oracle in dsdbox-core
     # (dev-dependency). Any other crate that depends on it fails here; wrappers match by name only, so the `features`
     # entry below covers dsd2pcm 0.2. Remove the dsd2pcm wrapper when dsd-upsample drops claxon.
-    { crate = "claxon", wrappers = ["dsd2pcm", "dsd-toolbox-core"], reason = "only as a test oracle and inside dsd2pcm 0.1 (dsd-upsample FLAC input)" },
-    # Other FLAC and AIFF/WAV codecs we do not use next to flac-codec, symphonia and dsd2pcm::wav.
-    { crate = "libflac-sys", reason = "FLAC writing: flac-codec (Rust only, no C library)" },
-    { crate = "flac-bound", reason = "FLAC writing: flac-codec (Rust only, no C library)" },
-    { crate = "metaflac", reason = "FLAC tags: flac-codec writes the Vorbis comments and PICTURE" },
+    { crate = "claxon", wrappers = ["dsd2pcm", "dsdbox-core"], reason = "only as a test oracle and inside dsd2pcm 0.1 (dsd-upsample FLAC input)" },
+    # Other FLAC and AIFF/WAV codecs we do not use next to libflac-sys, symphonia and dsd2pcm::wav.
+    { crate = "flac-codec", reason = "FLAC writing: libflac-sys (flac-codec 1.3.3 writes broken short last blocks)" },
+    { crate = "flac-bound", reason = "FLAC writing: libflac-sys, used directly" },
+    { crate = "metaflac", reason = "FLAC tags: libFLAC writes the Vorbis comments and PICTURE" },
     { crate = "hound", reason = "WAV: dsd2pcm::wav; symphonia reads WAV" },
     { crate = "lewton", reason = "Vorbis reading: symphonia" },
     { crate = "minimp3", reason = "MP3 reading: symphonia" },

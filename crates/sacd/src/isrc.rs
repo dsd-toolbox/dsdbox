@@ -115,7 +115,7 @@ pub fn bodies(subs: &[Submission]) -> Vec<String> {
 
 /// The client name MusicBrainz asks submissions to carry.
 pub fn client_id() -> String {
-    format!("dsd-toolbox-sacd-{}", env!("CARGO_PKG_VERSION"))
+    format!("dsdbox-{}", env!("CARGO_PKG_VERSION"))
 }
 
 impl Client<'_> {

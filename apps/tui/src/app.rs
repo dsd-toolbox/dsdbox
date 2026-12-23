@@ -427,7 +427,7 @@ impl App {
             KeyCode::Enter => {
                 let (h, p) = (e.host.text.trim().to_string(), e.port.text.trim().to_string());
                 // an unreadable port counts as 0, which the check refuses
-                if let Err(m) = dsd_toolbox_core::check_ps3_address(&h, p.parse().unwrap_or(0)) {
+                if let Err(m) = dsdbox_core::check_ps3_address(&h, p.parse().unwrap_or(0)) {
                     self.say(&m);
                     return;
                 }

@@ -1,4 +1,4 @@
-// DSD Toolbox. GPL-3.0-or-later. The engines are the core's; this file only shows them.
+// dsdbox. GPL-3.0-or-later. The engines are the core's; this file only shows them.
 const shell = window.shell;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -16,7 +16,7 @@ const PAGES = ['Copy a disc', 'Convert', 'Upsample', 'Measure'];
 // Results sits alone at the bottom of the sidebar, so it does not compete with the main functions.
 const BOTTOM = ['Results'];
 const CONVERT_PRESETS = [];
-for (const [fmt, label] of [['wav', 'WAV'], ['flac', 'FLAC'], ['aiff', 'AIFF'], ['alac', 'ALAC (m4a)']])
+for (const [fmt, label] of [['wav', 'WAV'], ['flac', 'FLAC'], ['ogg_flac', 'Ogg FLAC'], ['aiff', 'AIFF'], ['alac', 'ALAC (m4a)']])
   for (const [hz, khz] of [[88200, '88.2'], [176400, '176.4'], [352800, '352.8']])
     for (const bits of fmt === 'alac' ? [16] : [24, 16]) {
       const ok = true;
@@ -25,6 +25,7 @@ for (const [fmt, label] of [['wav', 'WAV'], ['flac', 'FLAC'], ['aiff', 'AIFF'], 
 // What each choice is for, in words; shown under the preset.
 const FORMAT_WORDS = {
   wav: 'WAV: uncompressed, no title or cover.', flac: 'FLAC: smaller than WAV with the same sound; keeps title, artist, album and cover.',
+  ogg_flac: 'Ogg FLAC (.oga): FLAC in an Ogg container, for players that ask for it; keeps title, artist, album and cover.',
   aiff: 'AIFF: uncompressed, no title or cover.', alac: 'ALAC: for Apple players; keeps title, artist and album.',
 };
 const RATE_WORDS = {
@@ -60,7 +61,7 @@ function upsampleSpec(q, f) {
     ? { kind: 'upsample', ...common, mult: v.mult, container: s.format, order: s.order }
     : { kind: 'convert', ...common, rate_hz: v.rate_hz, format: s.format, bits: 24 };
 }
-// "~/Music/DSD Toolbox", shortened from the left when long; the full path is the tooltip.
+// "~/Music/dsdbox" (or an existing "~/Music/DSD Toolbox"), shortened from the left when long; the full path is the tooltip.
 let HOME = '';
 function shortPath(p) {
   if (!p) return 'Not chosen (default used)';
@@ -140,7 +141,7 @@ function stopped(why) {
   $('.sidebar').inert = true;
   const main = $('#main');
   main.className = 'scrolls';
-  main.innerHTML = `<h1>DSD Toolbox has stopped working</h1><p class="sub">Jobs that were running are not finished. Quit and start the app again.</p>${why ? `<p>${esc(why)}</p>` : ''}<p class="row"><button class="btn primary" id="stopquit">Quit</button><button class="btn" id="stoplog">Show the log file</button></p><p class="muted">If Quit does nothing, close the window.</p>`;
+  main.innerHTML = `<h1>dsdbox has stopped working</h1><p class="sub">Jobs that were running are not finished. Quit and start the app again.</p>${why ? `<p>${esc(why)}</p>` : ''}<p class="row"><button class="btn primary" id="stopquit">Quit</button><button class="btn" id="stoplog">Show the log file</button></p><p class="muted">If Quit does nothing, close the window.</p>`;
   $('#stopquit').onclick = () => shell.quit();
   $('#stoplog').onclick = showLog;
   $('#stopquit').focus();
@@ -153,7 +154,7 @@ document.addEventListener('keydown', e => {
 });
 
 // ---- dialogs
-const EXTS = { Convert: ['dsf', 'dff'], Measure: ['dsf', 'dff', 'wav', 'flac', 'aif', 'aiff', 'm4a'], Upsample: ['dsf', 'dff', 'wav', 'flac', 'aif', 'aiff', 'm4a', 'mp3', 'aac', 'ogg'] };
+const EXTS = { Convert: ['dsf', 'dff'], Measure: ['dsf', 'dff', 'wav', 'flac', 'oga', 'aif', 'aiff', 'm4a'], Upsample: ['dsf', 'dff', 'wav', 'flac', 'aif', 'aiff', 'm4a', 'mp3', 'aac', 'ogg'] };
 async function pickFiles(q) {
   const sel = await shell.openFiles(q === st.upsample ? EXTS.Upsample : EXTS.Convert);
   if (sel.length) await addFiles(q, sel);
@@ -412,7 +413,7 @@ function onJob(j) {
   for (const q of [st.convert, st.upsample]) {
     if (!q.files.some(f => f.jobId === j.id)) continue;
     if (j.state === 'failed') toast(`${j.name}: ${j.message}`);
-    if (j.state === 'done' && !busy(q)) shell.notify('DSD Toolbox', `${q === st.convert ? 'Conversion' : 'Upsampling'} queue finished`).catch(() => {});
+    if (j.state === 'done' && !busy(q)) shell.notify('dsdbox', `${q === st.convert ? 'Conversion' : 'Upsampling'} queue finished`).catch(() => {});
   }
   if (st.page === 'Convert' || st.page === 'Upsample') {
     const q = activeList(); updateRows(q);
@@ -618,7 +619,7 @@ function render() {
   $('#logbtn').onclick = () => { $('#about').close(); showLog(); };  // an error toast would sit behind the dialog
   shell.onStopped(() => stopped());
   st.outDir = await shell.defaultOutput();
-  HOME = st.outDir.replace(/[\\/]Music[\\/]DSD Toolbox$/, '');
+  HOME = st.outDir.replace(/[\\/]Music[\\/](?:dsdbox|DSD Toolbox)$/, '');
   const about = $('#aboutbtn'); if (about) about.onclick = () => $('#about').showModal();
   const snap = await shell.snapshot();
   snap.jobs.forEach(j => st.jobs[j.id] = j); st.results = snap.results;
@@ -634,7 +635,7 @@ function render() {
     if (st.page === 'Copy a disc' && !typing) render();
   });
   // the file manager's "Open With": a file on the command line, or handed over by a second launch
-  const openFile = async f => { if (/\.iso$/i.test(f)) await loadIso(f); else toast('DSD Toolbox opens disc images (.iso) this way.'); };
+  const openFile = async f => { if (/\.iso$/i.test(f)) await loadIso(f); else toast('dsdbox opens disc images (.iso) this way.'); };
   shell.onOpenFile(openFile);
   const first = await shell.takeOpenFile();
   if (first) await openFile(first).catch(e => toast(String(e)));

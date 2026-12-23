@@ -1,4 +1,4 @@
-# dsd_toolbox_core API
+# dsdbox_core API
 
 Shell-independent. No UI types; every type is `serde` (JSON). Work runs on worker threads.
 
@@ -14,10 +14,10 @@ Shell-independent. No UI types; every type is `serde` (JSON). Work runs on worke
 - `core.shutdown(timeout) -> bool`: cancels everything and waits until the engines have removed their partial output; call it when the app ends.
 - `launch::file_arg(args, cwd)`: the file a start (or a second start) names. `support_log::SupportLog`: the log file for problem reports.
 - `core.estimate(&[JobSpec]) -> Estimate`: output size, working time, free disk space, whether it fits and whether it is above 20 GB, for `Convert` and `Upsample` jobs to one folder, from the input headers (it reads files: call it off the UI thread). The time uses a first guess, then the speed of the last job. `Existing::Skip` counts existing files as nothing. The engines make the same check when a job starts and fail it when the file does not fit.
-- `default_output_dir()`: `~/Music/DSD Toolbox`.
+- `default_output_dir()`: `~/Music/dsdbox`.
 
 ## Job specs (`JobSpec`, tagged by `kind`)
-- `Convert(ConvertSpec{input, out_dir, rate_hz, format, bits, low_pass, gain_db})`: DSF/DFF (DSD64) to PCM, rate 88200/176400/352800 (dsd2pcm 0.2.1). `format` `wav|flac|aiff|alac` (default wav; ALAC `.m4a` is 16-bit only, title/artist/album are carried over from a DSF's ID3 tag), `bits` 16|24 (default 24; 16-bit is TPDF-dithered with a fixed seed). FLAC is written with flac-codec (streaming; title/artist/album as Vorbis comments and the cover as a PICTURE block, from a DSF's ID3 tag). Output `<out_dir>/<stem>-<rate>[-16bit].<ext>`. `gain_db` 0 (default), 3 or 6; `low_pass` as for `Upsample` (`wide` not at 88.2 kHz). The result's `data` has `clipped`.
+- `Convert(ConvertSpec{input, out_dir, rate_hz, format, bits, low_pass, gain_db})`: DSF/DFF (DSD64) to PCM, rate 88200/176400/352800 (dsd2pcm 0.2.1). `format` `wav|flac|ogg_flac|aiff|alac` (default wav; ALAC `.m4a` is 16-bit only, title/artist/album are carried over from a DSF's ID3 tag), `bits` 16|24 (default 24; 16-bit is TPDF-dithered with a fixed seed). FLAC and Ogg FLAC (`.oga`, format `ogg_flac`) are written with libFLAC at level 8 (streaming; title/artist/album as Vorbis comments and the cover as a PICTURE block, from a DSF's ID3 tag). Output `<out_dir>/<stem>-<rate>[-16bit].<ext>`. `gain_db` 0 (default), 3 or 6; `low_pass` as for `Upsample` (`wide` not at 88.2 kHz). The result's `data` has `clipped`.
 - `Upsample(UpsampleSpec{input, out_dir, mult, container, low_pass, gain_db, order})`: DSF/DFF/WAV/FLAC in, `mult` 64 (PCM input only), 128, 256, 512, 1024; container Dsf or Dff. Output `<stem>-DSD<mult>.<ext>`. `gain_db` -6 (default), -3 or 0; `order` 5 to 8 (default 6; not 8 at DSD128); `low_pass` `auto|low|standard|wide` acts on DSD64 input. A DSF tag is carried over to DSF whole, the common text tags of a PCM input too (no cover); DFF output has no tags. The result's `data` has `limited` and `clipped` (samples, all channels) beside the summary.
 - `DiscIso(IsoSpec{iso, out_dir, area, tracks, container})`: `area` `stereo|multichannel|both` (`both`: every area the disc has, each in its own album folder); extract tracks (empty = all) to `<out_dir>/<album>/NN Title.dsf|dff` (scarletbook 1.3.4).
 - `DiscPs3(Ps3Spec{host, port, out_dir, area, tracks, container})`: the same from a disc in a PS3 running SACD Ripper (port 2002 by default). A cancelled copy leaves no partial file.

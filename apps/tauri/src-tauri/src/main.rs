@@ -1,13 +1,11 @@
-// DSD Toolbox desktop app. GPL-3.0-or-later. A thin shell over dsd-toolbox-core.
+// dsdbox desktop app. GPL-3.0-or-later. A thin shell over dsdbox-core.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod open_folder;
 
-use dsd_toolbox_core::launch::file_arg;
-use dsd_toolbox_core::support_log::{log_panics, SupportLog};
-use dsd_toolbox_core::{
-    Core, DiscInfo, Estimate, Event, ExistingCheck, Job, JobId, JobResult, JobSpec, MeasureStatus, Ps3Status, StartCheck,
-};
+use dsdbox_core::launch::file_arg;
+use dsdbox_core::support_log::{log_panics, SupportLog};
+use dsdbox_core::{Core, DiscInfo, Estimate, Event, ExistingCheck, Job, JobId, JobResult, JobSpec, MeasureStatus, Ps3Status, StartCheck};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -89,7 +87,7 @@ fn demo_files() -> Vec<String> {
 
 #[tauri::command]
 fn default_output() -> String {
-    dsd_toolbox_core::default_output_dir().to_string_lossy().into_owned()
+    dsdbox_core::default_output_dir().to_string_lossy().into_owned()
 }
 
 #[tauri::command]
@@ -402,7 +400,7 @@ fn main() {
                 let out = MenuItemBuilder::with_id("out", "Choose output folder…")
                     .accelerator("CmdOrCtrl+Shift+O")
                     .build(app)?;
-                let about = MenuItemBuilder::with_id("about", "About DSD Toolbox").build(app)?;
+                let about = MenuItemBuilder::with_id("about", "About dsdbox").build(app)?;
                 let file = SubmenuBuilder::new(app, "File").item(&add).item(&out).separator().quit().build()?;
                 let help = SubmenuBuilder::new(app, "Help").item(&about).build()?;
                 let menu = MenuBuilder::new(app).items(&[&file, &help]).build()?;
@@ -454,7 +452,7 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("error while starting DSD Toolbox")
+        .expect("error while starting dsdbox")
         .run(|app, ev| {
             if let tauri::RunEvent::Exit = ev {
                 on_exit(app);

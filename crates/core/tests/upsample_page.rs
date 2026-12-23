@@ -1,8 +1,8 @@
 //! What the Upsample page shows and offers: the estimate, the closed lists, the limiter counts and the tags.
 
-use dsd_toolbox_core::engine::tags::read_dsf_tags;
-use dsd_toolbox_core::*;
 use dsd_upsample::testsignal::{write_dsd, write_wav, Sine};
+use dsdbox_core::engine::tags::read_dsf_tags;
+use dsdbox_core::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

@@ -5,7 +5,7 @@ the disc's TOC, finds the matching MusicBrainz release (barcode, catalogue numbe
 `--mb-release ID`; `--mb-text-search` as a last resort), and submits each ISRC that the matching
 recording does not have yet.
 
-    dsd-toolbox-sacd isrc-submit [-u USER] [-n] [--mb-release ID] [--mb-text-search] DISC.iso
+    dsdbox isrc-submit [-u USER] [-n] [--mb-release ID] [--mb-text-search] DISC.iso
 
 - **Dry run** (`-n`): prints the release, the tracks, the ISRCs and the XML that would be posted.
   Nothing is sent and no password is asked for. The release lookup is still made (read only).
@@ -16,11 +16,11 @@ recording does not have yet.
   to musicbrainz.org over https with digest authentication, and to no other host.
 - **Rate limit and User-Agent**: the same client as the lookup: one MusicBrainz request a second,
   a User-Agent naming the project, a retry with back-off on 429/503. The submission carries
-  `client=dsd-toolbox-sacd-VERSION`.
+  `client=dsdbox-VERSION`.
 - **What is submitted**: the stereo area's tracks, matched in order to the medium's tracks (the
   medium must have the same track count). Tracks without a well-formed ISRC, without a recording,
   or whose recording already has the ISRC are left out and listed.
-- **Tests**: `crates/sacd/tests/isrc.rs` runs the plan and the POST against canned responses, and
-  `src/digest.rs` checks the digest against the RFC 2617 vector. The tests in `src/musicbrainz.rs`
+- **Tests**: `apps/tui/tests/isrc.rs` runs the plan and the POST against canned responses, and
+  `crates/sacd/src/digest.rs` checks the digest against the RFC 2617 vector. The tests in `crates/sacd/src/musicbrainz.rs`
   check that credentials are refused to any other host, and the login exchange (401, challenge,
   second request) against canned answers. CI never submits.

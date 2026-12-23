@@ -1,10 +1,10 @@
 # Manifest for flatpak-builder (untested here; flatpak/build.sh is the tested route and gives the same layout).
 # Expects packaging/stage/bin to hold the prebuilt binaries: run it from the packaging folder.
-app-id: org.dsdtoolbox.DsdToolbox
+app-id: io.github.dsd_toolbox.dsdbox
 runtime: org.gnome.Platform
 runtime-version: '51'
 sdk: org.gnome.Sdk
-command: dsd-toolbox-tauri
+command: dsdbox-gui
 finish-args:
   - --socket=wayland
   - --socket=fallback-x11
@@ -14,14 +14,15 @@ finish-args:
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.freedesktop.portal.Desktop
 modules:
-  - name: dsd-toolbox
+  - name: dsdbox
     buildsystem: simple
     build-commands:
-      - install -Dm755 stage/bin/dsd-toolbox-tauri /app/bin/dsd-toolbox-tauri
-      - install -Dm755 stage/bin/dsd-toolbox-tui /app/bin/dsd-toolbox-tui
+      - install -Dm755 stage/bin/dsdbox-gui /app/bin/dsdbox-gui
+      - install -Dm755 stage/bin/dsdbox /app/bin/dsdbox
+      - cp -r stage/share/. /app/share/
       - mkdir -p /app/share/icons && cp -r data/icons/hicolor /app/share/icons/
-      - install -Dm644 data/org.dsdtoolbox.DsdToolbox.desktop /app/share/applications/org.dsdtoolbox.DsdToolbox.desktop
-      - install -Dm644 data/org.dsdtoolbox.DsdToolbox.metainfo.xml /app/share/metainfo/org.dsdtoolbox.DsdToolbox.metainfo.xml
+      - install -Dm644 data/io.github.dsd_toolbox.dsdbox.desktop /app/share/applications/io.github.dsd_toolbox.dsdbox.desktop
+      - install -Dm644 data/io.github.dsd_toolbox.dsdbox.metainfo.xml /app/share/metainfo/io.github.dsd_toolbox.dsdbox.metainfo.xml
     sources:
       - type: dir
         path: ..

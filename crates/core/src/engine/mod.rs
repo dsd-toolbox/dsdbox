@@ -7,6 +7,8 @@ pub mod disc;
 pub mod estimate;
 pub mod flac;
 pub mod iso;
+#[allow(unsafe_code)]
+mod libflac;
 pub mod lookup;
 pub mod m4a;
 pub mod measure;
@@ -64,7 +66,7 @@ pub struct Need {
 }
 
 // DEDUP: progress and cancel exist three more times: dsd_measure::control::Control (fraction, cancelled),
-// dsd_toolbox_sacd::CancelToken + Event, and the closures of dsd2pcm / dsd-upsample. `Ctx` adapts each one
+// dsdbox_sacd::CancelToken + Event, and the closures of dsd2pcm / dsd-upsample. `Ctx` adapts each one
 // (see analyse.rs Bridge, disc.rs with_token); a shared progress/cancel crate would remove the adapters.
 type Sink = Box<dyn Fn(f64, &str) + Send + Sync>;
 

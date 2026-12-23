@@ -96,7 +96,7 @@ impl std::fmt::Debug for Credentials {
 // other metadata services) should share `Fetch`/`Live`, not add another HTTP stack.
 /// The User-Agent: the project, never a person.
 pub fn user_agent() -> String {
-    format!("dsd-toolbox-sacd/{} ( https://github.com/dsd-toolbox )", env!("CARGO_PKG_VERSION"))
+    format!("dsdbox-sacd/{} ( https://github.com/dsd-toolbox )", env!("CARGO_PKG_VERSION"))
 }
 
 static LAST_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
@@ -1303,7 +1303,7 @@ mod tests {
     #[test]
     fn the_user_agent_names_the_project_only() {
         let ua = user_agent();
-        assert!(ua.starts_with("dsd-toolbox-sacd/"));
+        assert!(ua.starts_with("dsdbox-sacd/"));
         assert!(!ua.contains('@'));
     }
 

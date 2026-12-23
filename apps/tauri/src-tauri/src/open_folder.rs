@@ -281,7 +281,7 @@ mod tests {
         assert!(is_flatpak_with(|p| p == Path::new("/.flatpak-info"), |_| None));
         assert!(is_flatpak_with(
             |_| false,
-            |k| (k == "FLATPAK_ID").then(|| "org.dsdtoolbox.DsdToolbox".into())
+            |k| (k == "FLATPAK_ID").then(|| "io.github.dsd_toolbox.dsdbox".into())
         ));
         assert!(!is_flatpak_with(|_| false, |k| (k == "FLATPAK_ID").then(|| "".into())));
         assert!(!is_flatpak_with(|_| false, |_| None));

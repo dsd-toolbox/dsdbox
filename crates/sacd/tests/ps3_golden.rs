@@ -2,8 +2,8 @@
 //! its tests, recorded by tools/remote_golden.py. The Rust client must send identical requests
 //! against a server that replays the recorded replies, and the codec must agree on every vector.
 
-use dsd_toolbox_sacd::ps3::codec::{decode_message, encode_message, Field, SliceSource, Value};
-use dsd_toolbox_sacd::ps3::{fetch, Client, Disc, FetchOptions, Options, RemoteError, Stage, REQ_READ, RESP_READ};
+use dsdbox_sacd::ps3::codec::{decode_message, encode_message, Field, SliceSource, Value};
+use dsdbox_sacd::ps3::{fetch, Client, Disc, FetchOptions, Options, RemoteError, Stage, REQ_READ, RESP_READ};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};

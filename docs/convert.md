@@ -1,6 +1,6 @@
 # Convert DSD files to PCM
 
-The Convert page turns DSF and DFF files (DSD64) into WAV, FLAC, AIFF or ALAC files.
+The Convert page turns DSF and DFF files (DSD64) into WAV, FLAC, Ogg FLAC, AIFF or ALAC files.
 
 1. Drop files on the page, or press **Add files…**.
 2. Pick a **Preset**. The line under the list says what it is for. If unsure, take `FLAC 24-bit / 88.2 kHz`.
@@ -12,6 +12,7 @@ The Convert page turns DSF and DFF files (DSD64) into WAV, FLAC, AIFF or ALAC fi
 | WAV | 16 or 24 | largest | no | no |
 | AIFF | 16 or 24 | as WAV | no | no |
 | FLAC | 16 or 24 | smaller | yes | yes |
+| Ogg FLAC (oga) | 16 or 24 | as FLAC | yes | yes |
 | ALAC (m4a) | 16 | smaller | yes | no |
 
 Titles and covers come from the tag of a DSF file. 16-bit output is dithered. An AIFF file cannot be larger than 4 GB.

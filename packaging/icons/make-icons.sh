@@ -8,7 +8,7 @@
 #          ../../apps/tauri/ui/favicon.svg and favicon.ico                                                              (the window's web view and any browser)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-app=org.dsdtoolbox.DsdToolbox
+app=io.github.dsd_toolbox.dsdbox
 root=$(cd "$here/../.." && pwd)
 mode=install
 if [ "${1:-}" = "--check" ]; then mode=check; fi

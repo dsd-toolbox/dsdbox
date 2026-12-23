@@ -1,8 +1,8 @@
 //! Time and memory of one job on a long file, for the figures behind `engine::estimate::Speed`. Linux only.
 //!
-//!     cargo run --release -p dsd-toolbox-core --example upsample_load -- gen in.dsf CHANNELS MINUTES
-//!     cargo run --release -p dsd-toolbox-core --example upsample_load -- MULT|pcm|check in.dsf OUT_DIR
-use dsd_toolbox_core::*;
+//!     cargo run --release -p dsdbox-core --example upsample_load -- gen in.dsf CHANNELS MINUTES
+//!     cargo run --release -p dsdbox-core --example upsample_load -- MULT|pcm|check in.dsf OUT_DIR
+use dsdbox_core::*;
 use std::time::{Duration, Instant};
 
 fn main() {

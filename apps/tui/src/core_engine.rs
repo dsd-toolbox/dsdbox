@@ -1,8 +1,8 @@
-//! `Engine` backed by `dsd_toolbox_core`. Jobs run on the core's worker threads; disc probes (an ISO read
+//! `Engine` backed by `dsdbox_core`. Jobs run on the core's worker threads; disc probes (an ISO read
 //! or a PS3 connection) run on a short thread of their own so the screen never waits.
 
 use crate::engine::*;
-use dsd_toolbox_core as c;
+use dsdbox_core as c;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -11,7 +11,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 const PROBE_BASE: JobId = 1 << 60;
 
 /// Convert presets: (format, bits, rate in Hz).
-pub const CONVERT: [(c::PcmFormat, u32, u32); 12] = [
+pub const CONVERT: [(c::PcmFormat, u32, u32); 15] = [
     (c::PcmFormat::Wav, 24, 88_200),
     (c::PcmFormat::Wav, 24, 176_400),
     (c::PcmFormat::Wav, 24, 352_800),
@@ -23,6 +23,9 @@ pub const CONVERT: [(c::PcmFormat, u32, u32); 12] = [
     (c::PcmFormat::Wav, 16, 88_200),
     (c::PcmFormat::Flac, 16, 88_200),
     (c::PcmFormat::Aiff, 16, 88_200),
+    (c::PcmFormat::OggFlac, 24, 88_200),
+    (c::PcmFormat::OggFlac, 24, 176_400),
+    (c::PcmFormat::OggFlac, 16, 88_200),
     (c::PcmFormat::Alac, 16, 88_200),
 ];
 pub const MULTS: [u32; 4] = [128, 256, 512, 1024];

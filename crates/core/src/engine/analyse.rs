@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 /// The PCM files that can be checked: everything Convert writes.
-const PCM: [&str; 5] = ["wav", "flac", "aif", "aiff", "m4a"];
+const PCM: [&str; 6] = ["wav", "flac", "oga", "aif", "aiff", "m4a"];
 
 /// The highest PCM sample rate that is checked (32 x 48 kHz). The statistics keep 3 s of audio in memory, so a header
 /// with an absurd rate would keep the whole file there.

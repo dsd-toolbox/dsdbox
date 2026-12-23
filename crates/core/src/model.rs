@@ -90,13 +90,15 @@ impl JobKind {
     }
 }
 
-/// PCM file formats the app writes itself (pure Rust).
+/// PCM file formats the app writes itself (FLAC and Ogg FLAC through libFLAC, the rest in Rust).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PcmFormat {
     #[default]
     Wav,
     Flac,
+    /// FLAC in an Ogg container (`.oga`).
+    OggFlac,
     Aiff,
     /// 16-bit only: the encoder crate has no 24-bit path.
     Alac,
@@ -107,6 +109,7 @@ impl PcmFormat {
         match self {
             PcmFormat::Wav => "wav",
             PcmFormat::Flac => "flac",
+            PcmFormat::OggFlac => "oga",
             PcmFormat::Aiff => "aiff",
             PcmFormat::Alac => "m4a",
         }
@@ -115,6 +118,7 @@ impl PcmFormat {
         match self {
             PcmFormat::Wav => "WAV",
             PcmFormat::Flac => "FLAC",
+            PcmFormat::OggFlac => "Ogg FLAC",
             PcmFormat::Aiff => "AIFF",
             PcmFormat::Alac => "ALAC",
         }
@@ -227,7 +231,7 @@ pub enum LowPass {
 }
 
 /// DSD to PCM. `dsd2pcm` produces 24-bit samples; 16-bit output is requantized with TPDF
-/// dither (a fixed seed, so the output is reproducible). FLAC is written with `flac-codec`,
+/// dither (a fixed seed, so the output is reproducible). FLAC is written with libFLAC,
 /// WAV with `dsd2pcm`, AIFF by the core.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ConvertSpec {
@@ -310,7 +314,7 @@ pub enum AreaChoice {
     Both,
 }
 
-/// Extract tracks of an SACD ISO to DSF or DFF (the `dsd-toolbox-sacd` crate).
+/// Extract tracks of an SACD ISO to DSF or DFF (the `dsdbox-sacd` crate).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IsoSpec {
     pub iso: PathBuf,

@@ -7,7 +7,7 @@
 
 | output | for |
 |---|---|
-| `packaging/data/icons/hicolor/{16,24,32,48,64,128,256,512}x.../apps/org.dsdtoolbox.DsdToolbox.png` and `scalable/apps/...svg` | Flatpak, RPM, DEB, tarball and `install.sh` (all copy the `hicolor` tree) |
+| `packaging/data/icons/hicolor/{16,24,32,48,64,128,256,512}x.../apps/io.github.dsd_toolbox.dsdbox.png` and `scalable/apps/...svg` | Flatpak, RPM, DEB, tarball and `install.sh` (all copy the `hicolor` tree) |
 | `apps/tauri/src-tauri/icons/{32x32,128x128,128x128@2x,icon}.png`, `icon.ico` (16 to 256), `icon.icns` (16 to 1024) | the Tauri bundle (`tauri.conf.json`, `packaging/tauri.bundle.conf.json`): Windows and macOS |
 | `apps/tauri/ui/favicon.svg`, `favicon.ico` | the web view |
 

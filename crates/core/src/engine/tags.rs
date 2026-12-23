@@ -69,7 +69,7 @@ pub fn read_audio_tags(path: &Path) -> Vec<(String, String)> {
     out
 }
 
-// DEDUP: ID3v2 reading also lives in dsd_toolbox_sacd::id3 (writer and vectors) and dsd-upsample's id3 (writer);
+// DEDUP: ID3v2 reading also lives in dsdbox_sacd::id3 (writer and vectors) and dsd-upsample's id3 (writer);
 // a shared ID3 crate should own read and write.
 /// Reads the ID3v2 tag that a DSF file points to (offset 20 of the header). Any problem
 /// gives empty tags: tags are never a reason to fail a conversion.

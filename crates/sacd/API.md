@@ -1,6 +1,6 @@
-# dsd-toolbox-sacd: API
+# dsdbox-sacd: API
 
-Rust library `dsd_toolbox_sacd` and the CLI `dsd-toolbox-sacd`: copy an SACD from an ISO image or from a
+Rust library `dsdbox_sacd` (its command line is `dsdbox copy` and `dsdbox info`, in the `dsdbox` app): copy an SACD from an ISO image or from a
 PS3 running SACD Ripper to DSF or DSDIFF, with pysacd's names and tags. No Python anywhere. It reads the
 disc and lays out the files with the `scarletbook` crate (1.3.4, DST decoding included); this crate adds
 the naming, the tags, the PS3 client, salvage reporting and the progress stream.
@@ -8,7 +8,7 @@ the naming, the tags, the PS3 client, salvage reporting and the progress stream.
 ## The one call
 
 ```rust
-use dsd_toolbox_sacd::{copy, from_spec, CancelToken, Container, Options, Areas, Event};
+use dsdbox_sacd::{copy, from_spec, CancelToken, Container, Options, Areas, Event};
 
 let source = from_spec("/path/disc.iso");          // or "192.0.2.10:2002" for a PS3
 let options = Options { output_dir: "/music".into(), container: Container::Dsf, ..Options::default() };
@@ -18,7 +18,7 @@ let report = copy(source.as_ref(), &options, &cancel, &mut |event: Event| { /* p
 ```
 
 `copy` blocks the calling thread (run it on a worker thread). It is synchronous and uses rayon's global pool
-for DST decoding (set `RAYON_NUM_THREADS` to cap it). Errors are `dsd_toolbox_sacd::Error`
+for DST decoding (set `RAYON_NUM_THREADS` to cap it). Errors are `dsdbox_sacd::Error`
 (`Io`, `Disc`, `Ps3`, `Cancelled`, `Refused`); `Cancelled` leaves no partial file behind.
 
 ## Sources
@@ -65,7 +65,7 @@ duration_frames, seconds). Frames are 75 per second.
 | `portable_names` | false | also replace `<>:"\|?*` |
 | `id3_version` | 3 | DSF tag: 3 or 4 |
 | `dry_run` | false | fill `Report::planned`, write nothing |
-| `encoder` | `dsd-toolbox-sacd X.Y.Z` | the ENCODER tag (and the DSDIFF machine comment) |
+| `encoder` | `dsdbox-sacd X.Y.Z` | the ENCODER tag (and the DSDIFF machine comment) |
 | `exact` | false | read the area up to a track far into it; by default such a track starts at a searched position (exact on a well-formed disc), verified in the background, a refuted start sets `Report::refuted_from` (exit 1) |
 | `musicbrainz` | false (the CLI turns it on, as pysacd) | look the disc up by barcode, then catalogue number, and take names and tags from the matching release (`mb_release`: a named release; `mb_text_search`: title search as a last resort) |
 | `cover`, `cover_size`, `cover_file` | true, `1200`, `cover.jpg` | embed the front cover (DSF ID3 and the DSDIFF ID3 chunk), its size (250, 500, 1200, full), and the file saved next to the tracks (empty: none) |
@@ -85,7 +85,7 @@ MusicBrainz (`musicbrainz.rs`, a port of pysacd's client with its validation of 
 its choice of the best medium): needs a confident match (same track count and mean length difference of at
 most 3 s, or ISRCs on half the tracks, or a named release); then album, artist, title, date, label,
 catalogue number, MusicBrainz ids, disc and track numbers come from the release. The service gets at most one
-request a second, a User-Agent that names the project (`dsd-toolbox-sacd/X (https://github.com/dsd-toolbox)`),
+request a second, a User-Agent that names the project (`dsdbox-sacd/X (https://github.com/dsd-toolbox)`),
 https only (rustls, no OpenSSL), responses capped in size and time, covers only from coverartarchive.org
 and archive.org. Lookup failures are warnings; the disc's own text is used. Not done: FLAC and WAV.
 
@@ -128,22 +128,22 @@ that lie past the end of the image are skipped, every gap is reported as `Event:
 ## CLI
 
 ```
-dsd-toolbox-sacd toc [--json] IMAGE|HOST:PORT...
-dsd-toolbox-sacd convert [-f dsf|dff|dff-dst] [-o DIR] [-a stereo|multichannel|both] [-t 1,4,5]
+dsdbox info [--json] IMAGE|ps3://HOST[:PORT]|HOST:PORT...
+dsdbox copy [-f dsf|dff|dff-dst] [-o DIR] [-a stereo|multichannel|multi|both] [-t 1,4,5]
     [--dir-template T] [--file-template T] [--stereo-edition E] [--multichannel-edition E] [--disc N/M]
     [--pauses] [--salvage] [--allow-silence] [--overwrite] [--portable-names] [--id3-version 3|4]
     [--exact] [--no-musicbrainz] [--mb-release ID] [--mb-text-search] [--no-cover] [--cover-size 250|500|1200|full]
-    [--cover-file NAME] [-n] [-j THREADS] [--progress-json] [--encoder TEXT] IMAGE|HOST:PORT...
-dsd-toolbox-sacd ps3sim ISO [--listen ADDR:PORT] [--rate B/S] [--latency S]
+    [--cover-file NAME] [-n] [-j THREADS] [--json] [--encoder TEXT] IMAGE|ps3://HOST[:PORT]...
+dsdbox ps3sim ISO [--listen ADDR:PORT] [--rate B/S] [--latency S]   (hidden, for developers)
 ```
 
-Exit status: 0, 1 (a failure), 2 (usage), 3 (damaged but converted), 130 (cancelled). The MusicBrainz lookup is on unless `--no-musicbrainz`. Not in the CLI: `submit-isrcs`, `mb-login`, FLAC/WAV.
+Exit status: 0, 1 (a failure), 2 (usage), 3 (damaged but converted), 130 (cancelled). The MusicBrainz lookup is on unless `--no-musicbrainz`. `-o` defaults to `~/Music/dsdbox`. Not in the CLI: `submit-isrcs`, `mb-login`, FLAC/WAV.
 The hidden `--mb-replay DIR` and `--mb-record DIR` answer from, or record into, a folder of responses (one file
 per URL), for comparing with pysacd without the live service.
 
 ## Tests
 
-`cargo test -p dsd-toolbox-sacd` runs the unit tests, 35 PS3 protocol tests (golden transcripts recorded
+`cargo test -p dsdbox-sacd` runs the unit tests, 35 PS3 protocol tests (golden transcripts recorded
 from pysacd's client, plus a simulator), and copies of the synthetic CC0 disc `testdata/full-text.iso`
 (ISO, PS3 through the simulator, cancel, salvage). With `DSDTB_PYSACD_SRC` set to a pysacd 0.6.1 source
 tree whose engine is built (and `DSDTB_TESTDATA` when the test binary runs elsewhere than it was built),

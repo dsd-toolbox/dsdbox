@@ -1,4 +1,4 @@
-use dsd_toolbox_core::*;
+use dsdbox_core::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -238,14 +238,14 @@ fn measure_says_later_beta() {
     assert!(j.message.contains("later beta"));
 }
 
-fn simulator(rate: f64) -> dsd_toolbox_sacd::ps3::sim::Simulator {
+fn simulator(rate: f64) -> dsdbox_sacd::ps3::sim::Simulator {
     simulator_of(testdata("full-text.iso"), rate)
 }
 
-fn simulator_of(iso: PathBuf, rate: f64) -> dsd_toolbox_sacd::ps3::sim::Simulator {
-    use dsd_toolbox_sacd::ps3::sim::{SimOptions, Simulator};
-    use dsd_toolbox_sacd::source::{open_disc, Ctx, IsoSource};
-    use dsd_toolbox_sacd::{CancelToken, DiscSource, Want};
+fn simulator_of(iso: PathBuf, rate: f64) -> dsdbox_sacd::ps3::sim::Simulator {
+    use dsdbox_sacd::ps3::sim::{SimOptions, Simulator};
+    use dsdbox_sacd::source::{open_disc, Ctx, IsoSource};
+    use dsdbox_sacd::{CancelToken, DiscSource, Want};
     let opened = IsoSource(iso.clone())
         .open(
             Want::Toc,
@@ -527,6 +527,58 @@ fn flac_samples(path: &Path) -> (u32, u32, u32, Vec<i32>) {
     (i.channels, i.sample_rate, i.bits_per_sample, v)
 }
 
+/// PICTURE blocks of a native FLAC file: (picture type, MIME type, image bytes).
+fn flac_pictures(path: &Path) -> Vec<(u32, String, Vec<u8>)> {
+    let b = std::fs::read(path).unwrap();
+    assert_eq!(&b[..4], b"fLaC");
+    let be = |o: usize| u32::from_be_bytes(b[o..o + 4].try_into().unwrap()) as usize;
+    let (mut o, mut out) = (4, Vec::new());
+    loop {
+        let (last, kind) = (b[o] & 0x80 != 0, b[o] & 0x7F);
+        let len = usize::from(b[o + 1]) << 16 | usize::from(b[o + 2]) << 8 | usize::from(b[o + 3]);
+        o += 4;
+        if kind == 6 {
+            let mime_len = be(o + 4);
+            let mime = String::from_utf8(b[o + 8..o + 8 + mime_len].to_vec()).unwrap();
+            let p = o + 8 + mime_len;
+            let p = p + 4 + be(p) + 16;
+            out.push((be(o) as u32, mime, b[p + 4..p + 4 + be(p)].to_vec()));
+        }
+        o += len;
+        if last {
+            return out;
+        }
+    }
+}
+
+#[test]
+fn ogg_flac_is_written_as_oga_and_decodes_to_the_same_samples() {
+    let dir = tempfile::tempdir().unwrap();
+    let wav = run_convert(PcmFormat::Wav, 24, 88_200, dir.path());
+    let oga = run_convert(PcmFormat::OggFlac, 24, 88_200, dir.path());
+    assert_eq!(oga.extension().and_then(|e| e.to_str()), Some("oga"));
+    assert_eq!(&std::fs::read(&oga).unwrap()[..4], b"OggS");
+    if let Ok(o) = std::process::Command::new("flac").args(["-t", "-s"]).arg(&oga).output() {
+        assert!(o.status.success(), "flac -t: {}", String::from_utf8_lossy(&o.stderr));
+    }
+    let (_, _, w) = wav_samples(&wav);
+    let raw = std::process::Command::new("flac")
+        .args(["-d", "-s", "-c", "--force-raw-format", "--endian=little", "--sign=signed"])
+        .arg(&oga)
+        .output();
+    if let Ok(raw) = raw {
+        assert!(raw.status.success());
+        let got: Vec<i32> = raw
+            .stdout
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|c| i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8)
+            .collect();
+        assert!(got == w, "Ogg FLAC samples differ from WAV samples");
+    }
+}
+
 #[test]
 fn flac_24_is_bit_exact_with_wav() {
     let dir = tempfile::tempdir().unwrap();
@@ -702,39 +754,53 @@ fn tagged_dsf(dir: &Path) -> PathBuf {
 const FAKE_JPEG: &[u8] = b"\xFF\xD8\xFF\xE0fake-cover-bytes\xFF\xD9";
 
 fn tagged_dsf_with(dir: &Path, cover: bool) -> PathBuf {
+    let mut frames = vec![
+        text_frame(b"TIT2", "Test Title"),
+        text_frame(b"TPE1", "Test Artist"),
+        text_frame(b"TALB", "Test Album"),
+    ];
+    if cover {
+        frames.push(cover_frame(b"image/jpeg"));
+    }
+    dsf_with_frames(dir, 3, &frames)
+}
+
+/// An ID3 text frame: its id, and its body in UTF-8 (encoding 3).
+fn text_frame(id: &[u8; 4], t: &str) -> ([u8; 4], Vec<u8>) {
+    (*id, [&[3u8][..], t.as_bytes()].concat())
+}
+
+fn cover_frame(mime: &[u8]) -> ([u8; 4], Vec<u8>) {
+    (*b"APIC", [&[0u8][..], mime, b"\0\x03front\0", FAKE_JPEG].concat())
+}
+
+/// A copy of a test DSF with an ID3v2.`version` tag (3 or 4) of these frames.
+fn dsf_with_frames(dir: &Path, version: u8, frames: &[([u8; 4], Vec<u8>)]) -> PathBuf {
     let mut b = std::fs::read(testdata("test-stereo-dsd64-440hz.dsf")).unwrap();
     assert_eq!(u64::from_le_bytes(b[20..28].try_into().unwrap()), 0, "test file has no tag yet");
-    let frame = |id: &[u8; 4], t: &str| {
-        let mut f = id.to_vec();
-        f.extend_from_slice(&(t.len() as u32 + 1).to_be_bytes());
-        f.extend_from_slice(&[0, 0, 3]);
-        f.extend_from_slice(t.as_bytes());
-        f
+    let syncsafe = |n: usize| {
+        [
+            (n >> 21) as u8 & 0x7f,
+            (n >> 14) as u8 & 0x7f,
+            (n >> 7) as u8 & 0x7f,
+            n as u8 & 0x7f,
+        ]
     };
-    let mut body = frame(b"TIT2", "Test Title");
-    body.extend(frame(b"TPE1", "Test Artist"));
-    body.extend(frame(b"TALB", "Test Album"));
-    if cover {
-        let mut d = vec![0u8];
-        d.extend_from_slice(b"image/jpeg\0\x03front\0");
-        d.extend_from_slice(FAKE_JPEG);
-        let mut f = b"APIC".to_vec();
-        f.extend_from_slice(&(d.len() as u32).to_be_bytes());
-        f.extend_from_slice(&[0, 0]);
-        f.extend(d);
-        body.extend(f);
+    let mut body = Vec::new();
+    for (id, data) in frames {
+        body.extend_from_slice(id);
+        body.extend(if version == 4 {
+            syncsafe(data.len())
+        } else {
+            (data.len() as u32).to_be_bytes()
+        });
+        body.extend_from_slice(&[0, 0]);
+        body.extend_from_slice(data);
     }
-    let n = body.len();
-    let mut tag = b"ID3\x03\x00\x00".to_vec();
-    tag.extend_from_slice(&[
-        (n >> 21) as u8 & 0x7f,
-        (n >> 14) as u8 & 0x7f,
-        (n >> 7) as u8 & 0x7f,
-        n as u8 & 0x7f,
-    ]);
-    tag.extend(body);
     let ptr = b.len() as u64;
-    b.extend(tag);
+    b.extend_from_slice(&[b'I', b'D', b'3', version, 0, 0]);
+    b.extend(syncsafe(body.len()));
+    b.extend(body);
     b[20..28].copy_from_slice(&ptr.to_le_bytes());
     let total = b.len() as u64;
     b[12..20].copy_from_slice(&total.to_le_bytes());
@@ -745,7 +811,7 @@ fn tagged_dsf_with(dir: &Path, cover: bool) -> PathBuf {
 
 #[test]
 fn alac_carries_title_artist_album() {
-    use dsd_toolbox_core::engine::tags::read_dsf_tags;
+    use dsdbox_core::engine::tags::read_dsf_tags;
     let dir = tempfile::tempdir().unwrap();
     let src = tagged_dsf(dir.path());
     let t = read_dsf_tags(&src);
@@ -839,7 +905,7 @@ fn upsample_reads_aiff_and_alac_inputs() {
         let (core, _rx) = Core::new();
         let id = core.submit(JobSpec::Upsample(UpsampleSpec {
             // both inputs have the same stem, so the second output is the first one's name: replace it
-            existing: dsd_toolbox_core::Existing::Replace,
+            existing: dsdbox_core::Existing::Replace,
             input: src.clone(),
             out_dir: out.clone(),
             mult: 128,
@@ -885,18 +951,82 @@ fn flac_carries_tags_and_cover() {
     assert_eq!(r.get_tag("ARTIST").collect::<Vec<_>>(), ["Test Artist"]);
     assert_eq!(r.get_tag("ALBUM").collect::<Vec<_>>(), ["Test Album"]);
     // the front-cover picture block is in the file with the image bytes
-    let pics: Vec<flac_codec::metadata::Picture> = flac_codec::metadata::blocks_of(&out).map(|p| p.unwrap()).collect();
+    let pics = flac_pictures(Path::new(&out));
     assert_eq!(pics.len(), 1);
-    assert_eq!(pics[0].picture_type, flac_codec::metadata::PictureType::FrontCover);
-    assert_eq!(pics[0].media_type, "image/jpeg");
-    assert_eq!(pics[0].data, FAKE_JPEG);
+    assert_eq!(pics[0].0, 3, "front cover");
+    assert_eq!(pics[0].1, "image/jpeg");
+    assert_eq!(pics[0].2, FAKE_JPEG);
     // audio is still intact
     assert!(r.samples().count() > 1000);
 }
 
+/// Tags and covers that libFLAC refuses must not fail the conversion: what it cannot hold is changed or left out, the
+/// audio and the other tags are written. To FLAC and to Ogg FLAC.
+#[test]
+fn tags_that_flac_cannot_hold_do_not_fail_the_conversion() {
+    let album = || text_frame(b"TALB", "Test Album");
+    let cases = [
+        // ID3v2.4 separates several artists with a NUL: one comment each
+        (
+            "two artists",
+            vec![text_frame(b"TPE1", "First\0Second"), album()],
+            vec!["ARTIST=First", "ARTIST=Second"],
+            None,
+        ),
+        (
+            "U+FFFF in the title",
+            vec![text_frame(b"TIT2", "Ti\u{FFFF}tle"), album()],
+            vec!["TITLE=Ti\u{FFFD}tle"],
+            None,
+        ),
+        (
+            "a cover type that is not ASCII",
+            vec![text_frame(b"TIT2", "Test Title"), album(), cover_frame(b"image/jp\xE9g")],
+            vec!["TITLE=Test Title"],
+            Some(FAKE_JPEG),
+        ),
+    ];
+    for (what, frames, comments, left_out) in cases {
+        for format in [PcmFormat::Flac, PcmFormat::OggFlac] {
+            let dir = tempfile::tempdir().unwrap();
+            let (core, _rx) = Core::new();
+            let id = core.submit(JobSpec::Convert(ConvertSpec {
+                existing: Default::default(),
+                input: dsf_with_frames(dir.path(), 4, &frames),
+                out_dir: dir.path().join("o"),
+                rate_hz: 88_200,
+                format,
+                bits: 24,
+                low_pass: Default::default(),
+                gain_db: 0,
+            }));
+            let j = core.wait(id, T).unwrap();
+            assert_eq!(j.state, JobState::Done, "{what}, {format:?}: {}", j.message);
+            let out = core.results().last().unwrap().output.clone();
+            let b = std::fs::read(&out).unwrap();
+            let has = |x: &[u8]| b.windows(x.len()).any(|w| w == x);
+            // the length before each comment proves that it is a comment of its own
+            for c in comments.iter().chain(&["ALBUM=Test Album"]) {
+                let entry = [&(c.len() as u32).to_le_bytes()[..], c.as_bytes()].concat();
+                assert!(has(&entry), "{what}, {format:?}: no comment {c}");
+            }
+            if let Some(image) = left_out {
+                assert!(!has(image), "{what}, {format:?}: the picture is in the file");
+            }
+            match std::process::Command::new("flac").args(["-t", "-s"]).arg(&out).output() {
+                Ok(t) => assert!(t.status.success(), "{what}, {format:?}: {}", String::from_utf8_lossy(&t.stderr)),
+                Err(_) => assert!(
+                    std::env::var("DSDTB_REQUIRE_FLAC").map(|v| v != "1").unwrap_or(true),
+                    "flac is required"
+                ),
+            }
+        }
+    }
+}
+
 #[test]
 fn an_existing_output_is_skipped_replaced_or_kept_as_the_user_chose() {
-    use dsd_toolbox_core::{Existing, Summary};
+    use dsdbox_core::{Existing, Summary};
     let dir = tempfile::tempdir().unwrap();
     let (core, _rx) = Core::new();
     let spec = |existing| ConvertSpec {
@@ -1116,6 +1246,7 @@ fn a_converted_file_can_be_measured() {
     for (format, bits) in [
         (PcmFormat::Wav, 24),
         (PcmFormat::Flac, 24),
+        (PcmFormat::OggFlac, 24),
         (PcmFormat::Aiff, 24),
         (PcmFormat::Alac, 16),
     ] {

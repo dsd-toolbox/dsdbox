@@ -1,23 +1,31 @@
 [package]
-name = "dsd-toolbox-core"
+name = "dsdbox-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Shell-independent engine of the DSD Toolbox app: convert, upsample, copy a disc, measure"
+description = "Shell-independent engine of the dsdbox app: convert, upsample, copy a disc, measure"
 
 [lib]
-name = "dsd_toolbox_core"
+name = "dsdbox_core"
+
+[features]
+default = ["bundled-flac"]
+bundled-flac = ["libflac-sys/build-ogg"]
 
 [dependencies]
 # No FLAC reading through this dsd2pcm (its `flac` feature is claxon; deny.toml denies it). Upsample's FLAC input is
 # read by dsd-upsample itself, through its own dsd2pcm 0.1 and claxon.
 dsd2pcm = { version = "0.2.1", default-features = false }
 dsd-upsample = "=0.2.0"
-dsd-toolbox-sacd = { path = "../sacd" }
+dsdbox-sacd = { path = "../sacd" }
 # dsd-measure is vendored (temporary until it is published): see vendor/VENDORED.md.
 dsd-measure = { path = "../../vendor/dsd-measure" }
 serde_json.workspace = true
-flac-codec = "1.3"
+# FLAC and Ogg FLAC encoding: libFLAC (Xiph reference encoder). Default features off so the build chooses:
+# `bundled-flac` (default) compiles libFLAC and libogg from the crate's sources (needs cmake); distro packages
+# build with --no-default-features and link the system libFLAC (-lFLAC).
+libflac-sys = { version = "0.3", default-features = false }
+libc = "0.2"
 dirs.workspace = true
 # free disk space of the output folder (vetting note in DEPENDENCIES.md)
 fs4 = { version = "1.1", default-features = false }

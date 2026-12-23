@@ -3,6 +3,21 @@
 Shared versions live in the root `[workspace.dependencies]` table; `cargo deny` runs with `multiple-versions = "deny"`
 (each tolerated duplicate is listed in `deny.toml` with its reason).
 
+## Building
+
+- **libFLAC** (FLAC and Ogg FLAC output) is the one C dependency, through `libflac-sys` in `crates/core`. By default
+  (feature `bundled-flac`) it compiles libFLAC and libogg from the crate's sources, which needs cmake and a C compiler.
+  Distribution packages build with `--no-default-features` and link the system libFLAC (`-lFLAC`, package `flac-devel`
+  or `libflac-dev`). All `unsafe` code is in `crates/core/src/engine/libflac.rs`; the rest of the crate denies it.
+  Licences: `docs/third-party-notices.md`.
+  - **Who watches it:** the maintainers of this repository. cargo-deny sees only advisories filed against the crate, not
+    against the C code inside it. Before each release, compare the bundled versions (`docs/third-party-notices.md`) with
+    the newest xiph/flac and xiph/ogg releases, and read the open advisories for `flac` and `libogg` (OSV, Debian tracker).
+    If a fix that matters here is out and the crate has no release with it, build with `--no-default-features` against a
+    fixed system library, or patch the crate through `[patch.crates-io]`.
+  - **What reaches the library:** PCM from our own converter, and the title, artist, album and cover of the input file.
+    dsdbox does not use its decoder, its cue sheet functions or the `flac` command.
+
 ## Risks we accept
 
 - **alac-encoder 0.3** (crates/core): a niche crate, about 42 k downloads, three dependants, last release in 2022, one
@@ -36,7 +51,8 @@ for three crates of the zbus 5 family (`deny.toml` lists them).
 | ureq 3.6.0 | MIT or Apache-2.0 | 326 M, 6216 | 11, 5 Dec 2026 | 25 of 34 | 32 | ureq#1257, Dec 2026 | 51 |
 | rustls 0.23.49 | Apache-2.0, ISC or MIT | 1.3 G, 7927 | 19, 11 Dec 2026 | 83 of 100 | 70 | no bug label; no open report of wrong data found | 34 |
 | symphonia 0.6.1 | MPL-2.0 | 28.5 M, 577 | 4, 13 Aug 2026 | 59 of 108 | 74 | Symphonia#285, May 2024 | 28 |
-| flac-codec 1.3.3 | MIT or Apache-2.0 | 44 k, 4 | 3, 26 Aug 2026 | 0 of 7 | 9 | flac-codec#6, Sep 2026 | 5 |
+| libflac-sys 0.3.4 | BSD-3-Clause | 132 k, 8 | 0, 4 Oct 2025 | none opened | 0 | none | 9 |
+| libFLAC 1.5.0 (C, inside it) | BSD-3-Clause | not on crates.io | 0, 11 Feb 2025 | 11 of 42 | 75 | not searched | libogg 1.3.6 |
 | alac-encoder 0.3.0 | Apache-2.0 or MIT | 42 k, 3 | 0, 10 Jan 2022 | none opened | 0 (2 pull requests) | none | 1 |
 | scarletbook 1.3.4 | MIT or Apache-2.0 | 30 k, 2 | 19, 1.4.0 on 20 Dec 2026 | 162 of 165 | 3 | none | 12 |
 | ratatui 0.30.2 | MIT | 86.8 M, 7664 | 4, 19 Jun 2026 | 75 of 98 | 127 | ratatui#966, Feb 2024 | 193 |
@@ -90,16 +106,20 @@ All of these except alac-encoder had commits in the second half of 2026.
   minimp3) mean more code to follow and still lack AAC.
 - Verdict: keep, with the MP3 loss and the two app-ending reports as open risks; update as soon as 0.6.2 is out.
 
-**flac-codec** (writes FLAC).
-- Fit: Rust only, no `unsafe`, writes tags and pictures.
-- Open bugs read: all nine reports. flac-codec#14, a **broken stream** when the last block is very short, affected us;
-  `engine/flac.rs` avoids it and `flac_gate.rs` tests for it. flac-codec#7 and #9 need options we do not set, #11 needs a
-  writer that is dropped without `finalize` (we always finish a completed file), and #6 affects only the size.
-  The others are questions and requests.
-- Risk: one owner, few users, and none of the seven reports of the last 12 months is closed.
-- Alternatives: flacenc (1.2 M downloads, encoder only, last release 18 Dec 2025); libFLAC through `libflac-sys` (132 k), the
-  reference encoder, at the price of C code in the build.
-- Verdict: keep only with the workaround, the round-trip tests and the fuzz job; libFLAC is the preferred replacement.
+**libflac-sys, with libFLAC and libogg** (writes FLAC and Ogg FLAC).
+- Fit: the reference encoder. The crate is only bindings and a cmake build of the two C libraries; the C files are those of
+  the upstream tags. Our `unsafe` calls are in one module.
+- The crate: one owner, who published every release. All six issues ever opened are closed. Upstream releases arrived
+  after about two months (libFLAC 1.5.0 of Feb 2025 in Apr 2025). There is no newer libFLAC or libogg than the bundled ones.
+- Open libFLAC reports read: the titles of the newest 40 of 75. The memory errors among them are in the `flac` and `metaflac`
+  commands, cue sheets, and a vendor string function (flac#855); the wrong seeks are in the decoder. We use none of these.
+- Open advisories (Debian tracker, 23 Dec 2026): three for 1.5.0, without a fixed release. CVE-2026-137081 is a memory leak
+  when one encoder is used for many streams; we delete the encoder after each file, which frees that memory.
+  CVE-2026-132199 and CVE-2026-132857 have no public description yet; Debian rates them minor. Look at them again before a release.
+- Alternatives: flac-codec 1.3.3 (Rust only), used before: it writes a broken stream when the last block is very short
+  (flac-codec#14), and its files were up to 15 % larger. flacenc (1.2 M downloads, Rust only, no Ogg). flac-bound (84 k
+  downloads, last release Nov 2024) is a wrapper around the same C library; we did not look at it further.
+- Verdict: use it. Who watches the C code: see "Building" above.
 
 **alac-encoder** (writes ALAC).
 - Fit and risk: see "Risks we accept". It contains `unsafe` code; its input is samples we decoded, not bytes of a file.
@@ -130,6 +150,7 @@ For these only licence, use, releases and OSV were checked, plus the open issue 
 |---|---|---|---|---|
 | serde 1.0.230, serde_json 1.0.157 | MIT or Apache-2.0 | 2.0 G, 1.9 G | Dec 2026 | settings, web view messages, MusicBrainz answers |
 | clap 4.6.10 | MIT or Apache-2.0 | 1.5 G | Nov 2026 | command line |
+| clap_complete 4.6.12, clap_mangen 0.2.33 with roff 1.1.1 (build only) | MIT or Apache-2.0 | 163 M, 22.8 M, 24.1 M | Nov, Nov (0.3.4), Mar 2026 | shell completions and man pages, see below |
 | http 1.6.0 | MIT or Apache-2.0 | 1.5 G | Dec 2026 | checking addresses before a request |
 | dirs 7.0.0 | MIT or Apache-2.0 | 479 M | Sep 2026 | user folders |
 | fs4 1.1.1 | MIT or Apache-2.0 | 93.5 M | Dec 2026 | free disk space before a conversion |
@@ -144,3 +165,11 @@ For these only licence, use, releases and OSV were checked, plus the open issue 
 
 claxon also reaches the app through dsd2pcm, for the FLAC input of Upsample. It has had no release since 2020, and a
 report of reads from uninitialised memory is open since 2021 (claxon#26).
+
+**clap_complete and clap_mangen** run in `build.rs` of `apps/tui` on every build, on our own command definition; nothing of
+them is in the program. Both belong to the clap project (same owners); roff, which clap_mangen brings, belongs to rust-cli.
+- Open reports read: the titles of the 29 open completion bugs of clap, and of the three open clap_mangen issues. They make a completion or a man page less good
+  (the oldest, clap#1596 of Nov 2019: special characters in zsh completions), none touches the build or the program.
+- The completion tracker has 75 open and 126 closed issues; roff has 2 open. OSV lists nothing for the three.
+- Alternatives: writing completions and man pages by hand, which drift from the program; `help2man` needs the built program.
+- clap_mangen 0.3 is out; 0.2 still works with our clap. Take 0.3 with the next dependency update.

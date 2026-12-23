@@ -3,11 +3,11 @@
 //! pysacd source tree (with its engine built) the output is also compared byte for byte with
 //! pysacd's.
 
-use dsd_toolbox_sacd::event::Event;
-use dsd_toolbox_sacd::id3;
-use dsd_toolbox_sacd::ps3::sim::{SimOptions, Simulator};
-use dsd_toolbox_sacd::source::{open_disc, Ctx, DiscSource};
-use dsd_toolbox_sacd::{copy, read_info, CancelToken, Container, Error, IsoSource, Options, Ps3Source, Want};
+use dsdbox_sacd::event::Event;
+use dsdbox_sacd::id3;
+use dsdbox_sacd::ps3::sim::{SimOptions, Simulator};
+use dsdbox_sacd::source::{open_disc, Ctx, DiscSource};
+use dsdbox_sacd::{copy, read_info, CancelToken, Container, Error, IsoSource, Options, Ps3Source, Want};
 use std::path::{Path, PathBuf};
 
 fn iso() -> PathBuf {
@@ -26,7 +26,7 @@ fn opts(out: &Path) -> Options {
     }
 }
 
-fn run(o: &Options) -> (Vec<Event>, dsd_toolbox_sacd::Result<dsd_toolbox_sacd::Report>) {
+fn run(o: &Options) -> (Vec<Event>, dsdbox_sacd::Result<dsdbox_sacd::Report>) {
     let mut events = Vec::new();
     let r = copy(&IsoSource(iso()), o, &CancelToken::new(), &mut |e| events.push(e));
     (events, r)
@@ -212,7 +212,7 @@ fn another_disc_in_the_folder_gets_its_own_folder() {
     let album = dir.path().join("Album artist/Album title [SACD]");
     std::fs::create_dir_all(&album).unwrap();
     // a DSF of another disc: catalogue number OTHER-1
-    let mut tags = dsd_toolbox_sacd::tags::Tags::default();
+    let mut tags = dsdbox_sacd::tags::Tags::default();
     tags.put("CATALOGNUMBER", ["OTHER-1"]);
     tags.put("ALBUM", ["Other"]);
     let tag = id3::id3_bytes(&tags, None, 3);
@@ -372,9 +372,9 @@ impl DiscSource for Damaged {
     fn label(&self) -> String {
         "damaged".into()
     }
-    fn open(&self, _want: Want, _ctx: &mut Ctx) -> dsd_toolbox_sacd::Result<dsd_toolbox_sacd::source::Opened> {
+    fn open(&self, _want: Want, _ctx: &mut Ctx) -> dsdbox_sacd::Result<dsdbox_sacd::source::Opened> {
         let file = std::fs::File::open(iso())?;
-        Ok(dsd_toolbox_sacd::source::Opened::new(
+        Ok(dsdbox_sacd::source::Opened::new(
             std::sync::Arc::new(DamagedImage { file, bad: self.bad }),
             "damaged",
         ))
@@ -575,7 +575,7 @@ fn another_disc_in_the_folder_is_found_in_a_dsdiff_file_too() {
     let dir = tempfile::tempdir().unwrap();
     let album = dir.path().join("Album artist/Album title [SACD]");
     std::fs::create_dir_all(&album).unwrap();
-    let mut tags = dsd_toolbox_sacd::tags::Tags::default();
+    let mut tags = dsdbox_sacd::tags::Tags::default();
     tags.put("CATALOGNUMBER", ["OTHER-1"]);
     tags.put("ALBUM", ["Other"]);
     let tag = id3::id3_bytes(&tags, None, 3);

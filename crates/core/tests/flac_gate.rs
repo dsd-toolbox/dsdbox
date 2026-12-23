@@ -1,16 +1,16 @@
-//! The permanent FLAC quality gate. We do not maintain a FLAC library: every flac-codec update must pass
-//! this before it is merged. Parts: (1) bit-exact round trips over a generated corpus, (2) conformance with
-//! the reference `flac` and `metaflac` and with symphonia, (3) a seeded smoke run of the fuzz property,
-//! (4) size and speed against `flac -5` and `flac -8` (baseline in tests/flac_baseline.txt).
+//! The permanent FLAC quality gate. The encoder is libFLAC; this gate also stays the check for any other encoder
+//! that is ever tried (see tests/flac_roundtrip_common.rs). Parts: (1) bit-exact round trips over a generated
+//! corpus, in FLAC and in Ogg FLAC, (2) conformance with the reference `flac` and `metaflac` and with symphonia,
+//! (3) a seeded smoke run of the fuzz property, (4) size and speed against the `flac -8` command.
 //!
 //! The reference tools come from the CI image (Fedora `flac`). When they are missing the tests that need them
 //! fail if DSDTB_REQUIRE_FLAC=1 (set in CI) and are skipped with a message otherwise.
 
 mod flac_roundtrip_common;
 
-use dsd_toolbox_core::engine::flac::encode_pcm;
-use dsd_toolbox_core::Tags;
-use flac_roundtrip_common::{check, decode, reference_decode, roundtrip, RATES};
+use dsdbox_core::engine::flac::{encode_pcm, Container};
+use dsdbox_core::Tags;
+use flac_roundtrip_common::{check, decode, decode_reference, roundtrip, roundtrip_in, RATES};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard};
@@ -125,7 +125,8 @@ fn twenty_one_frames_at_176k_round_trip() {
     flac_roundtrip_common::from_bytes(&data, dir.path());
 }
 
-/// The inputs the fuzz job found: a last block of 4 or 8 frames made flac-codec 1.3.3 write a broken stream.
+/// The inputs the fuzz job found with flac-codec (a last block of 4 or 8 frames gave a broken stream); kept as
+/// regression cases for whatever encoder is behind the wrapper.
 #[test]
 fn a_very_short_last_block_round_trips() {
     let _serial = serial();
@@ -166,26 +167,102 @@ fn false_frame_headers_in_the_payload_round_trip() {
 #[test]
 fn wrong_stream_parameters_are_not_overruled() {
     let _serial = serial();
-    if !have("flac") || !have("metaflac") {
+    if !have("flac") {
         return;
     }
     let dir = tmp();
-    let p = dir.path().join("t.flac");
     let s = signals(16, 2, 5_000).remove(2).1;
-    encode_pcm(&p, 48_000, 16, 2, &s, &Tags::default()).unwrap();
-    check(&p, 48_000, 16, 2, &s).unwrap();
-    assert_eq!(reference_decode(&p, 16).as_deref(), Some(&s[..]));
-    assert!(check(&p, 44_100, 16, 2, &s).is_err(), "wrong rate accepted");
-    assert!(check(&p, 48_000, 24, 2, &s).is_err(), "wrong bit depth accepted");
-    assert!(check(&p, 48_000, 16, 1, &s).is_err(), "wrong channel count accepted");
+    for (name, container) in [("t.flac", Container::Flac), ("t.oga", Container::Ogg)] {
+        let p = dir.path().join(name);
+        encode_pcm(&p, container, 48_000, 16, 2, &s, &Tags::default()).unwrap();
+        check(&p, 48_000, 16, 2, &s).unwrap();
+        assert!(decode_reference(&p, 16).unwrap().unwrap() == s, "{name}: flac -d samples differ");
+        assert!(check(&p, 44_100, 16, 2, &s).is_err(), "{name}: wrong rate accepted");
+        assert!(check(&p, 48_000, 24, 2, &s).is_err(), "{name}: wrong bit depth accepted");
+        assert!(check(&p, 48_000, 16, 1, &s).is_err(), "{name}: wrong channel count accepted");
+    }
 
     // The issue 110 stream (176.4 kHz, 16-bit, mono), where Symphonia reports no packets and libFLAC decides.
     flac_roundtrip_common::from_bytes(&issue_110_input(), dir.path());
     let p = dir.path().join("f.flac");
-    let s = reference_decode(&p, 16).unwrap();
+    let s = decode_reference(&p, 16).unwrap().unwrap();
     check(&p, 176_400, 16, 1, &s).unwrap();
     assert!(check(&p, 88_200, 16, 1, &s).is_err(), "wrong rate accepted");
     assert!(check(&p, 176_400, 16, 3, &s).is_err(), "wrong channel count accepted");
+}
+
+#[test]
+fn ogg_flac_round_trips() {
+    let _serial = serial();
+    let dir = tmp();
+    let p = dir.path().join("t.oga");
+    for rate in [44_100u32, 88_200, 352_800] {
+        for bits in [16u32, 24] {
+            for ch in [1usize, 2, 6] {
+                for (name, s) in signals(bits, ch, 9_001) {
+                    roundtrip_in(&p, true, rate, bits, ch as u8, &s)
+                        .unwrap_or_else(|e| panic!("ogg {rate} Hz {bits}-bit {ch} ch {name}: {e}"));
+                }
+            }
+        }
+    }
+    for frames in [1usize, 2, 15, 4096, 4097, 12_345] {
+        let s: Vec<i32> = (0..frames * 2).map(|i| (i as i32 * 37) % 2001 - 1000).collect();
+        roundtrip_in(&p, true, 96_000, 24, 2, &s).unwrap_or_else(|e| panic!("ogg {frames} frames: {e}"));
+    }
+}
+
+#[test]
+fn ogg_flac_is_accepted_by_the_reference_decoder_with_tags_and_cover() {
+    let _serial = serial();
+    if !have("flac") {
+        return;
+    }
+    let dir = tmp();
+    let tags = Tags {
+        title: Some("Title \u{e9}".into()),
+        artist: Some("Artist".into()),
+        album: Some("Album".into()),
+        cover: Some(("image/jpeg".into(), b"\xFF\xD8\xFF\xE0cover\xFF\xD9".to_vec())),
+    };
+    for (rate, bits, ch) in [(88_200u32, 24u32, 2usize), (176_400, 16, 2), (88_200, 24, 6)] {
+        let s = signals(bits, ch, 20_000).remove(3).1;
+        let p = dir.path().join(format!("o-{rate}-{bits}-{ch}.oga"));
+        encode_pcm(&p, Container::Ogg, rate, bits, ch as u8, &s, &tags).unwrap();
+        let bytes = std::fs::read(&p).unwrap();
+        assert_eq!(&bytes[..4], b"OggS");
+        assert!(bytes.windows(5).any(|w| w == b"\x7FFLAC"), "Ogg FLAC mapping header");
+        let t = Command::new("flac").args(["-t", "-s"]).arg(&p).output().unwrap();
+        assert!(t.status.success(), "flac -t: {}", String::from_utf8_lossy(&t.stderr));
+        // The reference decoder is the oracle for the samples.
+        let d = Command::new("flac")
+            .args(["-d", "-s", "-c", "--force-raw-format", "--endian=little", "--sign=signed"])
+            .arg(&p)
+            .output()
+            .unwrap();
+        assert!(d.status.success());
+        let w = (bits / 8) as usize;
+        let got: Vec<i32> = d
+            .stdout
+            .chunks_exact(w)
+            .map(|c| {
+                if w == 2 {
+                    i32::from(i16::from_le_bytes([c[0], c[1]]))
+                } else {
+                    i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8
+                }
+            })
+            .collect();
+        assert!(got == s, "flac -d samples differ at {rate} Hz {bits}-bit {ch} ch");
+        // tags and picture are in the packets libFLAC wrote
+        for want in [&b"TITLE=Title \xC3\xA9"[..], b"ARTIST=Artist", b"ALBUM=Album", b"image/jpeg"] {
+            assert!(
+                bytes.windows(want.len()).any(|x| x == want),
+                "missing {:?}",
+                String::from_utf8_lossy(want)
+            );
+        }
+    }
 }
 
 #[test]
@@ -262,7 +339,7 @@ fn conformance_with_reference_tools_and_symphonia() {
             for (ch, frames) in [(1usize, 20_000usize), (2, 20_000), (6, 9_000), (2, 100)] {
                 let s = signals(bits, ch, frames).remove(3).1; // white noise: the hardest for the coder
                 let p = dir.path().join(format!("c-{rate}-{bits}-{ch}-{frames}.flac"));
-                encode_pcm(&p, rate, bits, ch as u8, &s, &tags).unwrap();
+                encode_pcm(&p, Container::Flac, rate, bits, ch as u8, &s, &tags).unwrap();
                 let what = format!("{rate} Hz {bits}-bit {ch} ch {frames} frames");
                 // the reference decoder
                 let t = Command::new("flac").args(["-t", "-s"]).arg(&p).output().unwrap();
@@ -306,18 +383,10 @@ fn conformance_with_reference_tools_and_symphonia() {
 
 // ---- compression and speed against the reference encoder ---------------------------------------
 
-const BASELINE: &str = include_str!("flac_baseline.txt");
-
-fn baseline(key: &str) -> Option<f64> {
-    BASELINE
-        .lines()
-        .find_map(|l| l.strip_prefix(key)?.trim().strip_prefix('=')?.trim().parse().ok())
-}
-
 /// A few seconds of the test DSD files as 24-bit PCM (a real recording of tones, with the converter's noise floor),
 /// repeated to about 30 s so the timing is steady.
 fn music(rate: u32, file: &str) -> (Vec<i32>, PathBuf, tempfile::TempDir) {
-    use dsd_toolbox_core::{ConvertSpec, Core, JobSpec, JobState, PcmFormat};
+    use dsdbox_core::{ConvertSpec, Core, JobSpec, JobState, PcmFormat};
     let dir = tmp();
     let (core, _rx) = Core::new();
     let id = core.submit(JobSpec::Convert(ConvertSpec {
@@ -385,78 +454,56 @@ fn best_of<F: FnMut()>(n: usize, mut f: F) -> f64 {
         .fold(f64::MAX, f64::min)
 }
 
-/// One pass over both test files. `rounds` is how many times each encode is timed (the best one counts);
-/// `check_speed` adds the time limit to the size limit. Sizes do not depend on the host or the build profile,
-/// so the size check runs on every pull request in the dev profile; the time ratio to `flac -5` is only
-/// meaningful in a release build on a quiet host, so it runs in the perf lane.
+/// One pass over both test files against the `flac -8` command on the same PCM (the same encoder, so the size must agree
+/// to within the tags). `rounds` is how many times each encode is timed (the best one counts); `check_speed` adds the
+/// time limit (1.5 x the command's time, which includes its start-up and WAV parsing) to the size limit (0.1 %). Sizes do
+/// not depend on the host or the build profile, so the size check runs on every pull request in the dev profile; the
+/// time ratio is only meaningful in a release build on a quiet host, so it runs in the perf lane.
 fn against_the_reference_encoder(rounds: usize, check_speed: bool) {
     if !have("flac") {
         return;
     }
-    let mut report = String::new();
     let mut failures = Vec::new();
     for (name, file) in [("a", "test-stereo-dsd64-440hz.dsf"), ("b", "test-stereo-dsd64-1khz.dsf")] {
         let (samples, wav, dir) = music(176_400, file);
         let ours = dir.path().join("ours.flac");
-        let t_ours = best_of(rounds, || encode_pcm(&ours, 176_400, 24, 2, &samples, &Tags::default()).unwrap());
+        let t_ours = best_of(rounds, || {
+            encode_pcm(&ours, Container::Flac, 176_400, 24, 2, &samples, &Tags::default()).unwrap()
+        });
         let size = std::fs::metadata(&ours).unwrap().len() as f64;
-        let mut refs = Vec::new();
-        for level in ["-5", "-8"] {
-            let out = dir.path().join(format!("ref{level}.flac"));
-            let t = best_of(rounds, || {
-                assert!(Command::new("flac")
-                    .args([level, "-s", "-f", "--no-padding", "--no-seektable", "-o"])
-                    .arg(&out)
-                    .arg(&wav)
-                    .status()
-                    .unwrap()
-                    .success());
-            });
-            refs.push((level, std::fs::metadata(&out).unwrap().len() as f64, t));
+        let out = dir.path().join("ref8.flac");
+        let t_ref = best_of(rounds, || {
+            assert!(Command::new("flac")
+                .args(["-8", "-s", "-f", "--no-padding", "--no-seektable", "-o"])
+                .arg(&out)
+                .arg(&wav)
+                .status()
+                .unwrap()
+                .success());
+        });
+        let ref_size = std::fs::metadata(&out).unwrap().len() as f64;
+        eprintln!("{name}: ours {size} B in {t_ours:.3} s; flac -8 {ref_size} B in {t_ref:.3} s");
+        if size > ref_size * 1.001 {
+            failures.push(format!("{name}: size {size} is more than 0.1% above flac -8 ({ref_size})"));
         }
-        let (r5, r8) = (&refs[0], &refs[1]);
-        report.push_str(&format!(
-            "{name}_size = {size}\n{name}_flac5_size = {}\n{name}_flac8_size = {}\n",
-            r5.1, r8.1
-        ));
-        let ratio = t_ours / r5.2;
-        report.push_str(&format!("{name}_time_vs_flac5 = {ratio:.3}\n"));
-        eprintln!(
-            "{name}: ours {size} B in {t_ours:.3} s; flac -5 {} B in {:.3} s; flac -8 {} B in {:.3} s",
-            r5.1, r5.2, r8.1, r8.2
-        );
-        if std::env::var("DSDTB_UPDATE_BASELINE").is_err() {
-            if let Some(b) = baseline(&format!("{name}_size")) {
-                if size > b * 1.01 {
-                    failures.push(format!("{name}: size {size} is more than 1% above the baseline {b}"));
-                }
-            }
-            if check_speed {
-                if let Some(b) = baseline(&format!("{name}_time_vs_flac5")) {
-                    if ratio > b * 1.25 {
-                        failures.push(format!(
-                            "{name}: encode time {ratio:.3} x flac -5 is more than 25% above the baseline {b}"
-                        ));
-                    }
-                }
-            }
+        if check_speed && t_ours > t_ref * 1.5 {
+            failures.push(format!(
+                "{name}: encode time {t_ours:.3} s is more than 1.5 x flac -8 ({t_ref:.3} s)"
+            ));
         }
-    }
-    if std::env::var("DSDTB_UPDATE_BASELINE").is_ok() && check_speed {
-        std::fs::write("tests/flac_baseline.txt", report).unwrap();
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Every pull request: our file sizes against the baseline (1% limit); one encode of each file is enough.
+/// Every pull request: our file sizes against `flac -8` (0.1 % limit); one encode of each file is enough.
 #[test]
 fn size_against_the_reference_encoder() {
     let _serial = serial();
     against_the_reference_encoder(1, false);
 }
 
-/// Perf lane only (release build, quiet host): sizes and the encode time against `flac -5`, the same 25% limit as
-/// before. Run with `cargo test --release -p dsd-toolbox-core --test flac_gate -- --ignored speed_against`.
+/// Perf lane only (release build, quiet host): sizes and the encode time against `flac -8`, the same 1.5 x limit as
+/// before. Run with `cargo test --release -p dsdbox-core --test flac_gate -- --ignored speed_against`.
 #[test]
 #[ignore = "perf lane: needs a release build on a quiet host"]
 fn speed_against_the_reference_encoder() {
