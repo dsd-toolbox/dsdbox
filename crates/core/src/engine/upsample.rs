@@ -18,8 +18,9 @@ pub fn output_path(spec: &UpsampleSpec) -> PathBuf {
         .join(format!("{}-DSD{}.{}", stem(&spec.input), spec.mult, spec.container.ext()))
 }
 
-/// Files decoded here with symphonia first; dsd-upsample reads DSF, DFF, WAV and FLAC itself (DEDUP:
-/// dsd_measure::aiff reads AIFF too; a shared audio-reader crate should own all PCM input).
+/// Files decoded here with symphonia first (AIFF included); dsd-upsample reads DSF, DFF, WAV and FLAC itself. The
+/// vendored `dsd_measure::aiff` is used only inside dsd-measure's own content analysis and goes when that crate is
+/// published with a reader we can share.
 pub const DECODED: [&str; 8] = ["aif", "aiff", "m4a", "mp4", "mp3", "aac", "ogg", "oga"];
 
 /// The extension of a path in lower case, or nothing.
