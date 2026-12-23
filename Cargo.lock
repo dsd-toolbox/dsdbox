@@ -1234,6 +1234,7 @@ name = "dsd-toolbox-tauri"
 version = "0.1.0"
 dependencies = [
  "dsd-toolbox-core",
+ "futures-lite",
  "serde",
  "serde_json",
  "tauri",
@@ -1243,6 +1244,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
+ "zbus 6.7.0",
 ]
 
 [[package]]
