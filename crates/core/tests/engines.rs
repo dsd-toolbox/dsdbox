@@ -722,11 +722,11 @@ fn tagged_dsf_with(dir: &Path, cover: bool) -> PathBuf {
 
 /// An ID3 text frame: its id, and its body in UTF-8 (encoding 3).
 fn text_frame(id: &[u8; 4], t: &str) -> ([u8; 4], Vec<u8>) {
-    (*id, [&[3u8], t.as_bytes()].concat())
+    (*id, [&[3u8][..], t.as_bytes()].concat())
 }
 
 fn cover_frame(mime: &[u8]) -> ([u8; 4], Vec<u8>) {
-    (*b"APIC", [&[0u8], mime, b"\0\x03front\0", FAKE_JPEG].concat())
+    (*b"APIC", [&[0u8][..], mime, b"\0\x03front\0", FAKE_JPEG].concat())
 }
 
 /// A copy of a test DSF with an ID3v2.`version` tag (3 or 4) of these frames.
@@ -953,7 +953,7 @@ fn tags_that_flac_cannot_hold_do_not_fail_the_conversion() {
             let has = |x: &[u8]| b.windows(x.len()).any(|w| w == x);
             // the length before each comment proves that it is a comment of its own
             for c in comments.iter().chain(&["ALBUM=Test Album"]) {
-                let entry = [&(c.len() as u32).to_le_bytes(), c.as_bytes()].concat();
+                let entry = [&(c.len() as u32).to_le_bytes()[..], c.as_bytes()].concat();
                 assert!(has(&entry), "{what}, {format:?}: no comment {c}");
             }
             if let Some(image) = left_out {
@@ -961,7 +961,10 @@ fn tags_that_flac_cannot_hold_do_not_fail_the_conversion() {
             }
             match std::process::Command::new("flac").args(["-t", "-s"]).arg(&out).output() {
                 Ok(t) => assert!(t.status.success(), "{what}, {format:?}: {}", String::from_utf8_lossy(&t.stderr)),
-                Err(_) => assert!(std::env::var("DSDTB_REQUIRE_FLAC").map_or(true, |v| v != "1"), "flac is required"),
+                Err(_) => assert!(
+                    std::env::var("DSDTB_REQUIRE_FLAC").map(|v| v != "1").unwrap_or(true),
+                    "flac is required"
+                ),
             }
         }
     }

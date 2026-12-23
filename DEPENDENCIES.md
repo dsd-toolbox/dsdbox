@@ -10,6 +10,13 @@ Shared versions live in the root `[workspace.dependencies]` table; `cargo deny` 
   Distribution packages build with `--no-default-features` and link the system libFLAC (`-lFLAC`, package `flac-devel`
   or `libflac-dev`). All `unsafe` code is in `crates/core/src/engine/libflac.rs`; the rest of the crate denies it.
   Licences: `docs/third-party-notices.md`.
+  - **Who watches it:** the maintainers of this repository. cargo-deny sees only advisories filed against the crate, not
+    against the C code inside it. Before each release, compare the bundled versions (`docs/third-party-notices.md`) with
+    the newest xiph/flac and xiph/ogg releases, and read the open advisories for `flac` and `libogg` (OSV, Debian tracker).
+    If a fix that matters here is out and the crate has no release with it, build with `--no-default-features` against a
+    fixed system library, or patch the crate through `[patch.crates-io]`.
+  - **What reaches the library:** PCM from our own converter, and the title, artist, album and cover of the input file.
+    dsdbox does not use its decoder, its cue sheet functions or the `flac` command.
 
 ## Risks we accept
 
