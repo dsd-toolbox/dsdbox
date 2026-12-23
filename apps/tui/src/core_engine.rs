@@ -112,6 +112,8 @@ impl Engine for CoreEngine {
                 rate_hz: CONVERT[preset.min(CONVERT.len() - 1)].2,
                 format: CONVERT[preset.min(CONVERT.len() - 1)].0,
                 bits: CONVERT[preset.min(CONVERT.len() - 1)].1,
+                low_pass: Default::default(),
+                gain_db: 0,
             }),
             Job::Upsample { input, out_dir, preset } => {
                 let mult = MULTS[(preset % MULTS.len()).min(MULTS.len() - 1)];
@@ -126,6 +128,9 @@ impl Engine for CoreEngine {
                     out_dir: out_dir.into(),
                     mult,
                     container,
+                    low_pass: Default::default(),
+                    gain_db: c::UPSAMPLE_GAIN_DB,
+                    order: c::UPSAMPLE_ORDER,
                 })
             }
             Job::DiscProbe(src) => {
