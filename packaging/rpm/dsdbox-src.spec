@@ -64,7 +64,8 @@ Summary:        dsdbox command line and terminal app
 
 %description cli
 The dsdbox command: the terminal app (no arguments) and the commands copy, convert,
-upsample, measure, info, isrc-submit and settings, with shell completions and a man page.
+upsample, measure, converters, info, isrc-submit and settings, with shell completions and
+man pages.
 
 %prep
 %autosetup -n %{name}-%{upstream_version}
