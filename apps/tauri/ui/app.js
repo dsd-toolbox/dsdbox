@@ -3,7 +3,7 @@ const shell = window.shell;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const base = p => p.split(/[\\/]/).pop();
-const fmtSize = n => n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1e3) + ' kB';
+const fmtSize = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1e3) + ' kB';
 
 const ICONS = {
   Measure: '<path d="M3 17l5-5 4 4 8-9"/><path d="M3 21h18"/>',
@@ -22,7 +22,34 @@ for (const [fmt, label] of [['wav', 'WAV'], ['flac', 'FLAC'], ['aiff', 'AIFF'], 
       const ok = true;
       CONVERT_PRESETS.push([`${label} ${bits}-bit / ${khz} kHz`, ok, ok ? '' : 'FLAC output is limited to 88.2 kHz', { rate_hz: hz, format: fmt, bits }]);
     }
-const UPSAMPLE_PRESETS = [['DSD64 (PCM input only)', true, '', 64], ['DSD128', true, '', 128], ['DSD256', true, '', 256], ['DSD512', true, '', 512], ['DSD1024 (about 2.7 GB per 4-minute stereo track)', true, '', 1024]];
+// The Upsample page: a preset is a kind of output and a rate; the settings below it belong to the kind.
+const UPSAMPLE_PRESETS = [
+  ...[['DSD64 (PCM input only)', 64], ['DSD128', 128], ['DSD256', 256], ['DSD512', 512], ['DSD1024', 1024]].map(([n, mult]) => [n, true, '', { to: 'dsd', mult }]),
+  ...[['PCM 88.2 kHz', 88200], ['PCM 176.4 kHz', 176400], ['PCM 352.8 kHz', 352800]].map(([n, rate_hz]) => [n, true, '', { to: 'pcm', rate_hz }]),
+];
+// Closed lists, [value, words, offered for this preset]. The core refuses anything else.
+const all = () => true;
+const UPSAMPLE_CHOICES = {
+  dsd: {
+    format: ['Format', [['dsf', 'DSF (keeps tags)', all], ['dff', 'DFF (no tags)', all]]],
+    order: ['Noise shaping', [[5, 'Order 5: widest safety margin', all], [6, 'Order 6: recommended', all], [7, 'Order 7: lower noise, less margin', all], [8, 'Order 8: lowest noise, least margin', v => v.mult !== 128]]],
+    low_pass: ['Cutoff (DSD64 input)', [['auto', 'Recommended: flat to 30 kHz, gentle', all], ['low', 'Flat to 30 kHz, steep', all], ['standard', 'Flat to 40 kHz', all], ['wide', 'Flat to 80 kHz, keeps more DSD noise', all]]],
+    gain_db: ['Gain', [[-6, '-6 dB: recommended, headroom for peaks', all], [-3, '-3 dB: louder', all], [0, '0 dB: loudest, peaks may be limited', all]]],
+  },
+  pcm: {
+    format: ['Format', [['flac', 'FLAC (keeps DSF tags)', all], ['wav', 'WAV (no tags)', all]]],
+    low_pass: ['Cutoff', [['auto', 'Recommended: flat to 40 kHz', all], ['low', 'Flat to 30 kHz', all], ['wide', 'Flat to 80 kHz, keeps more DSD noise', v => v.rate_hz !== 88200]]],
+    gain_db: ['Gain', [[0, '0 dB: recommended, same level', all], [3, '+3 dB: louder', all], [6, '+6 dB: loudest, peaks may be clipped', all]]],
+  },
+};
+const upsampleTo = q => presetVal(UPSAMPLE_PRESETS, q.preset);
+function upsampleSpec(q, f) {
+  const v = upsampleTo(q), s = q.set[v.to];
+  const common = { input: f.path, out_dir: st.outDir, low_pass: s.low_pass, gain_db: s.gain_db };
+  return v.to === 'dsd'
+    ? { kind: 'upsample', ...common, mult: v.mult, container: s.format, order: s.order }
+    : { kind: 'convert', ...common, rate_hz: v.rate_hz, format: s.format, bits: 24 };
+}
 // "~/Music/DSD Toolbox", shortened from the left when long; the full path is the tooltip.
 let HOME = '';
 function shortPath(p) {
@@ -37,7 +64,7 @@ const LATER = 'Coming in a later beta';
 const st = {
   page: 'Convert', outDir: '', results: [], jobs: {},
   convert: { files: [], preset: CONVERT_PRESETS[0][0] },
-  upsample: { files: [], preset: 'DSD128' },
+  upsample: { files: [], preset: 'DSD128', est: null, estKey: '', set: { dsd: { format: 'dsf', order: 6, low_pass: 'auto', gain_db: -6 }, pcm: { format: 'flac', low_pass: 'auto', gain_db: 0 } } },
   measure: { status: null, file: '', spectrum: true, jobId: null },
   disc: { tab: 'iso', iso: '', info: null, area: 'stereo', host: '', port: 2002, ps3info: null, connecting: false, lookup: true, fmt: 'dsf', jobId: null, err: '', lk: null, checking: false },
 };
@@ -122,15 +149,81 @@ async function chooseExisting(specs) {
 const summaryText = s => `${s.written} written, ${s.skipped} skipped (already there), ${s.replaced} replaced, ${s.failed} failed`;
 const resOf = f => f.jobId && st.results.find(r => r.id === f.jobId);
 
+// ---- what the waiting files will take (Upsample page)
+const fmtLong = s => (s < 60 ? 'less than a minute' : s < 5400 ? `about ${Math.round(s / 60)} min` : `about ${(s / 3600).toFixed(1)} h`);
+const freshOf = q => q.files.filter(f => !f.jobId);
+// Asks the core for the figures when the files, the settings or the folder changed. Files that exist are counted
+// as if they were replaced; Start asks again with the user's choice.
+async function refreshEstimate(q) {
+  const specs = freshOf(q).map(f => ({ ...upsampleSpec(q, f), existing: 'replace' }));
+  const key = JSON.stringify(specs) + st.results.length;
+  if (key === q.estKey) return;
+  q.estKey = key;
+  let est = null;
+  if (specs.length) try { est = await shell.estimate(specs); } catch (e) { est = null; }
+  if (key !== q.estKey) return;  // changed again meanwhile
+  q.est = est;
+  if (st.page === 'Upsample') render();
+}
+function estimateLine(q) {
+  const e = q.est;
+  if (!e || !freshOf(q).length) return '';
+  const unknown = e.files.filter(f => !f.known).length;
+  const parts = [`Estimated output: ${fmtSize(e.bytes)}, ${fmtLong(e.seconds)}`];
+  if (e.free !== null) parts.push(`${fmtSize(e.free)} free`);
+  if (unknown) parts.push(`${unknown} ${unknown === 1 ? 'file' : 'files'} of unknown length not counted`);
+  const warn = !e.fits ? 'This does not fit on the disk. Choose another folder, a lower rate or fewer files.'
+    : e.large ? 'This is more than 20 GB.' : '';
+  return `<p class="muted" role="status" style="margin:8px 0 0">${esc(parts.join('; '))}.${warn ? ` <strong class="${e.fits ? 'warn' : 'bad'}">${warn}</strong>` : ''}</p>`;
+}
+function upsampleSettings(q) {
+  const v = upsampleTo(q), s = q.set[v.to];
+  return Object.entries(UPSAMPLE_CHOICES[v.to]).map(([key, [label, list]]) => {
+    const offered = list.filter(c => c[2](v));
+    if (!offered.some(c => c[0] === s[key])) s[key] = key === 'order' ? 6 : offered[0][0];
+    return `<label class="f">${label}<select class="set" id="set-${key}" data-key="${key}">${offered.map(c => `<option value="${c[0]}" ${c[0] === s[key] ? 'selected' : ''}>${esc(c[1])}</option>`).join('')}</select></label>`;
+  }).join('');
+}
+function wireUpsample(q) {
+  wireQueue(q, 'Upsample');
+  document.querySelectorAll('select.set').forEach(el => el.onchange = () => {
+    const v = upsampleTo(q);
+    q.set[v.to][el.dataset.key] = UPSAMPLE_CHOICES[v.to][el.dataset.key][1].find(c => String(c[0]) === el.value)[0];
+    render();
+  });
+  document.querySelectorAll('[data-check]').forEach(b => b.onclick = () => quickCheck(b.dataset.check));
+  refreshEstimate(q);
+}
+// "Measure this result": levels and dynamic range of the new file, on the Measure page. Without the spectrum: the
+// full measurement of a DSD256 file needs too much memory for now.
+async function quickCheck(path) {
+  const m = st.measure;
+  m.file = path; m.spectrum = false;
+  m.jobId = await shell.submit({ kind: 'analyse', input: path, out_dir: st.outDir, spectrum: false });
+  go('Measure');
+}
+const isDsd = p => /\.(dsf|dff)$/i.test(p || '');
+// A finished row: what the limiter did, and the check of the new file.
+function rowResult(f) {
+  const r = resOf(f), d = r && r.outcome === 'done' && r.data;
+  if (!d || d.clipped === undefined || !r.outputs.length) return '';
+  const counts = [d.limited === undefined ? '' : `${d.limited} limited`, `${d.clipped} clipped`].filter(Boolean).join(', ');
+  return `<span class="after"><span class="muted" title="Samples that were too loud: limited before the conversion, or clipped in it. If there are many, choose a lower gain.">${counts}</span>${isDsd(r.output) ? `<button class="btn small" data-check="${esc(r.output)}" aria-label="Measure this result: ${esc(base(r.output))}" title="Quick check: levels and dynamic range">Measure this result</button>` : ''}</span>`;
+}
+
 async function startQueue(q, kind) {
-  const presets = kind === 'Convert' ? CONVERT_PRESETS : UPSAMPLE_PRESETS;
-  const v = presetVal(presets, q.preset);
-  const fresh = q.files.filter(f => !f.jobId);
+  const fresh = freshOf(q);
   const specs = fresh.map(f => kind === 'Convert'
-    ? { kind: 'convert', input: f.path, out_dir: st.outDir, ...v }
-    : { kind: 'upsample', input: f.path, out_dir: st.outDir, mult: v, container: 'dsf' });
+    ? { kind: 'convert', input: f.path, out_dir: st.outDir, ...presetVal(CONVERT_PRESETS, q.preset) }
+    : upsampleSpec(q, f));
   q.checking = true; render();
   const choice = await chooseExisting(specs);
+  if (choice && kind === 'Upsample') {
+    // refuse what does not fit, now that it is known which files are written
+    let est = null;
+    try { est = await shell.estimate(specs.map(s => ({ ...s, existing: choice }))); } catch (e) { /* the core checks each file again */ }
+    if (est && !est.fits) { q.checking = false; toast(`Not enough disk space: about ${fmtSize(est.bytes)} needed, ${fmtSize(est.free)} free.`); render(); return; }
+  }
   q.checking = false;
   if (!choice) { render(); return; }
   for (let i = 0; i < fresh.length; i++) fresh[i].jobId = await shell.submit({ ...specs[i], existing: choice });
@@ -142,7 +235,7 @@ async function cancelQueue(q) {
 function updateRows(q) {
   q.files.forEach((f, i) => {
     const r = document.getElementById('row' + i); if (!r) return;
-    const p = $('progress', r); p.value = fpct(f); p.setAttribute('aria-label', `Progress ${Math.round(fpct(f))}%`);
+    const p = $('progress', r); if (p) { p.value = fpct(f); p.setAttribute('aria-label', `Progress ${Math.round(fpct(f))}%`); }
     const s = $('.state', r); s.textContent = stateText(f); s.className = 'state ' + fstate(f);
     r.title = jobOf(f) && jobOf(f).message || '';
   });
@@ -155,10 +248,16 @@ const stateText = f => {
 };
 
 function queueCard(q, kind, presets) {
-  const rows = q.files.map((f, i) => `<li class="q" id="row${i}" title="${esc((jobOf(f) && jobOf(f).message) || '')}"><span class="name" title="${esc(f.path)}">${esc(f.name)}</span><span class="muted">${fmtSize(f.size)}</span><span class="muted">${esc(q.preset)}</span><progress max="100" value="${fpct(f)}" aria-label="Progress ${Math.round(fpct(f))}%"></progress><span class="state ${fstate(f)}">${stateText(f)}</span></li>`).join('');
+  const up = kind === 'Upsample';
+  // before a file starts, its row says what it will take
+  const plan = f => {
+    const e = up && q.est && !f.jobId && q.est.files[freshOf(q).indexOf(f)];
+    return e && e.known ? `${q.preset}: ${fmtSize(e.bytes)}, ${fmtLong(e.seconds)}` : q.preset;
+  };
+  const rows = q.files.map((f, i) => `<li class="q" id="row${i}" title="${esc((jobOf(f) && jobOf(f).message) || '')}"><span class="name" title="${esc(f.path)}">${esc(f.name)}</span><span class="muted">${fmtSize(f.size)}</span><span class="muted">${esc(plan(f))}</span>${(up && rowResult(f)) || `<progress max="100" value="${fpct(f)}" aria-label="Progress ${Math.round(fpct(f))}%"></progress>`}<span class="state ${fstate(f)}">${stateText(f)}</span></li>`).join('');
   const has = s => q.files.some(f => f.jobId && fstate(f) === s);
   const fresh = q.files.some(f => !f.jobId);
-  const note = kind === 'Convert' ? 'Output: WAV, AIFF, FLAC or ALAC (16-bit only), 16 or 24 bit (16-bit is dithered). Input must be DSD64.' : 'DSD input goes to DSD128 and up; DSD64 output needs a PCM input (WAV, FLAC, AIFF, ALAC, MP3, AAC or Ogg Vorbis).';
+  const note = kind === 'Convert' ? 'Output: WAV, AIFF, FLAC or ALAC (16-bit only), 16 or 24 bit (16-bit is dithered). Input must be DSD64.' : (upsampleTo(q).to === 'pcm' ? 'PCM output is 24-bit and needs a DSD64 input (DSF or DFF).' : 'DSD input goes to DSD128 and up; DSD64 output needs a PCM input (WAV, FLAC, AIFF, ALAC, MP3, AAC or Ogg Vorbis).');
   const rs = q.files.map(resOf).filter(Boolean);
   const sum = rs.reduce((a, r) => { const x = r.data; if (x && x.written !== undefined) { a.written += x.written; a.skipped += x.skipped; a.replaced += x.replaced; a.failed += x.failed; } else if (r.outcome === 'failed') a.failed++; return a; }, { written: 0, skipped: 0, replaced: 0, failed: 0 });
   const summary = rs.length && !busy(q) ? `<div class="row progline"><span class="summary" role="status">${esc(summaryText(sum))}</span><button class="btn small" id="openq">Open folder</button></div>` : '';
@@ -167,12 +266,13 @@ function queueCard(q, kind, presets) {
   return `
   <div class="card row top">
     <label class="f">Preset<select id="preset" aria-label="Preset">${presets.map(([n, en, tip]) => `<option ${en ? '' : 'disabled'} ${n === q.preset ? 'selected' : ''} ${tip ? `title="${esc(tip)}"` : ''}>${esc(n)}</option>`).join('')}</select></label>
+    ${up ? upsampleSettings(q) : ''}
     <span class="spacer"></span>
     ${q.files.length ? '<button class="btn" id="add">Add more…</button>' : ''}
   </div>
   <div class="card grow">
     <div class="list ${q.files.length ? '' : 'drop'}" id="drop" aria-label="Files to ${kind === 'Convert' ? 'convert' : 'upsample'}; drop files here">${q.files.length ? `<ul class="queue" aria-label="Queue">${rows}</ul>` : empty}</div>
-    <p class="muted" style="margin:8px 0 0">${note}</p>
+    <p class="muted" style="margin:8px 0 0">${note}</p>${up ? estimateLine(q) : ''}
   </div>
   <div class="actions">
     <div class="row">
@@ -252,7 +352,7 @@ const pages = {
   },
   Upsample() {
     const q = st.upsample;
-    return [`<h1>Upsample</h1><p class="sub">Raise DSD files to a higher DSD rate.</p>` + queueCard(q, 'Upsample', UPSAMPLE_PRESETS), () => wireQueue(q, 'Upsample')];
+    return [`<h1>Upsample</h1><p class="sub">Raise DSD or PCM files to a higher DSD rate, or turn DSD64 into high-rate PCM.</p>` + queueCard(q, 'Upsample', UPSAMPLE_PRESETS), () => wireUpsample(q)];
   },
   Measure() {
     const m = st.measure;

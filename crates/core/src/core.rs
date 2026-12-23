@@ -2,6 +2,7 @@
 //! No UI types. A shell calls [`Core::submit`] and friends, and reads [`Event`]s from the
 //! receiver that [`Core::new`] returns (or polls [`Core::jobs`]).
 
+use crate::engine::estimate::{self, Speed};
 use crate::engine::ps3::{self, Ps3Backend, SacdPs3};
 use crate::engine::{self, Ctx, EngineError, EngineOutput};
 use crate::model::*;
@@ -28,6 +29,8 @@ struct Inner {
     tx: Sender<Event>,
     ps3: Arc<dyn Ps3Backend>,
     max_parallel: AtomicUsize,
+    /// How fast this computer was at the last job of each kind; used by `estimate`.
+    speed: Mutex<Speed>,
 }
 
 /// Cheap to clone; every clone is the same core.
@@ -64,6 +67,7 @@ impl Core {
             tx,
             ps3,
             max_parallel: AtomicUsize::new(1),
+            speed: Mutex::new(Speed::default()),
         };
         (Core { inner: Arc::new(inner) }, rx)
     }
@@ -150,13 +154,32 @@ impl Core {
         let ctx = Ctx::new(cancel, move |pct, msg| core.progress(id, pct, msg));
         let spec = job.spec.clone();
         let ps3 = self.inner.ps3.clone();
+        let units = estimate::units(&spec);
+        let t0 = Instant::now();
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_engine(&spec, &ctx, ps3.as_ref())));
         let r = match r {
             Ok(r) => r,
             Err(_) => Err(EngineError::Failed("internal error (engine panicked)".into())),
         };
+        if let (Some(units), Ok(o)) = (units, &r) {
+            self.learn_speed(&spec, units, t0.elapsed(), !o.outputs.is_empty());
+        }
         self.finish(id, r);
         self.dispatch();
+    }
+
+    /// Remembers how long a finished job took per unit of work. Very short jobs say little and are left out.
+    fn learn_speed(&self, spec: &JobSpec, units: f64, took: Duration, wrote: bool) {
+        if !wrote || took < Duration::from_secs(1) || units <= 0.0 {
+            return;
+        }
+        let v = took.as_secs_f64() / units;
+        let mut s = lock(&self.inner.speed);
+        match spec {
+            JobSpec::Upsample(_) => s.upsample = v,
+            JobSpec::Convert(_) => s.convert = v,
+            _ => {}
+        }
     }
 
     fn progress(&self, id: JobId, pct: f64, msg: &str) {
@@ -377,6 +400,13 @@ impl Core {
                 .map(|d| d.display().to_string())
                 .unwrap_or_default(),
         })
+    }
+
+    /// Output size, working time and free disk space for conversions and upsamplings that go to one folder, from
+    /// the headers of the inputs. A job that would skip its file (`Existing::Skip`) counts as nothing.
+    pub fn estimate(&self, specs: &[JobSpec]) -> Estimate {
+        let speed = *lock(&self.inner.speed);
+        estimate::queue(specs, speed)
     }
 
     /// Whether the PS3 backend is usable and whether `host:port` answers.

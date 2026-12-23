@@ -70,6 +70,9 @@ progress::-webkit-progress-value{background:var(--accent);transition:width .1s l
 progress::-moz-progress-bar{background:var(--accent)}
 .state{font-size:12.5px;font-weight:600}
 .state.done{color:var(--ok)}.state.failed{color:var(--err)}.state.running{color:var(--accent)}.state.cancelled{color:var(--warn)}
+.warn{color:var(--warn)}.bad{color:var(--err)}
+.after{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+select.set{min-width:120px;max-width:250px}
 .empty{color:var(--muted);text-align:center;padding:18px}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .seg label{padding:7px 14px;cursor:pointer;background:var(--bg)}

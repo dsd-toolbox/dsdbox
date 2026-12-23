@@ -4,6 +4,7 @@
 pub mod analyse;
 pub mod convert;
 pub mod disc;
+pub mod estimate;
 pub mod flac;
 pub mod iso;
 pub mod lookup;
@@ -169,6 +170,13 @@ pub(crate) fn one_file_output(out: Option<PathBuf>, replaced: bool, dir: &Path, 
         outputs: out.into_iter().collect(),
         detail,
         data: serde_json::to_value(&summary).ok(),
+    }
+}
+
+/// Adds an engine's own figures to the summary a shell gets.
+pub(crate) fn add_data(o: &mut EngineOutput, more: Option<serde_json::Value>) {
+    if let (Some(serde_json::Value::Object(d)), Some(serde_json::Value::Object(m))) = (o.data.as_mut(), more) {
+        d.extend(m);
     }
 }
 

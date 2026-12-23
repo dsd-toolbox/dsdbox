@@ -5,16 +5,18 @@
 
 use super::tags::Tags;
 use super::{ensure_dir, stem, Ctx, EngineError, EngineOutput};
-use crate::model::{ConvertSpec, PcmFormat};
+use crate::model::{ConvertSpec, Existing, JobSpec, LowPass, PcmFormat};
 use dsd2pcm::io::PcmRead;
 use dsd2pcm::wav::{WavFormat, WavReader, WavWriter};
-use dsd2pcm::{convert_file_with, PcmOptions, PcmRate};
+use dsd2pcm::{convert_file_with, Cutoff, PcmOptions, PcmRate};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 pub const RATES: [u32; 3] = [88_200, 176_400, 352_800];
+/// The gains offered, in dB.
+pub const GAINS: [i32; 3] = [0, 3, 6];
 const BLOCK: usize = 4096;
 
 pub fn output_path(spec: &ConvertSpec) -> PathBuf {
@@ -41,6 +43,9 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
             "ALAC output is 16-bit only (the encoder has no 24-bit path); use FLAC, WAV or AIFF for 24-bit",
         ));
     }
+    if !GAINS.contains(&spec.gain_db) {
+        return Err(EngineError::failed(format!("unsupported gain {} dB (use 0, 3 or 6)", spec.gain_db)));
+    }
     ensure_dir(&spec.out_dir)?;
     let (out, replaces) = match super::resolve(output_path(spec), spec.existing) {
         super::Target::Write(p, r) => (p, r),
@@ -49,6 +54,10 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
             return Ok(super::one_file_output(None, false, &spec.out_dir, String::new()));
         }
     };
+    super::estimate::check_space(&JobSpec::Convert(ConvertSpec {
+        existing: Existing::Replace, // what was there is dealt with above
+        ..spec.clone()
+    }))?;
     let direct = spec.format == PcmFormat::Wav && spec.bits == 24;
     let wav24 = if direct {
         out.clone()
@@ -58,7 +67,12 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     let _tmp = (!direct).then(|| TempFile(wav24.clone()));
     // The 24-bit pass owns 0..80 % when a second pass follows.
     let span = if direct { 100.0 } else { 80.0 };
-    let opts = PcmOptions::new(rate);
+    let mut opts = PcmOptions::new(rate).with_cutoff(match spec.low_pass {
+        LowPass::Auto | LowPass::Standard => Cutoff::Standard,
+        LowPass::Low => Cutoff::Low,
+        LowPass::Wide => Cutoff::Wide,
+    });
+    opts.gain_db = f64::from(spec.gain_db);
     let name = spec.input.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     ctx.message(0.0, &format!("Converting {name}"));
     let mut hook = |p: dsd2pcm::Progress| {
@@ -101,7 +115,9 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
         }
     }
     ctx.progress(100.0, "Done");
-    Ok(super::one_file_output(Some(out), replaces, &spec.out_dir, detail))
+    let mut done = super::one_file_output(Some(out), replaces, &spec.out_dir, detail);
+    super::add_data(&mut done, Some(serde_json::json!({ "clipped": clipped })));
+    Ok(done)
 }
 
 // DEDUP: TPDF dither and requantizing also exist in dsd2pcm's `pysacd` filter and in dsd-signal / dsd-measure

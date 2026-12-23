@@ -25,6 +25,8 @@ fn convert_makes_a_valid_wav() {
         rate_hz: 88_200,
         format: PcmFormat::Wav,
         bits: 24,
+        low_pass: Default::default(),
+        gain_db: 0,
     }));
     let j = core.wait(id, T).unwrap();
     assert_eq!(j.state, JobState::Done, "{}", j.message);
@@ -74,6 +76,9 @@ fn upsample_makes_a_valid_dsf() {
         out_dir: dir.path().into(),
         mult: 128,
         container: DsdContainer::Dsf,
+        low_pass: Default::default(),
+        gain_db: UPSAMPLE_GAIN_DB,
+        order: UPSAMPLE_ORDER,
     }));
     let j = core.wait(id, T).unwrap();
     assert_eq!(j.state, JobState::Done, "{}", j.message);
@@ -100,6 +105,9 @@ fn cancel_stops_a_job_and_leaves_no_output() {
         out_dir: dir.path().into(),
         mult: 256,
         container: DsdContainer::Dsf,
+        low_pass: Default::default(),
+        gain_db: UPSAMPLE_GAIN_DB,
+        order: UPSAMPLE_ORDER,
     }));
     let id2 = core.submit(JobSpec::Convert(ConvertSpec {
         existing: Default::default(),
@@ -108,6 +116,8 @@ fn cancel_stops_a_job_and_leaves_no_output() {
         rate_hz: 88_200,
         format: PcmFormat::Wav,
         bits: 24,
+        low_pass: Default::default(),
+        gain_db: 0,
     }));
     // second job is queued: cancel it directly, first while running
     core.cancel(id2);
@@ -134,6 +144,8 @@ fn bad_input_fails_with_a_message() {
         rate_hz: 88_200,
         format: PcmFormat::Wav,
         bits: 24,
+        low_pass: Default::default(),
+        gain_db: 0,
     }));
     let j = core.wait(id, T).unwrap();
     assert_eq!(j.state, JobState::Failed);
@@ -311,6 +323,8 @@ fn run_convert(format: PcmFormat, bits: u32, rate: u32, dir: &Path) -> PathBuf {
         rate_hz: rate,
         format,
         bits,
+        low_pass: Default::default(),
+        gain_db: 0,
     }));
     let j = core.wait(id, T).unwrap();
     assert_eq!(j.state, JobState::Done, "{}", j.message);
@@ -448,6 +462,8 @@ fn convert_cancel_removes_temp_files_for_flac() {
         rate_hz: 352_800,
         format: PcmFormat::Flac,
         bits: 16,
+        low_pass: Default::default(),
+        gain_db: 0,
     }));
     core.cancel(id);
     let j = core.wait(id, T).unwrap();
@@ -513,6 +529,8 @@ fn alac_24_is_refused_clearly() {
         rate_hz: 88_200,
         format: PcmFormat::Alac,
         bits: 24,
+        low_pass: Default::default(),
+        gain_db: 0,
     }));
     let j = core.wait(id, T).unwrap();
     assert_eq!(j.state, JobState::Failed);
@@ -586,6 +604,8 @@ fn alac_carries_title_artist_album() {
         rate_hz: 88_200,
         format: PcmFormat::Alac,
         bits: 16,
+        low_pass: Default::default(),
+        gain_db: 0,
     }));
     assert_eq!(core.wait(id, T).unwrap().state, JobState::Done);
     let b = std::fs::read(&core.results()[0].output).unwrap();
@@ -667,6 +687,9 @@ fn upsample_reads_aiff_and_alac_inputs() {
             out_dir: out.clone(),
             mult: 128,
             container: DsdContainer::Dsf,
+            low_pass: Default::default(),
+            gain_db: UPSAMPLE_GAIN_DB,
+            order: UPSAMPLE_ORDER,
         }));
         let j = core.wait(id, T).unwrap();
         assert_eq!(j.state, JobState::Done, "{fmt:?}: {}", j.message);
@@ -695,6 +718,8 @@ fn flac_carries_tags_and_cover() {
         rate_hz: 88_200,
         format: PcmFormat::Flac,
         bits: 24,
+        low_pass: Default::default(),
+        gain_db: 0,
     }));
     assert_eq!(core.wait(id, T).unwrap().state, JobState::Done);
     let out = core.results().last().unwrap().output.clone();
@@ -724,6 +749,8 @@ fn an_existing_output_is_skipped_replaced_or_kept_as_the_user_chose() {
         rate_hz: 88_200,
         format: PcmFormat::Wav,
         bits: 24,
+        low_pass: Default::default(),
+        gain_db: 0,
     };
     let run = |existing| {
         let id = core.submit(JobSpec::Convert(spec(existing)));
