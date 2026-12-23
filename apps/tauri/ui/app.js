@@ -358,7 +358,7 @@ function queueCard(q, kind, presets) {
     const e = up && q.est && !f.jobId && q.est.files[freshOf(q).indexOf(f)];
     return e && e.known ? `${q.preset}: ${fmtSize(e.bytes)}, ${fmtLong(e.seconds)}` : q.preset;
   };
-  const rows = q.files.map((f, i) => `<li class="q" id="row${i}" title="${esc((jobOf(f) && jobOf(f).message) || '')}"><span class="name" title="${esc(f.path)}">${esc(f.name)}</span><span class="muted">${fmtSize(f.size)}</span><span class="muted">${esc(plan(f))}</span>${madeBy(f) ? `<span class="after">${up ? limiterCounts(f) : ''}<button class="btn small" data-measure="${i}" aria-label="Measure the result of ${esc(f.name)}">Measure this result</button></span>` : `<progress max="100" value="${fpct(f)}" aria-label="Progress ${Math.round(fpct(f))}%"></progress>`}<span class="state ${fstate(f)}">${stateText(f)}</span></li>`).join('');
+  const rows = q.files.map((f, i) => `<li class="q" id="row${i}" title="${esc((jobOf(f) && jobOf(f).message) || '')}"><span class="name" title="${esc(f.path)}">${esc(f.name)}</span><span class="muted">${fmtSize(f.size)}</span><span class="muted">${esc(plan(f))}</span>${madeBy(f) ? `<span class="after">${up ? limiterCounts(f) : ''}<button class="btn small" data-measure="${i}" aria-label="Measure this result: ${esc(f.name)}">Measure this result</button></span>` : `<progress max="100" value="${fpct(f)}" aria-label="Progress ${Math.round(fpct(f))}%"></progress>`}<span class="state ${fstate(f)}">${stateText(f)}</span></li>`).join('');
   const has = s => q.files.some(f => f.jobId && fstate(f) === s);
   const fresh = q.files.some(f => !f.jobId);
   const note = kind === 'Convert' ? `${convertWords(presetVal(presets, q.preset))} Input must be DSD64.` : (upsampleTo(q).to === 'pcm' ? 'PCM output is 24-bit and needs a DSD64 input (DSF or DFF).' : 'DSD input goes to DSD128 and up; DSD64 output needs a PCM input (WAV, FLAC, AIFF, ALAC, MP3, AAC or Ogg Vorbis).');
@@ -378,7 +378,7 @@ function queueCard(q, kind, presets) {
     ${q.files.length ? '<button class="btn" id="add">Add more…</button>' : ''}
   </div>
   <div class="card grow">
-    <div class="list ${q.files.length ? '' : 'drop'}" id="drop" aria-label="Files to ${kind === 'Convert' ? 'convert' : 'upsample'}; drop files here">${q.files.length ? `<ul class="queue" aria-label="Queue">${rows}</ul>` : empty}</div>
+    <div class="list ${q.files.length ? '' : 'drop'}" id="drop" role="group" ${q.files.length ? 'tabindex="0"' : ''} aria-label="Files to ${kind === 'Convert' ? 'convert' : 'upsample'}; drop files here">${q.files.length ? `<ul class="queue" aria-label="Queue">${rows}</ul>` : empty}</div>
     <p class="muted" style="margin:8px 0 0">${note}</p>
     ${up ? estimateLine(q) : `<p class="muted${q.check && !q.check.enough ? ' warn' : ''}" id="space" role="status">${esc(q.check ? q.check.text : '')}</p>`}
   </div>
@@ -475,7 +475,7 @@ const pages = {
     const per = a => (a || []).map(db).join(' / ');
     let out = '';
     if (job && running) out = `<div class="card"><progress max="100" value="${job.pct}" aria-label="Analysis progress"></progress> <span class="state running">${Math.round(job.pct)}%</span><p class="muted" style="margin:6px 0 0">${esc(job.state === 'queued' ? 'Waiting for another job to finish…' : job.message)}</p></div>`;
-    else if (job && job.state === 'failed') out = `<div class="card"><p style="color:var(--bad,#c33)">${esc(job.message)}</p></div>`;
+    else if (job && job.state === 'failed') out = `<div class="card"><p style="color:var(--err)">${esc(job.message)}</p></div>`;
     else if (job && job.state === 'cancelled') out = '<div class="card"><p class="muted">Cancelled.</p></div>';
     else if (d) out = `<div class="card"><h2 style="margin-top:0;font-size:16px">${esc(d.name || res.name)}</h2>
       <dl class="kv"><dt>Format</dt><dd>${esc(d.file.format)}, ${pcm ? d.file.rate / 1000 + ' kHz' : (d.file.rate / 1e6).toFixed(4) + ' MHz'}, ${d.file.channels} ch, ${d.file.seconds} s</dd>
@@ -529,8 +529,8 @@ const pages = {
           <div class="disc-head">${cover}<div><strong>${esc(title || 'Untitled disc')}</strong>${artist ? ` <span class="muted">· ${esc(artist)}</span>` : ''}
           <div class="muted" id="lkstatus" role="status" style="margin-top:2px">${esc(status)}</div></div></div>
           <div class="muted" style="margin:6px 0">${areas.map(a => `${areaName(a)} (${a.channels} ch, ${a.tracks.length} tracks)`).join(', ') || 'No areas'}${areas.length > 1 ? `<label class="f" style="display:inline-flex;margin-left:14px">Area <select id="area">${areas.map(a => `<option value="${a.area}" ${!both && a.area === cur.area ? 'selected' : ''}>${areaName(a)}</option>`).join('')}<option value="both" ${both ? 'selected' : ''}>Both</option></select></label>` : ''}</div>
-          ${shown.length ? `<div class="list">${shown.map(a => `<table class="tracks">${both ? `<caption class="muted" style="text-align:left">${areaName(a)}</caption>` : ''}<tbody>${a.tracks.map(t => `<tr><td class="n">${t.number}</td><td class="t">${esc(t.title || 'Track ' + t.number)}</td><td class="d">${fmtSecs(t.seconds)}</td></tr>`).join('')}</tbody><tfoot><tr><td></td><td class="t muted">${a.tracks.length} tracks</td><td class="d">${fmtSecs(secs(a))}</td></tr></tfoot></table>`).join('')}</div>` : ''}</div>` : '';
-    const err = d.err ? `<p style="color:var(--bad,#c33);margin:8px 0 0">${esc(d.err)}</p>` : '';
+          ${shown.length ? `<div class="list" id="tracks" role="group" tabindex="0" aria-label="Tracks">${shown.map(a => `<table class="tracks">${both ? `<caption class="muted" style="text-align:left">${areaName(a)}</caption>` : ''}<tbody>${a.tracks.map(t => `<tr><td class="n">${t.number}</td><td class="t">${esc(t.title || 'Track ' + t.number)}</td><td class="d">${fmtSecs(t.seconds)}</td></tr>`).join('')}</tbody><tfoot><tr><td></td><td class="t muted">${a.tracks.length} tracks</td><td class="d">${fmtSecs(secs(a))}</td></tr></tfoot></table>`).join('')}</div>` : ''}</div>` : '';
+    const err = d.err ? `<p style="color:var(--err);margin:8px 0 0">${esc(d.err)}</p>` : '';
     let body;
     if (d.tab === 'iso') {
       body = d.iso ? `<div class="row"><span class="path" style="max-width:60ch" title="${esc(d.iso)}">${esc(d.iso.split(/[\\/]/).pop())}</span><button class="btn" id="isopick">Choose another…</button></div>${err}` : err;
