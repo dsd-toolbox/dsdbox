@@ -207,7 +207,7 @@ pub struct StartCheck {
     /// Estimated run time, once a job with the same settings has finished in this session.
     pub seconds: Option<f64>,
     pub enough: bool,
-    /// The same in words for the UI; empty when no input could be checked.
+    /// The same in words for the UI, with the number of files left out; empty when there is nothing to say.
     pub text: String,
 }
 
