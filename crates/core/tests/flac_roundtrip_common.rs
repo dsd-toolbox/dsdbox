@@ -115,10 +115,27 @@ pub fn roundtrip_in(path: &Path, ogg: bool, rate: u32, bits: u32, ch: u8, sample
 /// the fuzz oracle: symphonia 0.6.1 loses sync in a stream whose verbatim frame holds many look-alike frame
 /// headers (found by the fuzzer: 233 frames of mono 24-bit noise; `flac -t` accepts it), which is the decoder's
 /// limit, not the encoder's, so random input must not be judged by it.
+pub static OVERRULED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 pub fn roundtrip_reference(path: &Path, ogg: bool, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
     encode_under_test(path, ogg, rate, bits, ch, samples)?;
     match decode_reference(path, bits) {
-        Some(reference) => same(&reference?, samples, "flac -d"),
+        Some(reference) => {
+            same(&reference?, samples, "flac -d")?;
+            // Counted and printed so that a rise is noticed: each line is a stream libFLAC reads right and symphonia does not.
+            let symphonia = decode(path).map_err(|e| e.to_string()).and_then(|(b, r, c, got)| {
+                if (r, b, c) != (rate, bits, usize::from(ch)) {
+                    Err(format!("stream parameters {:?}", (r, b, c)))
+                } else {
+                    same(&got, samples, "symphonia")
+                }
+            });
+            if let Err(e) = symphonia {
+                let n = OVERRULED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                eprintln!("libFLAC overruled symphonia ({e}); {n} so far in this process");
+            }
+            Ok(())
+        }
         None => {
             let (b, r, c, got) = decode(path)?;
             if (r, b, c) != (rate, bits, usize::from(ch)) {
