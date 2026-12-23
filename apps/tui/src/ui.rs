@@ -5,6 +5,7 @@ use crate::app::*;
 use crate::engine::TrackInfo;
 use crate::lineedit::LineEdit;
 use crate::model::*;
+use crate::upsample::{self, Target, KEYS};
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
@@ -256,7 +257,18 @@ fn draw_status(f: &mut Frame, app: &App, th: &Th, area: Rect) {
                 ("x", "cancel"),
                 ("?", "help"),
             ],
-            Page::Convert | Page::Upsample => vec![
+            Page::Upsample => vec![
+                ("a", "add"),
+                ("o", "output"),
+                ("p", "preset"),
+                ("f/n/u/g", "settings"),
+                ("s", "start"),
+                ("c", "cancel"),
+                ("r", "retry"),
+                ("x", "clear"),
+                ("?", "help"),
+            ],
+            Page::Convert => vec![
                 ("a", "add"),
                 ("o", "output"),
                 ("p", "preset"),
@@ -344,16 +356,102 @@ fn pick(th: &Th, s: &str) -> String {
     format!("{} {} {}", th.g("◂", "<"), s, th.g("▸", ">"))
 }
 
+/// Breaks a text into lines of at most `w` characters, at spaces.
+fn wrap(s: &str, w: usize) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for word in s.split_whitespace() {
+        match out.last_mut() {
+            Some(l) if l.chars().count() + 1 + word.chars().count() <= w => {
+                l.push(' ');
+                l.push_str(word);
+            }
+            _ => out.push(word.to_string()),
+        }
+    }
+    out
+}
+
+/// What the waiting files will take, and the most important warning, if there is one.
+fn estimate_text(m: &Model) -> Option<(String, Option<String>)> {
+    let e = m.estimate()?;
+    let files = |n: usize| if n == 1 { "file" } else { "files" };
+    let mut s = format!("Estimated output: {}, {}", fmt_size(e.bytes), fmt_long(e.seconds));
+    if let Some(free) = e.free {
+        s.push_str(&format!("; {} free", fmt_size(free)));
+    }
+    let unknown = e.files.iter().filter(|f| !f.known).count();
+    if unknown > 0 {
+        s.push_str(&format!("; {unknown} {} of unknown length not counted", files(unknown)));
+    }
+    s.push('.');
+    let to = m.upsample_target();
+    let long = e.files.iter().filter(|f| upsample::too_long(to, f)).count();
+    let warn = if long > 0 {
+        let are = if long == 1 { "is" } else { "are" };
+        let advice = if matches!(to, Target::Pcm(_)) {
+            "Choose a lower rate or split the file."
+        } else {
+            "Split the file."
+        };
+        Some(format!(
+            "{long} {} {are} too long and will fail: this needs a WAV file above 4 GB. {advice}",
+            files(long)
+        ))
+    } else if !e.fits {
+        Some("This does not fit on the disk. Choose another folder, a lower rate or fewer files.".into())
+    } else if e.large {
+        Some("This is more than 20 GB.".into())
+    } else {
+        None
+    };
+    Some((s, warn))
+}
+
+/// One line about the selected Upsample file: what it will take, or what the limiter did.
+fn selected_text(m: &Model, row: usize) -> Option<String> {
+    let it = m.upsample.files.get(row)?;
+    if let (State::Done, Some(c)) = (it.state, &it.counts) {
+        return Some(c.clone());
+    }
+    let e = m.file_estimate(row)?;
+    Some(if !e.known {
+        "length unknown".into()
+    } else if upsample::too_long(m.upsample_target(), e) {
+        "too long".into()
+    } else if e.bytes == 0 {
+        "already there, will be skipped".into()
+    } else {
+        format!("{}, {}", fmt_size(e.bytes), fmt_long(e.seconds))
+    })
+}
+
 fn draw_queue(f: &mut Frame, app: &mut App, th: &Th, area: Rect, focused: bool) {
     let page = app.model.page;
     let si = if page == Page::Convert { 0 } else { 1 };
     let q = app.model.queue(page).unwrap();
     let wide = area.width >= 84;
+    let up = page == Page::Upsample;
+    // the Upsample page has longer labels
+    let lw = if up { 22 } else { 8 };
     let mut head = vec![Line::from(vec![
-        Span::styled("Preset  ", th.dim()),
+        Span::styled(format!("{:<lw$}", "Preset"), th.dim()),
         Span::styled(pick(th, q.preset_name()), th.bold()),
         Span::styled("   (p)", th.dim()),
     ])];
+    let w = area.width as usize;
+    if up {
+        let to = app.model.upsample_target();
+        for key in KEYS {
+            let Some(words) = app.model.upsample_set.chosen(to, key) else {
+                continue;
+            };
+            head.push(Line::from(vec![
+                Span::styled(format!("{:<lw$}", key.label(to)), th.dim()),
+                Span::raw(pick(th, &trunc(th, words, w.saturating_sub(lw + 10)))),
+                Span::styled(format!("   ({})", key.letter()), th.dim()),
+            ]));
+        }
+    }
     {
         let od = if app.model.out_dir.is_empty() {
             "Not chosen (default used)".to_string()
@@ -361,12 +459,31 @@ fn draw_queue(f: &mut Frame, app: &mut App, th: &Th, area: Rect, focused: bool) 
             app.model.out_dir.clone()
         };
         head.push(Line::from(vec![
-            Span::styled("Output  ", th.dim()),
-            Span::raw(trunc(th, &od, (area.width as usize).saturating_sub(12))),
+            Span::styled(format!("{:<lw$}", "Output"), th.dim()),
+            Span::raw(trunc(th, &od, w.saturating_sub(lw + if up { 6 } else { 4 }))),
             Span::styled("   (o)", th.dim()),
         ]));
     }
-    head.push(Line::raw(""));
+    let sel = app.sel[si].min(q.files.len().saturating_sub(1));
+    let selected = if up { selected_text(&app.model, sel) } else { None };
+    if up {
+        if matches!(app.model.upsample_target(), Target::Pcm(_)) {
+            head.push(Line::styled(
+                trunc(th, "PCM output is 24-bit and needs a DSD64 input (DSF or DFF).", w),
+                th.dim(),
+            ));
+        }
+        if let Some((text, warn)) = estimate_text(&app.model) {
+            head.extend(wrap(&text, w).into_iter().map(Line::raw));
+            head.extend(warn.iter().flat_map(|s| wrap(s, w)).map(|l| Line::styled(l, th.accent())));
+        } else if app.model.estimating() {
+            head.push(Line::styled(format!("Estimating{}", th.g("…", "...")), th.dim()));
+        }
+    }
+    // the files need the space more on a small terminal
+    if !up || area.height >= 18 {
+        head.push(Line::raw(""));
+    }
     let hh = head.len() as u16;
     let rows = Layout::default()
         .direction(Direction::Vertical)
@@ -374,9 +491,17 @@ fn draw_queue(f: &mut Frame, app: &mut App, th: &Th, area: Rect, focused: bool) 
             Constraint::Length(hh),
             Constraint::Length(if area.width >= 84 { 2 } else { 3 }),
             Constraint::Min(2),
+            Constraint::Length(u16::from(selected.is_some())),
         ])
         .split(area);
     f.render_widget(Paragraph::new(head), rows[0]);
+    if let (Some(s), Some(it)) = (selected, q.files.get(sel)) {
+        let name = trunc(th, &it.name, w.saturating_sub(s.chars().count() + 2));
+        f.render_widget(
+            Paragraph::new(Line::from(vec![Span::styled(format!("{name}: "), th.dim()), Span::raw(s)])),
+            rows[3],
+        );
+    }
 
     if q.files.is_empty() {
         f.render_widget(
@@ -404,7 +529,7 @@ fn draw_queue(f: &mut Frame, app: &mut App, th: &Th, area: Rect, focused: bool) 
             .map(|it| {
                 let mut c = vec![it.name.clone(), fmt_size(it.size)];
                 if wide {
-                    c.push(q.preset_name().to_string());
+                    c.push(it.preset.clone().unwrap_or_else(|| q.preset_name().to_string()));
                 }
                 c.push(gauge(th, it.pct, gw as usize));
                 let mark = match it.state {
@@ -422,7 +547,7 @@ fn draw_queue(f: &mut Frame, app: &mut App, th: &Th, area: Rect, focused: bool) 
             .header(Row::new(hdr).style(th.accent()))
             .row_highlight_style(if focused { th.sel() } else { Style::new() })
             .column_spacing(1);
-        let mut ts = TableState::default().with_selected(Some(app.sel[si].min(q.files.len() - 1)));
+        let mut ts = TableState::default().with_selected(Some(sel));
         f.render_stateful_widget(t, rows[2], &mut ts);
     }
     let mut sp = vec![];
@@ -763,6 +888,7 @@ fn draw_help(f: &mut Frame, m: &Model, th: &Th, area: Rect) {
         k("q, Ctrl-C", "quit"),
         Line::raw(""),
         k("a / o / p", "queues: add files / output folder / preset"),
+        k("f n u g", "Upsample: format, noise shaping, cutoff, gain (capitals: back)"),
         k("s c r x d e", "start, cancel, retry, clear done, remove row, show error"),
         k("t i e c f a o", "disc: source, ISO, PS3, connect, format, area, output"),
         k("Enter", "disc: start the copy; x cancels"),
