@@ -5,7 +5,9 @@
 
 pub mod core;
 pub mod engine;
+pub mod launch;
 pub mod model;
+pub mod support_log;
 
 pub use crate::core::{default_output_dir, Core};
 pub use crate::engine::ps3::{check_address as check_ps3_address, Ps3Backend, SacdPs3};

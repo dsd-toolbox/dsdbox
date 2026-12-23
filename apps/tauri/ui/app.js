@@ -91,7 +91,36 @@ async function addFilesHere() {
   if (st.page !== 'Upsample') go('Convert');
   await pickFiles(activeList());
 }
+// ---- quit, the log file, and the page for a backend that has stopped
+const unfinished = () => Object.values(st.jobs).some(j => j.state === 'queued' || j.state === 'running');
+async function quit() {
+  const d = $('#quit');
+  if (d.open) return;
+  if (!st.stopped && unfinished()) {
+    d.returnValue = '';
+    d.showModal();
+    await new Promise(r => d.addEventListener('close', r, { once: true }));
+    if (d.returnValue !== 'quit') return;
+  }
+  await shell.quit();
+}
+const showLog = () => shell.showLog().catch(e => toast(String(e)));
+// The rest of the window is made inert: nothing behind it would answer.
+function stopped(why) {
+  if (st.stopped) return;
+  st.stopped = true;
+  document.querySelectorAll('dialog[open]').forEach(d => d.close());
+  $('.sidebar').inert = true;
+  const main = $('#main');
+  main.className = 'scrolls';
+  main.innerHTML = `<h1>DSD Toolbox has stopped working</h1><p class="sub">Jobs that were running are not finished. Quit and start the app again.</p>${why ? `<p>${esc(why)}</p>` : ''}<p class="row"><button class="btn primary" id="stopquit">Quit</button><button class="btn" id="stoplog">Show the log file</button></p><p class="muted">If Quit does nothing, close the window.</p>`;
+  $('#stopquit').onclick = () => shell.quit();
+  $('#stoplog').onclick = showLog;
+  $('#stopquit').focus();
+}
 document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'q') { quit(); e.preventDefault(); return; }
+  if (st.stopped) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o' && !e.altKey) { e.shiftKey ? pickOut() : addFilesHere(); e.preventDefault(); return; }
   if (e.altKey && e.key >= '1' && e.key <= String(PAGES.length)) { go(PAGES[+e.key - 1]); e.preventDefault(); }
 });
@@ -480,6 +509,7 @@ const pages = {
 };
 
 function render() {
+  if (st.stopped) return;
   const [html, wire] = pages[st.page]();
   const main = $('#main');
   const keep = document.activeElement && document.activeElement.id;
@@ -491,6 +521,9 @@ function render() {
 // ---- boot
 (async function () {
   buildNav();
+  $('#quitbtn').onclick = quit;
+  $('#logbtn').onclick = () => { $('#about').close(); showLog(); };  // an error toast would sit behind the dialog
+  shell.onStopped(() => stopped());
   st.outDir = await shell.defaultOutput();
   HOME = st.outDir.replace(/[\\/]Music[\\/]DSD Toolbox$/, '');
   const about = $('#aboutbtn'); if (about) about.onclick = () => $('#about').showModal();
@@ -511,7 +544,7 @@ function render() {
   const openFile = async f => { if (/\.iso$/i.test(f)) await loadIso(f); else toast('DSD Toolbox opens disc images (.iso) this way.'); };
   shell.onOpenFile(openFile);
   const first = await shell.takeOpenFile();
-  if (first) await openFile(first);
+  if (first) await openFile(first).catch(e => toast(String(e)));
   shell.onRemoved(id => { delete st.jobs[id]; });
   shell.onDrop((type, paths) => {
     const el = $('#drop');
@@ -530,4 +563,4 @@ function render() {
   });
   const demo = await shell.demoFiles();
   if (demo.length) { await addFiles(st.convert, demo); await addFiles(st.upsample, demo); }
-})();
+})().catch(e => stopped(String(e)));

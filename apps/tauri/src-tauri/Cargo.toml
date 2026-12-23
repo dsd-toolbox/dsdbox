@@ -14,13 +14,16 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = { version = "2", default-features = false, features = ["xdg-portal"] }
 tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"
-# A second launch (the file manager's "Open With") hands its file to the open window.
-tauri-plugin-single-instance = "2"
 # The window keeps the size and maximized state the user left it in (no position: Wayland does not allow it).
 tauri-plugin-window-state = "2"
 serde.workspace = true
 serde_json.workspace = true
 dsd-toolbox-core = { path = "../../../crates/core" }
+
+# A second launch (the file manager's "Open With") hands its file to the open window. Not on macOS: there the system
+# itself keeps an app to one instance, and the plugin's channel would be a socket with a fixed name in /tmp.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+tauri-plugin-single-instance = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Only for the portal call of open_folder.rs; the versions and features notify-rust already brings.
