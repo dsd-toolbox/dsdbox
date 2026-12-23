@@ -1,0 +1,24 @@
+# One short check of every commit pushed to main, so that each pushed commit has a result of its own.
+# The tests, the lints and the builds run before a change reaches this repository; codeql.yml scans main every night.
+name: push-check
+
+on:
+  push:
+    branches: [main]  # no path filter: every pushed commit needs a run
+
+# No concurrency group: a run of main is never cancelled or replaced by a newer one.
+
+permissions:
+  contents: read
+
+jobs:
+  fmt:
+    name: rustfmt
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # The runner image carries stable Rust with rustfmt; nothing is compiled.
+      - run: cargo fmt --all --check
