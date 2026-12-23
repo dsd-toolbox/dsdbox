@@ -2,7 +2,7 @@
 
 A desktop and terminal app for DSD audio, written in Rust. One shared engine (`crates/core`) does the work; two
 shells sit on top of it: a Tauri desktop app (`apps/tauri`, the `dsdbox-gui` binary) and the `dsdbox` command (`apps/tui`):
-a terminal UI with no arguments, and the subcommands `copy`, `convert`, `upsample`, `measure`, `info` and `settings` for scripts.
+a terminal UI with no arguments, and the subcommands `copy`, `convert`, `upsample`, `measure`, `converters`, `info` and `settings` for scripts.
 
 ## What it does (0.1.0-beta.1)
 
@@ -37,6 +37,7 @@ installer and a macOS disk image. The Windows and macOS installers are unsigned 
     dsdbox convert a.dsf --to flac --bits 24      # or --to oga for Ogg FLAC
     dsdbox upsample a.dsf --rate 256
     dsdbox measure a.dsf
+    dsdbox converters             # which DSD converters are installed (guide: docs/converters.md)
     dsdbox settings path
 
 Settings are in `~/.config/dsdbox/settings.toml`; the default output folder is `~/Music/dsdbox` (an existing

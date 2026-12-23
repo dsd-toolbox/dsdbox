@@ -28,6 +28,10 @@ function previewCore() {
     checkStart: async specs => ({ need_bytes: 0, free_bytes: null, seconds: null, enough: true, text: `${specs.length} files (preview).` }),
     probePs3: async () => ({ title: 'Example Quartet: Test Album', areas: [{ area: 'stereo', channels: 2, tracks: [{ number: 1, title: 'One', seconds: 200 }] }] }),
     measureStatus: async () => ({ tool: { installed: false, problem: '' }, converters: [] }),
+    findConverters: async () => ({ note: '', help: [{ text: 'FFmpeg (preview)', command: 'brew install ffmpeg' }], converters: [
+      { name: 'FFmpeg', installed: true, path: '/usr/bin/ffmpeg', version: '7.1', reads_dsf: 'yes', problem: '' },
+      { name: 'SoX', installed: true, path: '/usr/bin/sox', version: '14.4.2', reads_dsf: 'no', problem: 'This build cannot read DSF files' },
+      { name: 'dsd2pcm', installed: false, path: '', version: '', reads_dsf: 'unknown', problem: 'Not found' }] }),
     onJob: f => L.job.push(f), onLookup() {}, onResult: f => L.result.push(f), onRemoved: f => L.removed.push(f),
   };
 }
@@ -95,6 +99,7 @@ function previewCore() {
     ps3Status: (host, port) => invoke('ps3_status', { host, port }),
     probePs3: (host, port) => invoke('probe_ps3', { host, port }),
     measureStatus: () => invoke('measure_status'),
+    findConverters: () => invoke('find_converters'),
     lookupIso: path => invoke('lookup_iso', { path }),
     lookupPs3: (host, port) => invoke('lookup_ps3', { host, port }),
     lookupCancel: key => invoke('lookup_cancel', { key }),

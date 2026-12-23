@@ -2,6 +2,7 @@
 //! No UI types. A shell calls [`Core::submit`] and friends, and reads [`Event`]s from the
 //! receiver that [`Core::new`] returns (or polls [`Core::jobs`]).
 
+use crate::converters::{self, ConverterSearch};
 use crate::engine::estimate::{self, Speed};
 use crate::engine::ps3::{self, Ps3Backend, SacdPs3};
 use crate::engine::{self, Ctx, EngineError, EngineOutput};
@@ -470,6 +471,12 @@ impl Core {
 
     pub fn ps3_tool(&self) -> ToolStatus {
         self.inner.ps3.status()
+    }
+
+    /// The DSD converters installed on this computer. It starts each one and waits a few seconds at most: call it off
+    /// the UI thread.
+    pub fn find_converters(&self) -> ConverterSearch {
+        converters::search(&converters::ThisMachine, converters::Limits::default())
     }
 
     pub fn measure_status(&self) -> MeasureStatus {
