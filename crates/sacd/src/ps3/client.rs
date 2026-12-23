@@ -112,11 +112,21 @@ pub(crate) fn send_all(stream: &mut TcpStream, data: &[u8], deadline: Instant, c
     Ok(())
 }
 
+/// The error of a failed connection; in a Flatpak without network access, that is the reason given.
+fn cannot_connect(host: &str, port: u16, why: &str) -> RemoteError {
+    let why = if crate::sandbox::network_blocked() {
+        crate::sandbox::NO_NETWORK
+    } else {
+        why
+    };
+    RemoteError::Connect(format!("cannot connect to {host}:{port}: {why}"))
+}
+
 fn connect(host: &str, port: u16, opts: &Options) -> Result<TcpStream, RemoteError> {
     let deadline = Instant::now() + opts.timeout;
     let addrs: Vec<_> = (host, port)
         .to_socket_addrs()
-        .map_err(|e| RemoteError::Connect(format!("cannot connect to {host}:{port}: {e}")))?
+        .map_err(|e| cannot_connect(host, port, &e.to_string()))?
         .collect();
     let mut last = String::from("no address");
     for addr in addrs {
@@ -139,7 +149,7 @@ fn connect(host: &str, port: u16, opts: &Options) -> Result<TcpStream, RemoteErr
             }
         }
     }
-    Err(RemoteError::Connect(format!("cannot connect to {host}:{port}: {last}")))
+    Err(cannot_connect(host, port, &last))
 }
 
 /// Talks to a SACD Ripper server.

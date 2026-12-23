@@ -57,6 +57,14 @@ fn err<T>(s: impl Into<String>) -> Result<T, MbError> {
     Err(MbError::Msg(s.into()))
 }
 
+/// Fails at once, without the retries, in a Flatpak that has no network access.
+fn no_network() -> Result<(), MbError> {
+    if crate::sandbox::network_blocked() {
+        return err(crate::sandbox::NO_NETWORK);
+    }
+    Ok(())
+}
+
 /// What a request needs beyond its URL.
 #[derive(Clone, Copy, Debug)]
 pub struct GetOptions<'a> {
@@ -279,6 +287,7 @@ fn absolute(base: &str, next: &str) -> String {
 impl Live {
     fn get_with_retries(&self, url: &str, o: &GetOptions<'_>) -> Result<Vec<u8>, MbError> {
         const RETRIES: u32 = 7; // a busy service (503) is waited out: 2+4+8+16+32+64 s
+        no_network()?;
         for attempt in 0..RETRIES {
             throttle(url);
             match self.once(url, o) {
@@ -312,6 +321,7 @@ impl Fetch for Live {
         if !is_musicbrainz(url) || host_of(url).is_none() {
             return err("refusing to send credentials to a host that is not musicbrainz.org");
         }
+        no_network()?;
         post_exchange(url, auth, |authorization| {
             throttle(url);
             self.post_once(url, body, authorization, o)

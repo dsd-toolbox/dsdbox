@@ -535,6 +535,7 @@ const pages = {
     if (lk) {
       if (lk.status === 'running') status = 'Looking up on MusicBrainz…';
       else if (matched) status = `Matched: ${lk.title} · ${lk.artist}${lk.year ? ` (${lk.year})` : ''}`;
+      else if (lk.status === 'no_network') status = "This Flatpak has no network access, so names and cover art are not looked up; using the disc's own text";
       else if (lk.status === 'failed') status = "MusicBrainz did not answer (busy or offline); the copy tries again, and otherwise uses the disc's own text";
       else status = "No MusicBrainz match; using the disc's own text";
     }

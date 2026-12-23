@@ -1,5 +1,6 @@
 #!/bin/sh
 # Build the Flatpak bundle from packaging/stage with flatpak build-init (no flatpak-builder needed).
+# The sandbox permissions are the finish-args of the manifest beside this file.
 # Needs org.gnome.Platform//51 installed. Output: packaging/dist/io.github.dsd_toolbox.dsdbox-<version>.flatpak
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -17,11 +18,9 @@ cp -r "$here/stage/share/." "$f/share/"
 cp -r "$here/data/icons/hicolor" "$f/share/icons/"
 install -Dm644 "$here/data/$app.desktop" "$f/share/applications/$app.desktop"
 install -Dm644 "$here/data/$app.metainfo.xml" "$f/share/metainfo/$app.metainfo.xml"
-flatpak build-finish "$work/build" --command=dsdbox-gui \
-    --socket=wayland --socket=fallback-x11 --share=ipc --device=dri \
-    --filesystem=xdg-music \
-    --talk-name=org.freedesktop.Notifications \
-    --talk-name=org.freedesktop.portal.Desktop
+finish_args=$("$here/flatpak/finish-args.sh")
+# shellcheck disable=SC2086 # one option per word
+flatpak build-finish "$work/build" --command=dsdbox-gui $finish_args
 flatpak build-export "$work/repo" "$work/build"
 flatpak build-bundle "$work/repo" "$here/dist/$app-$ver.flatpak" "$app"
 rm -rf "$work"

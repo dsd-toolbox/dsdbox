@@ -344,6 +344,7 @@ fn lookup_text(i: &c::LookupInfo) -> String {
             format!("MusicBrainz: {} · {}{}", i.title, i.artist, year)
         }
         c::LookupStatus::NoMatch => "MusicBrainz: no match; the disc's own text will be used".into(),
+        c::LookupStatus::NoNetwork => "MusicBrainz: this Flatpak has no network access; the disc's own text will be used".into(),
         c::LookupStatus::Failed => "MusicBrainz busy or unreachable; the disc's own text will be used".into(),
     }
 }
