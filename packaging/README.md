@@ -45,13 +45,15 @@ to the GitHub release of dsd-toolbox/dsdbox. Users then run:
     curl -fsSL https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/install.sh | sh -s -- --system
     curl -fsSL https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/install.sh | sh -s -- --uninstall
 
-The default installs to `~/.local`; `--system` installs to `/usr/local` with sudo. The installer verifies the tarball against
-`SHA256SUMS` and installs nothing on a mismatch. Test against a local server:
+The default installs to `~/.local`; `--system` installs to `/usr/local` with sudo. The installer says what it will do, verifies
+the tarball against `SHA256SUMS` and installs nothing on a mismatch. `test-install.sh ../target/release` packs a build and
+tests the installer with it (install, start, one measurement, uninstall, every refusal); CI runs it on every pull request with
+a stand-in for the desktop app. By hand, against a local server:
 
     cd dist && python3 -m http.server 8765 --bind 127.0.0.1
     DSDTB_BASE_URL=http://127.0.0.1:8765 ./install.sh
 
-Check the scripts with `shellcheck install.sh stage.sh tarball.sh rpm/build.sh deb/build.sh flatpak/build.sh`.
+Check the scripts with `shellcheck install.sh test-install.sh stage.sh tarball.sh rpm/build.sh deb/build.sh flatpak/build.sh`.
 
 ## 3. RPM (Fedora 45)
 
