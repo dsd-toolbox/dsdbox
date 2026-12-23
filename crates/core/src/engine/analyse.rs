@@ -17,6 +17,10 @@ const PCM: [&str; 5] = ["wav", "flac", "aif", "aiff", "m4a"];
 /// with an absurd rate would keep the whole file there.
 const MAX_PCM_RATE: u32 = 1_536_000;
 
+/// The most channels that are checked: a DSD file has at most 8, so Convert writes no more. They are kept in memory
+/// like the rate, and an AIFF header can say 65535.
+const MAX_PCM_CHANNELS: usize = 8;
+
 struct Bridge<'a>(&'a Ctx);
 
 impl Control for Bridge<'_> {
@@ -43,6 +47,12 @@ fn analyse_pcm(path: &Path, ext: &str, name: Option<&str>, ctx: &Ctx) -> Result<
         }
         if b.channels == 0 {
             return Err(EngineError::failed("the file says it has no channels"));
+        }
+        if b.channels > MAX_PCM_CHANNELS {
+            return Err(EngineError::failed(format!(
+                "the file says it has {} channels; only files with up to {MAX_PCM_CHANNELS} channels can be checked",
+                b.channels
+            )));
         }
         if !b.samples.iter().all(|x| x.is_finite()) {
             return Err(EngineError::failed(
