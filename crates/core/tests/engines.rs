@@ -858,6 +858,67 @@ fn space_and_time_are_known_before_the_start() {
     assert!(core.check_start(&[flac]).seconds.is_none());
 }
 
+fn dff_chunk(id: &[u8; 4], size: u64, body: &[u8]) -> Vec<u8> {
+    [&id[..], &size.to_be_bytes()[..], body].concat()
+}
+
+/// A small stereo DSD64 DFF file with an extra chunk of the given size before `PROP` and one as the first
+/// property inside it. Both have an empty body, so 0 is the only honest size.
+fn dff_with_extra_chunks(outer: u64, inner: u64) -> Vec<u8> {
+    let prop = [
+        b"SND ".to_vec(),
+        dff_chunk(b"XXXX", inner, &[]),
+        dff_chunk(b"FS  ", 4, &2_822_400u32.to_be_bytes()),
+        dff_chunk(b"CHNL", 10, b"\x00\x02SLFTSRGT"),
+        dff_chunk(b"CMPR", 4, b"DSD "),
+    ]
+    .concat();
+    let form = [
+        b"DSD ".to_vec(),
+        dff_chunk(b"XXXX", outer, &[]),
+        dff_chunk(b"PROP", prop.len() as u64, &prop),
+        dff_chunk(b"DSD ", 8192, &[0x69; 8192]),
+    ]
+    .concat();
+    dff_chunk(b"FRM8", form.len() as u64, &form)
+}
+
+/// A chunk size that takes a 64-bit file position back to the start of its own chunk must not hold up the check
+/// or the job. Without overflow checks (the release profile, which CI tests) an unchecked reader loops for ever.
+#[test]
+fn a_dff_chunk_size_that_wraps_around_is_refused() {
+    const WRAPS: u64 = 0xFFFF_FFFF_FFFF_FFF4; // -12, the length of a chunk header
+    let dir = tempfile::tempdir().unwrap();
+    let check = |name: &str, bytes: Vec<u8>| {
+        let input = dir.path().join(name);
+        std::fs::write(&input, bytes).unwrap();
+        let spec = convert_spec(input, &dir.path().join("out"), PcmFormat::Wav, 24);
+        let (core, _rx) = Core::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (c, s) = (core.clone(), spec.clone());
+        std::thread::spawn(move || tx.send(c.check_start(&[s])));
+        let start = rx.recv_timeout(T).unwrap_or_else(|_| panic!("{name}: check_start did not return"));
+        (core, spec, start)
+    };
+    // the same file with honest sizes is read, so it is the size alone that is refused below
+    let (_, _, start) = check("good.dff", dff_with_extra_chunks(0, 0));
+    assert!(start.need_bytes > 0, "{start:?}");
+    for (name, bytes) in [
+        ("outer.dff", dff_with_extra_chunks(WRAPS, 0)),
+        ("prop.dff", dff_with_extra_chunks(0, WRAPS)),
+    ] {
+        let (core, spec, start) = check(name, bytes);
+        assert!(start.enough && start.need_bytes == 0, "{name}: {start:?}");
+        let id = core.submit(spec);
+        let j = core.wait(id, T).unwrap_or_else(|| panic!("{name}: the job is lost"));
+        assert_eq!(j.state, JobState::Failed, "{name}: {}", j.message);
+        assert!(
+            matches!(&core.results()[0].outcome, Outcome::Failed(m) if m.contains("runs past")),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn a_converted_file_can_be_measured() {
     let dir = tempfile::tempdir().unwrap();

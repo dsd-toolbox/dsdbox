@@ -6,20 +6,21 @@
 
 use super::{EngineError, Need};
 use crate::model::{ConvertSpec, PcmFormat, StartCheck};
-use dsd_measure::dsd::DsdFile;
+use dsd2pcm::{open_input, Input};
 use std::path::Path;
 
 /// Headers, tags and a cover, and room for the rest of the system.
 const MARGIN: u64 = 16 << 20;
 
-/// `None` when the header cannot be read: the engine then fails with its own message.
+/// `None` when the header cannot be read: the engine then fails with its own message. The reader is the one the
+/// conversion uses: it checks every chunk size against the file, so a damaged file cannot hold up this check.
 pub fn convert_need(spec: &ConvertSpec) -> Option<Need> {
-    let f = DsdFile::open(&spec.input).ok()?;
-    if f.rate == 0 || f.channels == 0 {
+    let Input::Dsd(f) = open_input(&spec.input).ok()? else {
         return None;
-    }
-    let audio_secs = f.samples as f64 / f64::from(f.rate);
-    let pcm = |bytes: u64| (audio_secs * f64::from(spec.rate_hz)).ceil() as u64 * f.channels as u64 * bytes;
+    };
+    let info = f.info();
+    let audio_secs = info.samples as f64 / f64::from(info.sample_rate);
+    let pcm = |bytes: u64| (audio_secs * f64::from(spec.rate_hz)).ceil() as u64 * u64::from(info.channels) * bytes;
     let direct = spec.format == PcmFormat::Wav && spec.bits == 24;
     Some(Need {
         audio_secs,
