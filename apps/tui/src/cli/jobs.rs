@@ -1,7 +1,10 @@
 //! `dsdbox upsample`, `convert` and `measure`: one job per file on the core, run one after another.
 
 use super::args::{ConvertArgs, MeasureArgs, UpsampleArgs};
-use dsdbox_core::{AnalyseSpec, ConvertSpec, Core, DsdContainer, Event, Existing, JobResult, JobSpec, Outcome, PcmFormat, UpsampleSpec};
+use dsdbox_core::{
+    AnalyseSpec, ConvertSpec, Core, DsdContainer, Event, Existing, JobResult, JobSpec, Outcome, PcmFormat, UpsampleSpec, UPSAMPLE_GAIN_DB,
+    UPSAMPLE_ORDER,
+};
 use dsdbox_sacd::text::for_terminal;
 use std::collections::HashSet;
 use std::io::Write;
@@ -58,6 +61,9 @@ pub fn upsample(a: UpsampleArgs) -> i32 {
                 mult: a.rate,
                 container: cont,
                 existing: ex,
+                low_pass: Default::default(),
+                gain_db: UPSAMPLE_GAIN_DB,
+                order: UPSAMPLE_ORDER,
             })
         })
         .collect();
@@ -90,6 +96,8 @@ pub fn convert(a: ConvertArgs) -> i32 {
                 format,
                 bits: a.bits,
                 existing: ex,
+                low_pass: Default::default(),
+                gain_db: 0,
             })
         })
         .collect();

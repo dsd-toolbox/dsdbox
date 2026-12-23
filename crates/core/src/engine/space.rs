@@ -10,7 +10,7 @@ use dsd2pcm::{open_input, Input};
 use std::path::Path;
 
 /// Headers, tags and a cover, and room for the rest of the system.
-const MARGIN: u64 = 16 << 20;
+pub(super) const MARGIN: u64 = 16 << 20;
 
 /// `None` when the header cannot be read: the engine then fails with its own message. The reader is the one the
 /// conversion uses: it checks every chunk size against the file, so a damaged file cannot hold up this check.

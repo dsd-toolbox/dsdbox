@@ -396,6 +396,8 @@ fn music(rate: u32, file: &str) -> (Vec<i32>, PathBuf, tempfile::TempDir) {
         rate_hz: rate,
         format: PcmFormat::Wav,
         bits: 24,
+        low_pass: Default::default(),
+        gain_db: 0,
     }));
     let j = core.wait(id, std::time::Duration::from_secs(120)).unwrap();
     assert_eq!(j.state, JobState::Done, "{}", j.message);

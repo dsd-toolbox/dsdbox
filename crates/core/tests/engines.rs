@@ -25,6 +25,8 @@ fn convert_makes_a_valid_wav() {
         rate_hz: 88_200,
         format: PcmFormat::Wav,
         bits: 24,
+        low_pass: Default::default(),
+        gain_db: 0,
     }));
     let j = core.wait(id, T).unwrap();
     assert_eq!(j.state, JobState::Done, "{}", j.message);
@@ -74,6 +76,9 @@ fn upsample_makes_a_valid_dsf() {
         out_dir: dir.path().into(),
         mult: 128,
         container: DsdContainer::Dsf,
+        low_pass: Default::default(),
+        gain_db: UPSAMPLE_GAIN_DB,
+        order: UPSAMPLE_ORDER,
     }));
     let j = core.wait(id, T).unwrap();
     assert_eq!(j.state, JobState::Done, "{}", j.message);
@@ -100,6 +105,9 @@ fn cancel_stops_a_job_and_leaves_no_output() {
         out_dir: dir.path().into(),
         mult: 256,
         container: DsdContainer::Dsf,
+        low_pass: Default::default(),
+        gain_db: UPSAMPLE_GAIN_DB,
+        order: UPSAMPLE_ORDER,
     }));
     let id2 = core.submit(JobSpec::Convert(ConvertSpec {
         existing: Default::default(),
@@ -108,6 +116,8 @@ fn cancel_stops_a_job_and_leaves_no_output() {
         rate_hz: 88_200,
         format: PcmFormat::Wav,
         bits: 24,
+        low_pass: Default::default(),
+        gain_db: 0,
     }));
     // second job is queued: cancel it directly, first while running
     core.cancel(id2);
@@ -134,6 +144,8 @@ fn bad_input_fails_with_a_message() {
         rate_hz: 88_200,
         format: PcmFormat::Wav,
         bits: 24,
+        low_pass: Default::default(),
+        gain_db: 0,
     }));
     let j = core.wait(id, T).unwrap();
     assert_eq!(j.state, JobState::Failed);
@@ -441,6 +453,8 @@ fn run_convert(format: PcmFormat, bits: u32, rate: u32, dir: &Path) -> PathBuf {
         rate_hz: rate,
         format,
         bits,
+        low_pass: Default::default(),
+        gain_db: 0,
     }));
     let j = core.wait(id, T).unwrap();
     assert_eq!(j.state, JobState::Done, "{}", j.message);
@@ -630,6 +644,8 @@ fn convert_cancel_removes_temp_files_for_flac() {
         rate_hz: 352_800,
         format: PcmFormat::Flac,
         bits: 16,
+        low_pass: Default::default(),
+        gain_db: 0,
     }));
     core.cancel(id);
     let j = core.wait(id, T).unwrap();
@@ -695,6 +711,8 @@ fn alac_24_is_refused_clearly() {
         rate_hz: 88_200,
         format: PcmFormat::Alac,
         bits: 24,
+        low_pass: Default::default(),
+        gain_db: 0,
     }));
     let j = core.wait(id, T).unwrap();
     assert_eq!(j.state, JobState::Failed);
@@ -782,6 +800,8 @@ fn alac_carries_title_artist_album() {
         rate_hz: 88_200,
         format: PcmFormat::Alac,
         bits: 16,
+        low_pass: Default::default(),
+        gain_db: 0,
     }));
     assert_eq!(core.wait(id, T).unwrap().state, JobState::Done);
     let b = std::fs::read(&core.results()[0].output).unwrap();
@@ -863,6 +883,9 @@ fn upsample_reads_aiff_and_alac_inputs() {
             out_dir: out.clone(),
             mult: 128,
             container: DsdContainer::Dsf,
+            low_pass: Default::default(),
+            gain_db: UPSAMPLE_GAIN_DB,
+            order: UPSAMPLE_ORDER,
         }));
         let j = core.wait(id, T).unwrap();
         assert_eq!(j.state, JobState::Done, "{fmt:?}: {}", j.message);
@@ -891,6 +914,8 @@ fn flac_carries_tags_and_cover() {
         rate_hz: 88_200,
         format: PcmFormat::Flac,
         bits: 24,
+        low_pass: Default::default(),
+        gain_db: 0,
     }));
     assert_eq!(core.wait(id, T).unwrap().state, JobState::Done);
     let out = core.results().last().unwrap().output.clone();
@@ -945,6 +970,8 @@ fn tags_that_flac_cannot_hold_do_not_fail_the_conversion() {
                 rate_hz: 88_200,
                 format,
                 bits: 24,
+                low_pass: Default::default(),
+                gain_db: 0,
             }));
             let j = core.wait(id, T).unwrap();
             assert_eq!(j.state, JobState::Done, "{what}, {format:?}: {}", j.message);
@@ -982,6 +1009,8 @@ fn an_existing_output_is_skipped_replaced_or_kept_as_the_user_chose() {
         rate_hz: 88_200,
         format: PcmFormat::Wav,
         bits: 24,
+        low_pass: Default::default(),
+        gain_db: 0,
     };
     let run = |existing| {
         let id = core.submit(JobSpec::Convert(spec(existing)));
@@ -1021,6 +1050,8 @@ fn convert_spec(input: PathBuf, out_dir: &Path, format: PcmFormat, bits: u32) ->
         rate_hz: 88_200,
         format,
         bits,
+        low_pass: Default::default(),
+        gain_db: 0,
     })
 }
 
@@ -1040,6 +1071,9 @@ fn one_job_runs_at_a_time_whatever_the_page() {
         out_dir: dir.path().into(),
         mult: 128,
         container: DsdContainer::Dsf,
+        low_pass: Default::default(),
+        gain_db: UPSAMPLE_GAIN_DB,
+        order: UPSAMPLE_ORDER,
     }));
     let three = core.submit(convert_spec(
         testdata("test-stereo-dsd64-440hz.dsf"),
@@ -1212,4 +1246,64 @@ fn a_converted_file_can_be_measured() {
     }
     // the same audio gives the same level in every format
     assert!(peaks.iter().all(|p| (p - peaks[0]).abs() < 0.02), "{peaks:?}");
+}
+
+/// A 32-bit float WAV with exactly this header rate and channel count.
+fn float_wav(rate: u32, channels: u16, samples: &[f32]) -> Vec<u8> {
+    let data = samples.len() as u32 * 4;
+    let mut b = b"RIFF".to_vec();
+    b.extend((36 + data).to_le_bytes());
+    b.extend(b"WAVEfmt ");
+    b.extend(16u32.to_le_bytes());
+    b.extend(3u16.to_le_bytes()); // IEEE float
+    b.extend(channels.to_le_bytes());
+    b.extend(rate.to_le_bytes());
+    b.extend(rate.wrapping_mul(u32::from(channels) * 4).to_le_bytes());
+    b.extend((channels * 4).to_le_bytes());
+    b.extend(32u16.to_le_bytes());
+    b.extend(b"data");
+    b.extend(data.to_le_bytes());
+    b.extend(samples.iter().flat_map(|x| x.to_le_bytes()));
+    b
+}
+
+#[test]
+fn analyse_refuses_a_wav_the_statistics_cannot_handle() {
+    let dir = tempfile::tempdir().unwrap();
+    let analyse = |name: &str, bytes: Vec<u8>| {
+        let input = dir.path().join(name);
+        std::fs::write(&input, bytes).unwrap();
+        let (core, _rx) = Core::new();
+        let id = core.submit(JobSpec::Analyse(AnalyseSpec {
+            input,
+            out_dir: dir.path().into(),
+            spectrum: false,
+        }));
+        let state = core.wait(id, T).unwrap().state;
+        (state, core.results()[0].outcome.clone())
+    };
+    // 10 s at 1 kHz: three full blocks, so the dynamic range is sorted
+    let good = vec![0.5f32; 10_000];
+    let with = |x: f32| {
+        let mut s = good.clone();
+        s[5_000] = x;
+        s
+    };
+    // the same file with an honest header and samples is measured, also at the highest rate
+    for rate in [1_000, 1_536_000] {
+        let (state, outcome) = analyse("good.wav", float_wav(rate, 1, &good));
+        assert_eq!(state, JobState::Done, "{rate} Hz: {outcome:?}");
+    }
+    for (name, bytes, says) in [
+        ("rate-0.wav", float_wav(0, 1, &good), "sample rate is 0 Hz"),
+        ("rate-high.wav", float_wav(1_536_001, 1, &good), "sample rate is 1536001 Hz"),
+        ("rate-max.wav", float_wav(u32::MAX, 1, &good), "sample rate is 4294967295 Hz"),
+        ("channels-0.wav", float_wav(1_000, 0, &good), "channel"),
+        ("nan.wav", float_wav(1_000, 1, &with(f32::NAN)), "not numbers"),
+        ("inf.wav", float_wav(1_000, 1, &with(f32::INFINITY)), "infinite"),
+    ] {
+        let (state, outcome) = analyse(name, bytes);
+        assert_eq!(state, JobState::Failed, "{name}");
+        assert!(matches!(&outcome, Outcome::Failed(m) if m.contains(says)), "{name}: {outcome:?}");
+    }
 }

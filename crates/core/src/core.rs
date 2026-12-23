@@ -2,6 +2,7 @@
 //! No UI types. A shell calls [`Core::submit`] and friends, and reads [`Event`]s from the
 //! receiver that [`Core::new`] returns (or polls [`Core::jobs`]).
 
+use crate::engine::estimate::{self, Speed};
 use crate::engine::ps3::{self, Ps3Backend, SacdPs3};
 use crate::engine::{self, Ctx, EngineError, EngineOutput};
 use crate::model::*;
@@ -29,7 +30,7 @@ struct State {
     next_id: JobId,
     jobs: Vec<Rec>,
     results: Vec<JobResult>,
-    /// Seconds of audio converted per second, from the newest finished job of each kind.
+    /// Seconds of audio converted per second, from the newest conversion with the same settings; used by `check_start`.
     speed: HashMap<SpeedKey, f64>,
 }
 
@@ -38,6 +39,8 @@ struct Inner {
     tx: Sender<Event>,
     ps3: Arc<dyn Ps3Backend>,
     max_parallel: AtomicUsize,
+    /// How fast this computer was at the last job of each kind; used by `estimate`.
+    speed: Mutex<Speed>,
 }
 
 /// Cheap to clone; every clone is the same core.
@@ -87,6 +90,7 @@ impl Core {
             tx,
             ps3,
             max_parallel: AtomicUsize::new(1),
+            speed: Mutex::new(Speed::default()),
         };
         (Core { inner: Arc::new(inner) }, rx)
     }
@@ -174,14 +178,34 @@ impl Core {
         let ctx = Ctx::new(cancel, move |pct, msg| core.progress(id, pct, msg));
         let spec = job.spec.clone();
         let ps3 = self.inner.ps3.clone();
+        // This reads the user's file too: a parser that panics here only costs the speed figure, not the worker.
+        let units = std::panic::catch_unwind(|| estimate::units(&spec)).unwrap_or(None);
+        let t0 = Instant::now();
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_engine(&spec, &ctx, ps3.as_ref())));
         let r = match r {
             Ok(r) => r,
             Err(_) => Err(EngineError::Failed("internal error (engine panicked)".into())),
         };
+        if let (Some(units), Ok(o)) = (units, &r) {
+            self.learn_speed(&spec, units, t0.elapsed(), !o.outputs.is_empty());
+        }
         self.note_speed(id, &spec, &r);
         self.finish(id, r);
         self.dispatch();
+    }
+
+    /// Remembers how long a finished job took per unit of work. Very short jobs say little and are left out.
+    fn learn_speed(&self, spec: &JobSpec, units: f64, took: Duration, wrote: bool) {
+        if !wrote || took < Duration::from_secs(1) || units <= 0.0 {
+            return;
+        }
+        let v = took.as_secs_f64() / units;
+        let mut s = lock(&self.inner.speed);
+        match spec {
+            JobSpec::Upsample(_) => s.upsample = v,
+            JobSpec::Convert(_) => s.convert = v,
+            _ => {}
+        }
     }
 
     /// Remembers how fast a conversion went, for the estimates of `check_start`.
@@ -376,6 +400,13 @@ impl Core {
         })
     }
 
+    /// Output size, working time and free disk space for conversions and upsamplings that go to one folder, from
+    /// the headers of the inputs. A job that would skip its file (`Existing::Skip`) counts as nothing.
+    pub fn estimate(&self, specs: &[JobSpec]) -> Estimate {
+        let speed = *lock(&self.inner.speed);
+        estimate::queue(specs, speed)
+    }
+
     /// Disk space and time for jobs that are about to be submitted, in words. Reads only the headers. Conversions
     /// are checked; other kinds of job are not, and give an empty text. Each conversion checks the disk again when
     /// its turn comes, since the ones before it have used some.
@@ -522,6 +553,34 @@ fn run_engine(spec: &JobSpec, ctx: &Ctx, ps3: &dyn Ps3Backend) -> Result<EngineO
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panic_while_measuring_the_work_does_not_stop_the_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let signal = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/test-stereo-dsd64-1khz.dsf");
+        let (core, _rx) = Core::new();
+        let submit = |name: &str| {
+            let input = dir.path().join(name);
+            std::fs::copy(&signal, &input).unwrap();
+            core.submit(JobSpec::Convert(ConvertSpec {
+                input,
+                out_dir: dir.path().join("out"),
+                rate_hz: 88_200,
+                format: PcmFormat::Wav,
+                bits: 24,
+                existing: Existing::Skip,
+                low_pass: LowPass::Auto,
+                gain_db: 0,
+            }))
+        };
+        // one job at a time: the second starts only when the first has ended
+        let first = submit(estimate::PANICS);
+        let second = submit("good.dsf");
+        for id in [first, second] {
+            let j = core.wait(id, Duration::from_secs(300)).expect("the job ends");
+            assert_eq!(j.state, JobState::Done, "{}", j.message);
+        }
+    }
 
     #[test]
     fn the_time_left_follows_the_pace() {

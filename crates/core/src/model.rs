@@ -169,6 +169,34 @@ pub struct ExistingCheck {
     pub folder: String,
 }
 
+/// What one job is expected to write and take.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FileEstimate {
+    /// False when the input cannot be read or does not say how long it is; the figures are then 0.
+    pub known: bool,
+    /// Size of the output.
+    pub bytes: u64,
+    /// Size of the temporary file next to it.
+    pub temp_bytes: u64,
+    /// Working time.
+    pub seconds: f64,
+}
+
+/// What a queue of jobs is expected to write and take. See `Core::estimate`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Estimate {
+    /// One entry per job, in the order asked.
+    pub files: Vec<FileEstimate>,
+    pub bytes: u64,
+    pub seconds: f64,
+    /// Free bytes on the output disk, when the system says.
+    pub free: Option<u64>,
+    /// False: the output does not fit on the disk.
+    pub fits: bool,
+    /// More than 20 GB of output.
+    pub large: bool,
+}
+
 /// Disk space and time for a list of jobs, before they start (`Core::check_start`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StartCheck {
@@ -187,6 +215,21 @@ fn bits24() -> u32 {
     24
 }
 
+/// Which low-pass filter a DSD input goes through. Upsampling uses it for DSD64 input only.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LowPass {
+    /// The engine's own choice. Upsampling: flat to 30 kHz, gone by 70 kHz. PCM: the same as `Standard`.
+    #[default]
+    Auto,
+    /// Flat to 30 kHz, gone by 36 kHz.
+    Low,
+    /// Flat to 40 kHz, gone by 48 kHz.
+    Standard,
+    /// Flat to 80 kHz, gone by 88 to 96 kHz. Not for 88.2 kHz PCM.
+    Wide,
+}
+
 /// DSD to PCM. `dsd2pcm` produces 24-bit samples; 16-bit output is requantized with TPDF
 /// dither (a fixed seed, so the output is reproducible). FLAC is written with libFLAC,
 /// WAV with `dsd2pcm`, AIFF by the core.
@@ -203,6 +246,11 @@ pub struct ConvertSpec {
     pub bits: u32,
     #[serde(default)]
     pub existing: Existing,
+    #[serde(default)]
+    pub low_pass: LowPass,
+    /// 0 (the default), 3 or 6. Peaks above full scale are clipped and counted.
+    #[serde(default)]
+    pub gain_db: i32,
 }
 
 /// DSD or PCM to a higher DSD rate.
@@ -217,6 +265,26 @@ pub struct UpsampleSpec {
     pub container: DsdContainer,
     #[serde(default)]
     pub existing: Existing,
+    #[serde(default)]
+    pub low_pass: LowPass,
+    /// -6 (the default: legal input is never limited), -3 or 0. Peaks that are too loud are limited and counted.
+    #[serde(default = "upsample_gain")]
+    pub gain_db: i32,
+    /// Order of the noise shaping: 5 to 8, at DSD128 5 to 7. 6 is the default.
+    #[serde(default = "upsample_order")]
+    pub order: u32,
+}
+
+/// The defaults of `UpsampleSpec::gain_db` and `UpsampleSpec::order`.
+pub const UPSAMPLE_GAIN_DB: i32 = -6;
+pub const UPSAMPLE_ORDER: u32 = 6;
+
+fn upsample_gain() -> i32 {
+    UPSAMPLE_GAIN_DB
+}
+
+fn upsample_order() -> u32 {
+    UPSAMPLE_ORDER
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
