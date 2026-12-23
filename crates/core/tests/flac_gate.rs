@@ -403,7 +403,7 @@ fn size_against_the_reference_encoder() {
 }
 
 /// Perf lane only (release build, quiet host): sizes and the encode time against `flac -5`, the same 25% limit as
-/// before. Run with `cargo test --release -p dsd-toolbox-core --test flac_gate -- --ignored speed_against`.
+/// before. Run with `cargo test --release -p dsdbox-core --test flac_gate -- --ignored speed_against`.
 #[test]
 #[ignore = "perf lane: needs a release build on a quiet host"]
 fn speed_against_the_reference_encoder() {
