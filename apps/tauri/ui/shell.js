@@ -60,7 +60,7 @@ function previewCore() {
       showFolder: async () => {}, defaultOutput: async () => '/path/to/Music/DSD Toolbox',
       copyText: async text => copyFallback(text),
       demoFiles: async () => demo, notify: async (t, b) => console.log('notify', t, b),
-      onDrop() {}, onMenu() {}, onOpenFile() {}, takeOpenFile: async () => null,
+      onDrop() {}, onMenu() {}, onOpenFile() {}, onStopped() {}, quit: async () => {}, showLog: async () => {}, takeOpenFile: async () => null,
       ...previewCore(),
     };
     return;
@@ -80,6 +80,8 @@ function previewCore() {
     },
     fileSize: path => invoke('file_size', { path }),
     showFolder: path => invoke('open_folder', { path }),
+    showLog: () => invoke('show_log'),
+    quit: () => invoke('quit'),
     copyText: text => copyFallback(text),
     defaultOutput: () => invoke('default_output'),
     demoFiles: () => invoke('demo_files'),
@@ -101,6 +103,7 @@ function previewCore() {
     checkStart: specs => invoke('check_start', { specs }),
     takeOpenFile: () => invoke('take_open_file'),
     onLookup: cb => T.event.listen('lookup', e => cb(e.payload.data)),
+    onStopped: cb => T.event.listen('stopped', cb),
     onOpenFile: cb => T.event.listen('open-file', e => cb(e.payload)),
     onJob: cb => T.event.listen('job', e => cb(e.payload.data)),
     onResult: cb => T.event.listen('result', e => cb(e.payload.data)),

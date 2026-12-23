@@ -3,12 +3,15 @@
 
 mod open_folder;
 
+use dsd_toolbox_core::launch::file_arg;
+use dsd_toolbox_core::support_log::{log_panics, SupportLog};
 use dsd_toolbox_core::{
     Core, DiscInfo, Estimate, Event, ExistingCheck, Job, JobId, JobResult, JobSpec, MeasureStatus, Ps3Status, StartCheck,
 };
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 #[cfg(target_os = "macos")]
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{Emitter, Manager, State};
@@ -22,15 +25,13 @@ struct App {
     open: Mutex<Option<String>>,
 }
 
-/// The file a command line names: the first argument that is not an option, as a path (a `file://` URI is
-/// accepted, as some launchers pass one).
-fn file_arg(args: &[String]) -> Option<String> {
-    let a = args.iter().skip(1).find(|a| !a.starts_with('-'))?;
-    let a = a
-        .strip_prefix("file://")
-        .map(|p| p.replace("%20", " "))
-        .unwrap_or_else(|| a.clone());
-    (!a.is_empty()).then_some(a)
+/// The log file for problem reports; `None` when it could not be opened (the app runs without it).
+struct Log(Option<Arc<SupportLog>>);
+
+fn log(app: &tauri::AppHandle, msg: &str) {
+    if let Some(Log(Some(l))) = app.try_state::<Log>().as_deref() {
+        l.line(msg);
+    }
 }
 
 #[tauri::command]
@@ -54,6 +55,28 @@ async fn open_folder(path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || open_folder::open_folder(&path))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Shows the log file in the file manager (on Linux: opens its folder).
+#[tauri::command]
+async fn show_log(log: State<'_, Log>) -> Result<(), String> {
+    let l = log.0.clone().ok_or("The log file could not be created.")?;
+    tauri::async_runtime::spawn_blocking(move || open_folder::show_file(l.path()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Ends the app. Running jobs are stopped in `on_exit`, which every way out goes through.
+#[tauri::command]
+fn quit(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+/// Every normal end comes here (Quit, the window's close button, the macOS menu): engines stop and remove their
+/// partial output before the process ends.
+fn on_exit(app: &tauri::AppHandle) {
+    let clean = app.state::<App>().core.shutdown(Duration::from_secs(3));
+    log(app, if clean { "stop" } else { "stop: a job did not end in time" });
 }
 
 #[tauri::command]
@@ -302,22 +325,28 @@ fn main() {
     #[cfg(target_os = "linux")]
     nvidia_dmabuf_guard();
     let (core, rx) = Core::new();
-    let open = file_arg(&std::env::args().collect::<Vec<_>>());
+    // args_os: a file name that is not Unicode must not end the app before it has a window
+    let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let open = file_arg(&args, &cwd.to_string_lossy());
     let builder = tauri::Builder::default();
+    // First of all plugins: a second start ends here, before it touches the log file.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+        log(app, "second start: showing the open window");
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+            if let Some(f) = file_arg(&args, &cwd) {
+                let _ = w.emit("open-file", f);
+            }
+        }
+    }));
     // Before window-state, so that the size is set before the window is maximized.
     #[cfg(target_os = "linux")]
     let builder = builder.plugin(window_size::plugin());
     builder
         .plugin(stay_in_app())
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-                if let Some(f) = file_arg(&args) {
-                    let _ = w.emit("open-file", f);
-                }
-            }
-        }))
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(state_flags())
@@ -333,6 +362,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             file_size,
             open_folder,
+            show_log,
+            quit,
             default_output,
             demo_files,
             snapshot,
@@ -354,6 +385,13 @@ fn main() {
             measure_status
         ])
         .setup(move |app| {
+            let l = app.path().app_log_dir().ok().and_then(|d| SupportLog::open(&d).ok()).map(Arc::new);
+            if let Some(l) = &l {
+                log_panics(l.clone());
+                let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+                l.line(&format!("start: version {}, {os} {arch}", app.package_info().version));
+            }
+            app.manage(Log(l.clone()));
             // The File menu is only a set of shortcuts (the pages have their own buttons): macOS expects a menu,
             // everywhere else the web view handles Ctrl+O and Ctrl+Shift+O and About sits in the sidebar.
             #[cfg(target_os = "macos")]
@@ -387,15 +425,25 @@ fn main() {
             // Forward core events to the web view.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                for ev in rx {
-                    let name = match &ev {
-                        Event::Job(_) => "job",
-                        Event::Result(_) => "result",
-                        Event::Removed(_) => "removed",
-                        Event::Lookup(_) => "lookup",
-                    };
-                    let _ = handle.emit(name, ev);
-                }
+                // The channel lives as long as the app, so the loop ends only when something broke. The page then says
+                // so, instead of showing progress that no longer moves.
+                let forward = std::panic::AssertUnwindSafe(|| {
+                    for ev in rx {
+                        if let Some(l) = &l {
+                            l.event(&ev);
+                        }
+                        let name = match &ev {
+                            Event::Job(_) => "job",
+                            Event::Result(_) => "result",
+                            Event::Removed(_) => "removed",
+                            Event::Lookup(_) => "lookup",
+                        };
+                        let _ = handle.emit(name, ev);
+                    }
+                });
+                let _ = std::panic::catch_unwind(forward);
+                log(&handle, "internal error: the engine's events ended");
+                let _ = handle.emit("stopped", ());
             });
             Ok(())
         })
@@ -405,8 +453,13 @@ fn main() {
                 let _ = w.emit("menu", id);
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running DSD Toolbox");
+        .build(tauri::generate_context!())
+        .expect("error while starting DSD Toolbox")
+        .run(|app, ev| {
+            if let tauri::RunEvent::Exit = ev {
+                on_exit(app);
+            }
+        });
 }
 
 #[cfg(test)]

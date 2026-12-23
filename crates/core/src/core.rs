@@ -280,6 +280,23 @@ impl Core {
         }
     }
 
+    /// Cancels everything and waits until the engines have stopped and removed their partial output, for at most
+    /// `timeout`. Called when the app ends. True when nothing runs any more.
+    pub fn shutdown(&self, timeout: Duration) -> bool {
+        let t0 = Instant::now();
+        loop {
+            // again on every round: a queued job may have started between the listing and its cancel
+            self.cancel_all();
+            if self.jobs().iter().all(|j| j.state.is_finished()) {
+                return true;
+            }
+            if t0.elapsed() >= timeout {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// Removes a finished job from the job list (its result stays in Results).
     pub fn remove(&self, id: JobId) {
         let removed = {

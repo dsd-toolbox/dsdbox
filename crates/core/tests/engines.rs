@@ -15,6 +15,33 @@ fn u16le(b: &[u8], o: usize) -> u16 {
 }
 
 #[test]
+fn shutdown_stops_every_job_and_leaves_no_partial_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, _rx) = Core::new();
+    for mult in [1024, 512, 256] {
+        core.submit(JobSpec::Upsample(UpsampleSpec {
+            existing: Default::default(),
+            input: testdata("test-stereo-dsd64-1khz.dsf"),
+            out_dir: dir.path().into(),
+            mult,
+            container: DsdContainer::Dsf,
+            low_pass: Default::default(),
+            gain_db: UPSAMPLE_GAIN_DB,
+            order: UPSAMPLE_ORDER,
+        }));
+    }
+    assert!(core.shutdown(T));
+    let jobs = core.jobs();
+    assert_eq!(jobs.len(), 3);
+    assert!(jobs.iter().all(|j| j.state.is_finished()));
+    // the queued ones never ran, whatever the first one managed to do
+    assert!(jobs[1..].iter().all(|j| j.state == JobState::Cancelled));
+    let done = jobs.iter().filter(|j| j.state == JobState::Done).count();
+    let files = std::fs::read_dir(dir.path()).unwrap().count();
+    assert_eq!(files, done);
+}
+
+#[test]
 fn convert_makes_a_valid_wav() {
     let dir = tempfile::tempdir().unwrap();
     let (core, rx) = Core::new();

@@ -66,6 +66,11 @@ pub fn open_folder(path: &str) -> Result<(), String> {
     platform::open_folder(std::path::Path::new(path))
 }
 
+/// Shows a file in the file manager. On Linux this opens its folder, because selecting the file needs ShowItems.
+pub fn show_file(file: &std::path::Path) -> Result<(), String> {
+    platform::show_file(file)
+}
+
 #[cfg(target_os = "linux")]
 mod platform {
     use super::*;
@@ -95,6 +100,10 @@ mod platform {
             LinuxOpenMethod::PortalOpenFile => open_with_portal(d),
             LinuxOpenMethod::XdgOpen => open_with_xdg_open(d),
         })
+    }
+
+    pub fn show_file(file: &Path) -> Result<(), String> {
+        open_folder(file.parent().ok_or("The file has no folder")?)
     }
 
     fn open_with_portal(dir: &Path) -> Result<(), String> {
@@ -231,8 +240,12 @@ mod platform {
             .ok()
             .and_then(|mut d| d.find_map(|e| e.ok().map(|e| e.path())))
             .unwrap_or_else(|| dir.to_path_buf());
-        tauri_plugin_opener::reveal_item_in_dir(&target)
-            .or_else(|_| tauri_plugin_opener::open_path(folder_of(&target), None::<&str>))
+        show_file(&target)
+    }
+
+    pub fn show_file(target: &Path) -> Result<(), String> {
+        tauri_plugin_opener::reveal_item_in_dir(target)
+            .or_else(|_| tauri_plugin_opener::open_path(folder_of(target), None::<&str>))
             .map_err(|e| e.to_string())
     }
 
