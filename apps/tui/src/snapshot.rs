@@ -136,6 +136,23 @@ pub fn dump(dir: &str, files: &[String], ascii: bool, demo: bool) -> std::io::Re
     k(&mut app, "\x1b");
     // Upsample
     k(&mut app, "3");
+    let wait = |app: &mut App| {
+        if demo {
+            app.tick(10);
+        } else {
+            for _ in 0..12 {
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                app.tick(40);
+            }
+        }
+    };
+    wait(&mut app);
+    out("3-upsample-ready", 100, 30, &mut app)?;
+    out("3-upsample-ready", 80, 24, &mut app)?;
+    k(&mut app, "pppp"); // DSD128 to PCM 88.2 kHz
+    wait(&mut app);
+    out("3-upsample-pcm", 100, 30, &mut app)?;
+    k(&mut app, "PPPP");
     k(&mut app, "s");
     if demo {
         app.tick(1200);
@@ -148,6 +165,7 @@ pub fn dump(dir: &str, files: &[String], ascii: bool, demo: bool) -> std::io::Re
     out("3-upsample", 100, 30, &mut app)?;
     // Results (finish everything)
     settle(&mut app, demo, 20_000);
+    out("3-upsample-done", 100, 30, &mut app)?;
     k(&mut app, "2");
     out("2-convert-done", 100, 30, &mut app)?;
     k(&mut app, "5");
@@ -523,6 +541,94 @@ mod tests {
         );
         assert!(seen.len() >= 3, "only {} intermediate values", seen.len());
         let _ = std::fs::remove_dir_all(&out);
+    }
+
+    fn page_text(app: &mut App, w: u16, h: u16) -> String {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        t.draw(|f| ui::draw(f, app)).unwrap();
+        text(&t)
+    }
+
+    #[test]
+    fn real_pcm_preset_with_settings_estimate_and_counts() {
+        let out = tmpdir("up-pcm");
+        let src = format!("{}/test-stereo-dsd64-1khz.dsf", TESTDATA);
+        let mut app = real_app(&[src], &out);
+        k(&mut app, "3ppppp"); // DSD128 to PCM 176.4 kHz
+        k(&mut app, "fg"); // WAV, +3 dB
+        wait_idle(&mut app);
+        let e = app.model.file_estimate(0).expect("an estimate").clone();
+        assert!(e.known);
+        let page = page_text(&mut app, 100, 30);
+        for w in [
+            "PCM 176.4 kHz",
+            "WAV (no tags)",
+            "+3 dB: louder",
+            "Estimated output: ",
+            " free.",
+            "24-bit",
+        ] {
+            assert!(page.contains(w), "no {w:?} in\n{page}");
+        }
+        assert!(!page.contains("Noise shaping"), "{page}");
+        k(&mut app, "s");
+        wait_idle(&mut app);
+        let f = &app.model.upsample.files[0];
+        assert_eq!(f.state, State::Done, "{:?}", f.err);
+        let n = std::fs::metadata(&app.model.results[0].out).unwrap().len();
+        assert!(app.model.results[0].out.ends_with("-176400.wav"), "{}", app.model.results[0].out);
+        assert!(n.abs_diff(e.bytes) <= 70_000, "estimated {}, wrote {n}", e.bytes);
+        assert!(page_text(&mut app, 100, 30).contains(" clipped"));
+        // the file is there now: the same job again would be skipped, and the page says so
+        app.model.upsample.files[0].state = State::Queued;
+        wait_idle(&mut app);
+        assert!(page_text(&mut app, 100, 30).contains("already there, will be skipped"));
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn upsample_warnings_and_the_disk_check() {
+        let mut app = crate::build_app(
+            Box::new(FakeEngine::new()),
+            &["a.dsf".into(), "b.MP3".into(), "c.xyz".into()],
+            false,
+        );
+        k(&mut app, "3");
+        assert_eq!(app.model.upsample.files.len(), 2, "MP3 is taken, an unknown type is not");
+        assert!(app.model.busy(), "an estimate is due");
+        app.tick(1);
+        assert!(!app.model.busy());
+        for (w, h) in [(100, 30), (80, 24)] {
+            let page = page_text(&mut app, w, h);
+            for s in [
+                "Order 6: recommended",
+                "Estimated output: 677.4 MB, about 3 min; 500.0 GB free.",
+                "a.dsf: ",
+            ] {
+                assert!(page.contains(s), "no {s:?} in\n{page}");
+            }
+        }
+        // a changed setting asks again; the old figures are not shown meanwhile
+        k(&mut app, "n");
+        assert!(app.model.estimate().is_none());
+        assert!(page_text(&mut app, 100, 30).contains("Estimating"));
+        app.tick(1);
+        app.model.set_estimate(|e| e.large = true);
+        assert!(page_text(&mut app, 100, 30).contains("This is more than 20 GB."));
+        app.model.set_estimate(|e| e.files[1].temp_bytes = 5_000_000_000);
+        assert!(page_text(&mut app, 100, 30).contains("1 file is too long and will fail"));
+        app.model.set_estimate(|e| {
+            e.files[1].temp_bytes = 0;
+            e.fits = false;
+        });
+        assert!(page_text(&mut app, 100, 30).contains("This does not fit on the disk."));
+        k(&mut app, "s");
+        assert!(!app.model.upsample.running, "started although it does not fit");
+        assert!(app.model.notice.as_deref().unwrap_or("").starts_with("Not enough disk space"));
+        // the refusal asks for new figures; with room the queue starts
+        app.tick(1);
+        k(&mut app, "s");
+        assert!(app.model.upsample.running);
     }
 
     #[test]
