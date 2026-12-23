@@ -8,6 +8,7 @@ Shell-independent. No UI types; every type is `serde` (JSON). Work runs on worke
 - `core.cancel(id)`, `cancel_all()`: queued jobs end at once; a running job stops at its next progress call and deletes its partial output.
 - `core.retry(id)` (failed/cancelled only), `core.remove(id)` (finished only), `core.jobs()`, `core.job(id)`, `core.results()`, `core.clear_results()`, `core.wait(id, timeout)` (tests).
 - `core.probe_iso(path) -> Result<DiscInfo, String>`: areas, tracks, titles, seconds of an SACD ISO.
+- `core.check_start(&[JobSpec]) -> StartCheck{need_bytes, free_bytes, seconds, enough, text}`: disk space (an upper bound) and time for conversions that are about to start; `text` says it in words. `seconds` is known once a conversion with the same rate, format and bits has finished in this session. Other job kinds are not checked. Each conversion checks the disk again when its turn comes and fails with a sentence when it is too full.
 - `core.ps3_status(host, port)`, `core.probe_ps3(host, port)`: whether the PS3 answers, and its disc (table of contents only). `host` is a plain name or IP address (`check_ps3_address`); a URL, a path or `host:port` is refused before any network use. The protocol has no authentication and no encryption; the app opens no listening port.
 - `core.measure_status()`: reports "coming in a later beta" for now.
 - `default_output_dir()`: `~/Music/DSD Toolbox`.

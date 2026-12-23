@@ -127,6 +127,7 @@ For these only licence, use, releases and OSV were checked, plus the open issue 
 | clap 4.6.10 | MIT or Apache-2.0 | 1.5 G | Nov 2026 | command line |
 | http 1.6.0 | MIT or Apache-2.0 | 1.5 G | Dec 2026 | checking addresses before a request |
 | dirs 7.0.0 | MIT or Apache-2.0 | 479 M | Sep 2026 | user folders |
+| fs4 1.1.1 | MIT or Apache-2.0 | 93.5 M | Dec 2026 | free disk space before a conversion |
 | unicode-normalization 0.1.26, unicode-segmentation 1.14.0 | MIT or Apache-2.0 (the first also Unicode-3.0) | 791 M, 806 M | Oct and Dec 2026 | file names |
 | unicode-general-category 1.1.0 | Apache-2.0 | 99.7 M | Sep 2025 | file names |
 | md5 0.8.1 | Apache-2.0 or MIT | 220 M | Jul 2026 | MusicBrainz's digest login, which requires MD5 |
