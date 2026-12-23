@@ -37,7 +37,7 @@ for s in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do files="$files
 files="$files share/icons/hicolor/scalable/apps/io.github.dsd_toolbox.dsdbox.svg"
 files="$files share/man/man1/dsdbox.1 share/bash-completion/completions/dsdbox share/zsh/site-functions/_dsdbox"
 files="$files share/fish/vendor_completions.d/dsdbox.fish share/dsdbox/completions/_dsdbox.ps1"
-for c in copy upsample convert measure info settings; do files="$files share/man/man1/dsdbox-$c.1"; done
+for c in copy upsample convert measure info isrc-submit settings; do files="$files share/man/man1/dsdbox-$c.1"; done
 
 if [ "$action" = uninstall ]; then
     for f in $files; do $sudo rm -f "$prefix/$f"; done

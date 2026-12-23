@@ -2,6 +2,7 @@
 
 use super::args::{ConvertArgs, MeasureArgs, UpsampleArgs};
 use dsdbox_core::{AnalyseSpec, ConvertSpec, Core, DsdContainer, Event, Existing, JobResult, JobSpec, Outcome, PcmFormat, UpsampleSpec};
+use dsdbox_sacd::text::for_terminal;
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::PathBuf;
@@ -123,7 +124,7 @@ fn run_jobs(specs: Vec<JobSpec>, json: bool) -> i32 {
                 let p = j.pct as i64;
                 if last != (j.id, p) {
                     last = (j.id, p);
-                    eprint!("\r{}: {p:3}%", j.name);
+                    eprint!("\r{}: {p:3}%", for_terminal(&j.name));
                     let _ = std::io::stderr().flush();
                 }
             }
@@ -139,6 +140,11 @@ fn run_jobs(specs: Vec<JobSpec>, json: bool) -> i32 {
     rc
 }
 
+/// Text that may have several lines, each safe for the terminal: file names in it can hold escape sequences.
+fn lines(s: &str) -> String {
+    s.lines().map(for_terminal).collect::<Vec<_>>().join("\n")
+}
+
 fn report(r: &JobResult, json: bool) -> i32 {
     if json {
         println!("{}", serde_json::to_string(r).unwrap_or_default());
@@ -148,21 +154,21 @@ fn report(r: &JobResult, json: bool) -> i32 {
             if !json {
                 match (&r.data, r.output.is_empty()) {
                     (Some(d), _) => println!("{}", serde_json::to_string_pretty(d).unwrap_or_default()),
-                    (None, false) => println!("{}", r.output),
-                    (None, true) => println!("{}: done", r.name),
+                    (None, false) => println!("{}", for_terminal(&r.output)),
+                    (None, true) => println!("{}: done", for_terminal(&r.name)),
                 }
                 if !r.detail.is_empty() {
-                    eprintln!("{}", r.detail);
+                    eprintln!("{}", lines(&r.detail));
                 }
             }
             0
         }
         Outcome::Failed(e) => {
-            eprintln!("{}: {e}", r.name);
+            eprintln!("{}: {}", for_terminal(&r.name), lines(e));
             1
         }
         Outcome::Cancelled => {
-            eprintln!("{}: cancelled", r.name);
+            eprintln!("{}: cancelled", for_terminal(&r.name));
             130
         }
     }

@@ -174,7 +174,7 @@ fn bits24() -> u32 {
 }
 
 /// DSD to PCM. `dsd2pcm` produces 24-bit samples; 16-bit output is requantized with TPDF
-/// dither (a fixed seed, so the output is reproducible). FLAC is written with `flac-codec`,
+/// dither (a fixed seed, so the output is reproducible). FLAC is written with libFLAC,
 /// WAV with `dsd2pcm`, AIFF by the core.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ConvertSpec {
@@ -222,12 +222,14 @@ impl DsdContainer {
     }
 }
 
-/// Which area of an SACD to copy.
+/// Which area of an SACD to copy. A listing ([`AreaInfo`]) only ever names one of the first two.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AreaChoice {
     Stereo,
     Multichannel,
+    /// Every area the disc has, each in its own album folder.
+    Both,
 }
 
 /// Extract tracks of an SACD ISO to DSF or DFF (the `dsdbox-sacd` crate).

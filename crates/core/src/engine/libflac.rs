@@ -61,9 +61,22 @@ fn cstr(s: &str) -> Result<CString, String> {
     CString::new(s).map_err(|_| "text contains a NUL byte".to_string())
 }
 
+/// The Vorbis comment values for one tag text from the input file. A NUL separates several values of one tag (ID3v2.4
+/// stores several artists that way): each becomes a comment of its own. U+FFFE and U+FFFF, which libFLAC refuses, become
+/// U+FFFD; a byte order mark at the start of a value (each UTF-16 value may carry one) is dropped, and so are empty values.
+fn comment_values(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split('\0')
+        .map(|v| {
+            v.trim_start_matches('\u{FEFF}')
+                .trim()
+                .replace(['\u{FFFE}', '\u{FFFF}'], "\u{FFFD}")
+        })
+        .filter(|v| !v.is_empty())
+}
+
 impl Encoder {
     /// Creates the encoder writing to `file` (opened for reading and writing, since the encoder
-    /// rewrites the stream header at the end).
+    /// rewrites the stream header at the end). A comment or cover that FLAC cannot hold is left out.
     pub fn new(file: File, p: &Params, comments: &[(&str, &str)], cover: Option<Picture>) -> Result<Self, String> {
         // SAFETY: plain constructor; null means out of memory.
         let raw = unsafe { sys::FLAC__stream_encoder_new() };
@@ -141,23 +154,39 @@ impl Encoder {
                 return Err("out of memory".into());
             }
             let obj = Metadata(obj);
+            let mut stored = false;
             for (k, v) in comments {
-                let (k, v) = (cstr(k)?, cstr(v)?);
-                // SAFETY: entry is filled by libFLAC (malloc); with copy=true append duplicates it, so we free ours.
-                unsafe {
-                    let mut entry: sys::FLAC__StreamMetadata_VorbisComment_Entry = std::mem::zeroed();
-                    if sys::FLAC__metadata_object_vorbiscomment_entry_from_name_value_pair(&mut entry, k.as_ptr(), v.as_ptr()) == 0 {
-                        return Err("libFLAC rejected a tag".into());
+                let k = cstr(k)?;
+                for v in comment_values(v) {
+                    let v = cstr(&v)?;
+                    // SAFETY: v is a NUL-terminated string of v.as_bytes().len() bytes, valid for the call.
+                    let legal =
+                        unsafe { sys::FLAC__format_vorbiscomment_entry_value_is_legal(v.as_ptr().cast(), v.as_bytes().len() as u32) };
+                    if legal == 0 {
+                        continue; // a tag is never a reason to fail a conversion
                     }
-                    let ok = sys::FLAC__metadata_object_vorbiscomment_append_comment(obj.0, entry, 1);
-                    libc::free(entry.entry.cast::<c_void>());
-                    if ok == 0 {
-                        return Err("libFLAC could not store a tag".into());
+                    // SAFETY: entry is filled by libFLAC (malloc); with copy=true append duplicates it, so we free ours.
+                    unsafe {
+                        let mut entry: sys::FLAC__StreamMetadata_VorbisComment_Entry = std::mem::zeroed();
+                        // The names are our own and the value was checked, so only the allocation can fail here.
+                        if sys::FLAC__metadata_object_vorbiscomment_entry_from_name_value_pair(&mut entry, k.as_ptr(), v.as_ptr()) == 0 {
+                            return Err("out of memory".into());
+                        }
+                        let ok = sys::FLAC__metadata_object_vorbiscomment_append_comment(obj.0, entry, 1);
+                        libc::free(entry.entry.cast::<c_void>());
+                        if ok == 0 {
+                            return Err("libFLAC could not store a tag".into());
+                        }
                     }
+                    stored = true;
                 }
             }
-            self.metadata.push(obj);
+            if stored {
+                self.metadata.push(obj);
+            }
         }
+        // A MIME type outside printable ASCII is not allowed in a PICTURE block: leave the picture out, keep the audio.
+        let cover = cover.filter(|p| p.mime.bytes().all(|b| (0x20..=0x7E).contains(&b)));
         if let Some(pic) = cover {
             let mime = cstr(pic.mime)?;
             let len = u32::try_from(pic.data.len()).map_err(|_| "cover picture is too large".to_string())?;
@@ -177,10 +206,10 @@ impl Encoder {
                     return Err("libFLAC could not store the picture".into());
                 }
                 let mut why: *const c_char = std::ptr::null();
-                if sys::FLAC__metadata_object_picture_is_legal(obj.0, &mut why) == 0 {
-                    return Err("libFLAC rejected the picture".into());
+                // A picture libFLAC still refuses is left out (`obj` frees it); the audio is written.
+                if sys::FLAC__metadata_object_picture_is_legal(obj.0, &mut why) != 0 {
+                    self.metadata.push(obj);
                 }
-                self.metadata.push(obj);
             }
         }
         if !self.metadata.is_empty() {
@@ -339,5 +368,20 @@ unsafe extern "C" fn tell_cb(
             s.error = Some(e);
             sys::FLAC__STREAM_ENCODER_TELL_STATUS_ERROR
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::comment_values;
+
+    #[test]
+    fn a_tag_text_becomes_values_libflac_accepts() {
+        let v = |t: &str| comment_values(t).collect::<Vec<_>>();
+        assert_eq!(v("A"), ["A"]);
+        assert_eq!(v("A\0B"), ["A", "B"]);
+        assert_eq!(v("A\0\u{FEFF}B\0\0"), ["A", "B"]);
+        assert_eq!(v("x\u{FFFF}y\u{FFFE}"), ["x\u{FFFD}y\u{FFFD}"]);
+        assert!(v("\0 \0").is_empty());
     }
 }

@@ -41,6 +41,8 @@ pub enum Cmd {
     Measure(MeasureArgs),
     /// Print the contents of SACD ISO images, or of a disc in a PS3
     Info(InfoArgs),
+    /// Submit a disc's ISRCs to MusicBrainz (the recordings of the matching release)
+    IsrcSubmit(IsrcArgs),
     /// Show where the settings file is, show it, or reset it
     Settings(SettingsArgs),
     /// Serve an ISO like a PS3 running SACD Ripper (for testing network clients)
@@ -141,6 +143,28 @@ pub struct InfoArgs {
     /// SACD ISO images, or ps3://HOST[:PORT] (also HOST:PORT) for a disc in a PS3
     #[arg(required = true, value_name = "ISO|ps3://HOST")]
     pub images: Vec<String>,
+}
+
+#[derive(Args)]
+pub struct IsrcArgs {
+    /// MusicBrainz user name (asked for on standard input when absent)
+    #[arg(short = 'u', long)]
+    pub user: Option<String>,
+    /// Show the release, the ISRCs and the request that would be sent; send nothing. The
+    /// lookup of the release is still made (read only), and no password is asked for.
+    #[arg(short = 'n', long)]
+    pub dry_run: bool,
+    /// Use this MusicBrainz release (an id) instead of searching
+    #[arg(long)]
+    pub mb_release: Option<String>,
+    /// Search MusicBrainz by title and artist when the barcode and catalogue number find nothing
+    #[arg(long)]
+    pub mb_text_search: bool,
+    /// Developer: answer MusicBrainz requests from the recordings in this folder
+    #[arg(long, hide = true)]
+    pub mb_replay: Option<PathBuf>,
+    /// The SACD ISO image
+    pub image: String,
 }
 
 #[derive(Args)]

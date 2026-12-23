@@ -1,11 +1,12 @@
-//! `dsdbox copy`, `dsdbox info` and the hidden `dsdbox ps3sim`: the user-facing commands of the former
+//! `dsdbox copy`, `dsdbox info`, `dsdbox isrc-submit` and the hidden `dsdbox ps3sim`: the user-facing commands of the former
 //! `dsdbox-sacd` command line, on the sacd library.
 
-use super::args::{CopyArgs, InfoArgs, Ps3simArgs};
+use super::args::{CopyArgs, InfoArgs, IsrcArgs, Ps3simArgs};
 use dsdbox_sacd::event::Event;
 use dsdbox_sacd::text::for_terminal;
 use dsdbox_sacd::{copy, from_spec, read_info, Areas, CancelToken, Container, DiscSource, Error, Options, Want};
 use std::io::Write;
+use std::path::PathBuf;
 
 /// A PS3 can be written `ps3://HOST[:PORT]` (port 2002 by default) as well as `HOST:PORT`.
 pub fn normalise_spec(spec: &str) -> String {
@@ -51,7 +52,7 @@ pub fn info(a: InfoArgs) -> i32 {
                 }
             }
             Err(e) => {
-                eprintln!("{spec}: {e}");
+                eprintln!("{}: {}", for_terminal(spec), for_terminal(&e.to_string()));
                 rc = 1;
             }
         }
@@ -359,5 +360,130 @@ pub fn ps3sim(a: Ps3simArgs) -> i32 {
     );
     loop {
         std::thread::sleep(std::time::Duration::from_secs(3600));
+    }
+}
+
+/// One line from standard input. On a terminal the prompt goes to standard error first, and for a
+/// password the echo is switched off (Unix `stty`) and restored afterwards.
+fn read_line(prompt: &str, secret: bool) -> Option<String> {
+    use std::io::{BufRead, IsTerminal};
+    let tty = std::io::stdin().is_terminal();
+    if tty {
+        eprint!("{prompt}");
+        let _ = std::io::stderr().flush();
+    }
+    let hide = tty && secret && cfg!(unix);
+    let stty = |arg: &str| {
+        let _ = std::process::Command::new("stty")
+            .arg(arg)
+            .stdin(std::process::Stdio::inherit())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    };
+    if hide {
+        stty("-echo");
+    }
+    let mut line = String::new();
+    let n = std::io::stdin().lock().read_line(&mut line).ok();
+    if hide {
+        stty("echo");
+        eprintln!();
+    }
+    (n? > 0).then(|| line.trim_end_matches(['\r', '\n']).to_string())
+}
+
+pub fn isrc_submit(a: &IsrcArgs) -> i32 {
+    use dsdbox_sacd::isrc;
+    use dsdbox_sacd::musicbrainz::{self as mb, Client, Credentials, Fetch, Live};
+    let fail = |m: &str| {
+        eprintln!("dsdbox isrc-submit: {}", for_terminal(m));
+        1
+    };
+    let disc = match dsdbox_sacd::source::IsoSource(PathBuf::from(&a.image))
+        .open(
+            Want::Toc,
+            &mut dsdbox_sacd::source::Ctx {
+                cancel: &CancelToken::new(),
+                events: &mut |_| {},
+                workdir: &std::env::temp_dir(),
+            },
+        )
+        .and_then(|o| dsdbox_sacd::source::open_disc(&o.image))
+    {
+        Ok(d) => d,
+        Err(e) => return fail(&format!("{}: {e}", a.image)),
+    };
+    let toc = disc.toc();
+    let view = mb::disc_view(toc);
+    let Some(area) = view.stereo.clone() else {
+        return fail("the disc has no stereo area");
+    };
+    let replay;
+    let live;
+    let fetch: &dyn Fetch = match &a.mb_replay {
+        Some(dir) => match mb::Replay::from_dir(dir) {
+            Ok(r) => {
+                replay = r;
+                &replay
+            }
+            Err(e) => return fail(&format!("--mb-replay {}: {e}", dir.display())),
+        },
+        None => {
+            live = Live::new();
+            &live
+        }
+    };
+    let client = Client::new(fetch);
+    let found = match client.find_release(&view, &area, a.mb_release.as_deref(), a.mb_text_search, 3.0) {
+        Ok(Some(m)) => m,
+        Ok(None) => return fail("no confident MusicBrainz match for this disc; give the release with --mb-release"),
+        Err(e) => return fail(&format!("MusicBrainz lookup failed: {e}")),
+    };
+    let plan = match isrc::plan(&found, &area) {
+        Ok(p) => p,
+        Err(e) => return fail(&e.to_string()),
+    };
+    println!(
+        "release https://musicbrainz.org/release/{} ({}, matched by {})",
+        plan.release,
+        for_terminal(found.release.title.as_deref().unwrap_or("?")),
+        found.method
+    );
+    for s in &plan.submissions {
+        println!("  track {:2}  {}  recording {}", s.track, s.isrc, s.recording);
+    }
+    for s in &plan.skipped {
+        println!("  skipped: {}", for_terminal(s));
+    }
+    println!(
+        "{} to submit, {} already on MusicBrainz, {} skipped",
+        plan.submissions.len(),
+        plan.already,
+        plan.skipped.len()
+    );
+    if a.dry_run {
+        println!("dry run: would POST to {}", client.submit_url());
+        for b in isrc::bodies(&plan.submissions) {
+            println!("{b}");
+        }
+        return 0;
+    }
+    if plan.submissions.is_empty() {
+        return 0;
+    }
+    let Some(user) = a.user.clone().or_else(|| read_line("MusicBrainz user name: ", false)) else {
+        return fail("no user name (use --user, or give it on standard input)");
+    };
+    let Some(password) = read_line("MusicBrainz password: ", true).filter(|p| !p.is_empty()) else {
+        return fail("no password on standard input");
+    };
+    let auth = Credentials { user, password };
+    match isrc::submit(&client, &plan, &auth) {
+        Ok(n) => {
+            println!("submitted {} ISRC(s) in {n} request(s)", plan.submissions.len());
+            0
+        }
+        Err(e) => fail(&format!("submission failed: {e}")),
     }
 }

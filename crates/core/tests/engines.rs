@@ -200,10 +200,13 @@ fn measure_says_later_beta() {
 }
 
 fn simulator(rate: f64) -> dsdbox_sacd::ps3::sim::Simulator {
+    simulator_of(testdata("full-text.iso"), rate)
+}
+
+fn simulator_of(iso: PathBuf, rate: f64) -> dsdbox_sacd::ps3::sim::Simulator {
     use dsdbox_sacd::ps3::sim::{SimOptions, Simulator};
     use dsdbox_sacd::source::{open_disc, Ctx, IsoSource};
     use dsdbox_sacd::{CancelToken, DiscSource, Want};
-    let iso = testdata("full-text.iso");
     let opened = IsoSource(iso.clone())
         .open(
             Want::Toc,
@@ -261,6 +264,133 @@ fn ps3_probe_and_copy_through_the_simulator() {
         .collect();
     assert!(left.is_empty(), "{left:?}");
     sim.stop();
+}
+
+/// The test disc with a multichannel area added: a second area TOC after the end of the image, listed in
+/// the three copies of the master TOC. It points at the stereo area's audio, marked as DSD with two
+/// channels, so both areas can be read.
+fn two_area_iso(dir: &Path) -> PathBuf {
+    const S: usize = 2048;
+    let mut b = std::fs::read(testdata("full-text.iso")).unwrap();
+    let u32be = |b: &[u8], o: usize| u32::from_be_bytes(b[o..o + 4].try_into().unwrap()) as usize;
+    let master = 510 * S;
+    assert_eq!(&b[master..master + 8], b"SACDMTOC");
+    let (toc, size) = (u32be(&b, master + 64), u16::from_be_bytes([b[master + 84], b[master + 85]]));
+    let mut area = b[toc * S..(toc + size as usize) * S].to_vec();
+    assert_eq!(&area[..8], b"TWOCHTOC");
+    area[..8].copy_from_slice(b"MULCHTOC");
+    let first = (b.len() / S) as u32;
+    for m in [510, 520, 530] {
+        let o = m * S;
+        b[o + 72..o + 76].copy_from_slice(&first.to_be_bytes());
+        b[o + 76..o + 80].copy_from_slice(&(first + u32::from(size)).to_be_bytes());
+        b[o + 86..o + 88].copy_from_slice(&size.to_be_bytes());
+    }
+    b.extend_from_slice(&area);
+    b.extend_from_slice(&area);
+    let p = dir.join("two-areas.iso");
+    std::fs::write(&p, b).unwrap();
+    p
+}
+
+#[test]
+fn both_areas_are_copied_from_an_iso_and_from_a_ps3() {
+    let src = tempfile::tempdir().unwrap();
+    let iso = two_area_iso(src.path());
+    let (core, _rx) = Core::new();
+    let info = core.probe_iso(&iso).unwrap();
+    let areas: Vec<_> = info.areas.iter().map(|a| (a.area, a.tracks.len())).collect();
+    assert_eq!(areas, [(AreaChoice::Stereo, 3), (AreaChoice::Multichannel, 3)]);
+
+    let mut sim = simulator_of(iso.clone(), 0.0);
+    let (host, port) = (sim.address.ip().to_string(), sim.address.port());
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let from_iso = JobSpec::DiscIso(IsoSpec {
+        existing: Default::default(),
+        iso,
+        out_dir: a.path().into(),
+        area: Some(AreaChoice::Both),
+        tracks: vec![],
+        lookup: false,
+        container: DsdContainer::Dsf,
+    });
+    let from_ps3 = JobSpec::DiscPs3(Ps3Spec {
+        existing: Default::default(),
+        host,
+        port,
+        out_dir: b.path().into(),
+        container: DsdContainer::Dsf,
+        area: Some(AreaChoice::Both),
+        tracks: vec![],
+        lookup: false,
+    });
+    let mut trees = Vec::new();
+    for (spec, dir) in [(from_iso, a.path()), (from_ps3, b.path())] {
+        assert_eq!(core.check_existing(std::slice::from_ref(&spec)).unwrap().total, 6);
+        let id = core.submit(spec);
+        let j = core.wait(id, T).unwrap();
+        assert_eq!(j.state, JobState::Done, "{}", j.message);
+        let r = core.results().pop().unwrap();
+        assert_eq!(r.outputs.len(), 6);
+        // each area has its own album folder, and "Open folder" shows the one that holds both
+        let mut albums: Vec<_> = r.outputs.iter().map(|o| Path::new(o).parent().unwrap().to_path_buf()).collect();
+        albums.dedup();
+        assert_eq!(albums.len(), 2, "{albums:?}");
+        assert!(albums.iter().all(|d| d.parent() == Some(Path::new(&r.out_dir))), "{}", r.out_dir);
+        let mut files: Vec<_> = walk(dir)
+            .into_iter()
+            .map(|p| (p.strip_prefix(dir).unwrap().to_path_buf(), std::fs::read(&p).unwrap()))
+            .collect();
+        files.sort();
+        assert_eq!(files.len(), 6);
+        trees.push(files);
+    }
+    assert!(trees[0] == trees[1], "the PS3 copy differs from the ISO copy");
+    sim.stop();
+}
+
+#[test]
+fn both_areas_of_a_stereo_disc_is_the_stereo_area() {
+    let (core, _rx) = Core::new();
+    let dir = tempfile::tempdir().unwrap();
+    let id = core.submit(JobSpec::DiscIso(IsoSpec {
+        existing: Default::default(),
+        iso: testdata("full-text.iso"),
+        out_dir: dir.path().into(),
+        area: Some(AreaChoice::Both),
+        tracks: vec![],
+        lookup: false,
+        container: DsdContainer::Dsf,
+    }));
+    assert_eq!(core.wait(id, T).unwrap().state, JobState::Done);
+    assert_eq!(core.results()[0].outputs.len(), 3);
+}
+
+#[test]
+fn a_ps3_address_that_is_not_a_plain_host_is_refused_everywhere() {
+    let (core, _rx) = Core::new();
+    let dir = tempfile::tempdir().unwrap();
+    for host in ["http://127.0.0.1", "127.0.0.1:2002", "127.0.0.1/disc", "/dev/sr0", ""] {
+        let st = core.ps3_status(host, 2002);
+        assert!(!st.reachable && st.message.contains("PS3 address"), "{host}: {}", st.message);
+        assert!(core.probe_ps3(host, 2002).unwrap_err().contains("PS3 address"), "{host}");
+        let spec = JobSpec::DiscPs3(Ps3Spec {
+            existing: Default::default(),
+            host: host.into(),
+            port: 2002,
+            out_dir: dir.path().join("out"),
+            container: DsdContainer::Dsf,
+            area: None,
+            tracks: vec![],
+            lookup: false,
+        });
+        assert!(core.check_existing(std::slice::from_ref(&spec)).is_err(), "{host}");
+        let id = core.submit(spec);
+        let j = core.wait(id, T).unwrap();
+        assert_eq!(j.state, JobState::Failed, "{host}");
+        assert!(j.message.contains("PS3 address"), "{}", j.message);
+    }
+    assert!(!dir.path().join("out").exists());
 }
 
 #[test]
@@ -579,39 +709,53 @@ fn tagged_dsf(dir: &Path) -> PathBuf {
 const FAKE_JPEG: &[u8] = b"\xFF\xD8\xFF\xE0fake-cover-bytes\xFF\xD9";
 
 fn tagged_dsf_with(dir: &Path, cover: bool) -> PathBuf {
+    let mut frames = vec![
+        text_frame(b"TIT2", "Test Title"),
+        text_frame(b"TPE1", "Test Artist"),
+        text_frame(b"TALB", "Test Album"),
+    ];
+    if cover {
+        frames.push(cover_frame(b"image/jpeg"));
+    }
+    dsf_with_frames(dir, 3, &frames)
+}
+
+/// An ID3 text frame: its id, and its body in UTF-8 (encoding 3).
+fn text_frame(id: &[u8; 4], t: &str) -> ([u8; 4], Vec<u8>) {
+    (*id, [&[3u8], t.as_bytes()].concat())
+}
+
+fn cover_frame(mime: &[u8]) -> ([u8; 4], Vec<u8>) {
+    (*b"APIC", [&[0u8], mime, b"\0\x03front\0", FAKE_JPEG].concat())
+}
+
+/// A copy of a test DSF with an ID3v2.`version` tag (3 or 4) of these frames.
+fn dsf_with_frames(dir: &Path, version: u8, frames: &[([u8; 4], Vec<u8>)]) -> PathBuf {
     let mut b = std::fs::read(testdata("test-stereo-dsd64-440hz.dsf")).unwrap();
     assert_eq!(u64::from_le_bytes(b[20..28].try_into().unwrap()), 0, "test file has no tag yet");
-    let frame = |id: &[u8; 4], t: &str| {
-        let mut f = id.to_vec();
-        f.extend_from_slice(&(t.len() as u32 + 1).to_be_bytes());
-        f.extend_from_slice(&[0, 0, 3]);
-        f.extend_from_slice(t.as_bytes());
-        f
+    let syncsafe = |n: usize| {
+        [
+            (n >> 21) as u8 & 0x7f,
+            (n >> 14) as u8 & 0x7f,
+            (n >> 7) as u8 & 0x7f,
+            n as u8 & 0x7f,
+        ]
     };
-    let mut body = frame(b"TIT2", "Test Title");
-    body.extend(frame(b"TPE1", "Test Artist"));
-    body.extend(frame(b"TALB", "Test Album"));
-    if cover {
-        let mut d = vec![0u8];
-        d.extend_from_slice(b"image/jpeg\0\x03front\0");
-        d.extend_from_slice(FAKE_JPEG);
-        let mut f = b"APIC".to_vec();
-        f.extend_from_slice(&(d.len() as u32).to_be_bytes());
-        f.extend_from_slice(&[0, 0]);
-        f.extend(d);
-        body.extend(f);
+    let mut body = Vec::new();
+    for (id, data) in frames {
+        body.extend_from_slice(id);
+        body.extend(if version == 4 {
+            syncsafe(data.len())
+        } else {
+            (data.len() as u32).to_be_bytes()
+        });
+        body.extend_from_slice(&[0, 0]);
+        body.extend_from_slice(data);
     }
-    let n = body.len();
-    let mut tag = b"ID3\x03\x00\x00".to_vec();
-    tag.extend_from_slice(&[
-        (n >> 21) as u8 & 0x7f,
-        (n >> 14) as u8 & 0x7f,
-        (n >> 7) as u8 & 0x7f,
-        n as u8 & 0x7f,
-    ]);
-    tag.extend(body);
     let ptr = b.len() as u64;
-    b.extend(tag);
+    b.extend_from_slice(&[b'I', b'D', b'3', version, 0, 0]);
+    b.extend(syncsafe(body.len()));
+    b.extend(body);
     b[20..28].copy_from_slice(&ptr.to_le_bytes());
     let total = b.len() as u64;
     b[12..20].copy_from_slice(&total.to_le_bytes());
@@ -762,6 +906,65 @@ fn flac_carries_tags_and_cover() {
     assert_eq!(pics[0].2, FAKE_JPEG);
     // audio is still intact
     assert!(r.samples().count() > 1000);
+}
+
+/// Tags and covers that libFLAC refuses must not fail the conversion: what it cannot hold is changed or left out, the
+/// audio and the other tags are written. To FLAC and to Ogg FLAC.
+#[test]
+fn tags_that_flac_cannot_hold_do_not_fail_the_conversion() {
+    let album = || text_frame(b"TALB", "Test Album");
+    let cases = [
+        // ID3v2.4 separates several artists with a NUL: one comment each
+        (
+            "two artists",
+            vec![text_frame(b"TPE1", "First\0Second"), album()],
+            vec!["ARTIST=First", "ARTIST=Second"],
+            None,
+        ),
+        (
+            "U+FFFF in the title",
+            vec![text_frame(b"TIT2", "Ti\u{FFFF}tle"), album()],
+            vec!["TITLE=Ti\u{FFFD}tle"],
+            None,
+        ),
+        (
+            "a cover type that is not ASCII",
+            vec![text_frame(b"TIT2", "Test Title"), album(), cover_frame(b"image/jp\xE9g")],
+            vec!["TITLE=Test Title"],
+            Some(FAKE_JPEG),
+        ),
+    ];
+    for (what, frames, comments, left_out) in cases {
+        for format in [PcmFormat::Flac, PcmFormat::OggFlac] {
+            let dir = tempfile::tempdir().unwrap();
+            let (core, _rx) = Core::new();
+            let id = core.submit(JobSpec::Convert(ConvertSpec {
+                existing: Default::default(),
+                input: dsf_with_frames(dir.path(), 4, &frames),
+                out_dir: dir.path().join("o"),
+                rate_hz: 88_200,
+                format,
+                bits: 24,
+            }));
+            let j = core.wait(id, T).unwrap();
+            assert_eq!(j.state, JobState::Done, "{what}, {format:?}: {}", j.message);
+            let out = core.results().last().unwrap().output.clone();
+            let b = std::fs::read(&out).unwrap();
+            let has = |x: &[u8]| b.windows(x.len()).any(|w| w == x);
+            // the length before each comment proves that it is a comment of its own
+            for c in comments.iter().chain(&["ALBUM=Test Album"]) {
+                let entry = [&(c.len() as u32).to_le_bytes(), c.as_bytes()].concat();
+                assert!(has(&entry), "{what}, {format:?}: no comment {c}");
+            }
+            if let Some(image) = left_out {
+                assert!(!has(image), "{what}, {format:?}: the picture is in the file");
+            }
+            match std::process::Command::new("flac").args(["-t", "-s"]).arg(&out).output() {
+                Ok(t) => assert!(t.status.success(), "{what}, {format:?}: {}", String::from_utf8_lossy(&t.stderr)),
+                Err(_) => assert!(std::env::var("DSDTB_REQUIRE_FLAC").map_or(true, |v| v != "1"), "flac is required"),
+            }
+        }
+    }
 }
 
 #[test]

@@ -1,0 +1,20 @@
+#!/bin/bash
+# `windres` for the zig cross build, put on the PATH by the cross-check job only. libFLAC's cmake build compiles a version
+# resource for Windows and calls `windres -O coff DEFINES INCLUDES FLAGS SOURCE OBJECT`; the image has zig, whose
+# resource compiler takes the options of rc.exe instead. This script translates the one form into the other.
+set -euo pipefail
+(( $# >= 2 )) || { echo "windres (zig): SOURCE and OBJECT expected" >&2; exit 2; }
+in=${*: -2:1} out=${*: -1}
+opts=()
+while (( $# > 2 )); do
+    case $1 in
+        -O) [[ $2 == coff ]] || { echo "windres (zig): output format $2 is not supported" >&2; exit 2; }; shift ;;
+        -D|-I|-isystem) if [[ $1 == -D ]]; then opts+=(/d "$2"); else opts+=(/i "$2"); fi; shift ;;
+        -D*) opts+=(/d "${1#-D}") ;;
+        -I*) opts+=(/i "${1#-I}") ;;
+        *) echo "windres (zig): option $1 is not supported" >&2; exit 2 ;;
+    esac
+    shift
+done
+if command -v zig > /dev/null; then zig=(zig); else zig=(python3 -m ziglang); fi
+exec "${zig[@]}" rc /:output-format coff /:target x86_64 "${opts[@]}" -- "$in" "$out"

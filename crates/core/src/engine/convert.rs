@@ -1,6 +1,6 @@
 //! DSD to PCM with the `dsd2pcm` crate (DSF or DFF, DSD64, to 24-bit PCM), then, when the
 //! output is not 24-bit WAV, a second pass that requantizes (16-bit: TPDF dither) and writes
-//! FLAC (`flac-codec`, streaming, with Vorbis comments and the cover), AIFF or 16-bit WAV. The intermediate 24-bit WAV is a temporary file next to
+//! FLAC (libFLAC, streaming, with Vorbis comments and the cover), AIFF or 16-bit WAV. The intermediate 24-bit WAV is a temporary file next to
 //! the output, removed on every path.
 
 use super::flac::Container;
@@ -249,8 +249,8 @@ fn write_wav(rd: &mut WavReader<BufReader<File>>, part: &Path, bits: u32, ctx: &
     w.into_inner().flush().map_err(EngineError::failed)
 }
 
-// DEDUP: AIFF is read by dsd_measure::aiff::read_aiff; the writer here belongs beside it in a shared audio-file
-// crate (also WAV via dsd2pcm::wav and FLAC/ALAC output, which dsd-measure's encodefile will need too).
+// AIFF is read with symphonia (Upsample) and, inside dsd-measure only, by its own reader; this is the only AIFF
+// writer. It belongs in a shared audio-file crate (also WAV via dsd2pcm::wav and FLAC/ALAC output, which dsd-measure's encodefile will need too).
 /// 80-bit IEEE extended, as AIFF stores the sample rate.
 fn extended(rate: u32) -> [u8; 10] {
     let e = 31 - rate.leading_zeros();

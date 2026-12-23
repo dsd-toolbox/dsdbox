@@ -11,6 +11,9 @@
 # served (default: the project's GitHub Pages). APT_KEY_FPR, when set, is the full fingerprint
 # the signing key must have (the one in the guide); another key fails the build. Needs
 # apt-ftparchive (package apt-utils) and gpg.
+# The old pool is checked before it is signed again: its InRelease must be signed by KEYID, and every .deb must be the file
+# that the signed index names. Write access to the branch alone therefore gets nothing signed. A new signing key needs a
+# new, empty SITE. Test: packaging/test-apt-repo.sh.
 set -euo pipefail
 site=$1 debdir=$2 keyid=$3
 url=${APT_URL:-https://dsd-toolbox.github.io/dsdbox}
@@ -29,8 +32,33 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/in" "$work/repo"
 
-# Old pool first, then the new files; a file name present in both must be the same bytes.
-while IFS= read -r -d '' f; do cp -n "$f" "$work/in/"; done < <(find "$site/pool" -name '*.deb' -print0 2>/dev/null)
+# Old pool first (checked), then the new files; a file name present in both must be the same bytes.
+if [[ -d $site/pool && -n $(find "$site/pool" -name '*.deb' -print -quit) ]]; then
+    old=$site/dists/stable
+    [[ -f $old/InRelease ]] || fail "the pool has packages but no InRelease"
+    # A keyring with the signing key alone (its fingerprint is checked above), never the .asc of the branch. The text
+    # that counts is the one gpg writes out as signed.
+    mkdir -m 700 "$work/gpg"
+    gpg --batch --export "$keyid" | gpg --homedir "$work/gpg" --batch --quiet --import
+    gpg --homedir "$work/gpg" --batch --quiet --status-file "$work/status" --output "$work/Release" --decrypt "$old/InRelease" \
+        2>/dev/null || fail "the old InRelease is not signed by the signing key"
+    grep -q '^\[GNUPG:\] VALIDSIG ' "$work/status" || fail "the old InRelease is not signed by the signing key"
+    want=$(awk '/^[^ ]/ {s = ($1 == "SHA256:")} s && $3 == "main/binary-amd64/Packages" {print $1}' "$work/Release")
+    [[ $want =~ ^[0-9a-f]{64}$ ]] || fail "the old InRelease names no index"
+    cp "$old/main/binary-amd64/Packages" "$work/Packages"
+    [[ $(sha256sum < "$work/Packages") == "$want  -" ]] || fail "the old index is not the signed one"
+    # "SHA256 path" of every package in the signed index
+    awk '$1 == "Filename:" {f = $2} $1 == "SHA256:" {h = $2} /^$/ {if (f) print h, f; f = h = ""} END {if (f) print h, f}' \
+        "$work/Packages" > "$work/listed"
+    while IFS= read -r -d '' f; do
+        n=${f##*/}
+        [[ ! -e $work/in/$n ]] || fail "$n is in the pool twice"
+        cp "$f" "$work/in/$n"
+        h=$(sha256sum < "$work/in/$n")
+        grep -qxF -- "${h%% *} ${f#"$site/"}" "$work/listed" || fail "${f#"$site/"} is not the file the signed index names"
+    done < <(find "$site/pool" -name '*.deb' -print0)
+    [[ $(find "$work/in" -name '*.deb' | wc -l) -eq $(wc -l < "$work/listed") ]] || fail "a package of the signed index is missing from the pool"
+fi
 while IFS= read -r -d '' f; do
     if [[ -e $work/in/${f##*/} ]]; then
         cmp -s "$f" "$work/in/${f##*/}" || fail "${f##*/} is in the pool with other contents"

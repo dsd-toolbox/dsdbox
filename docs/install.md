@@ -32,9 +32,9 @@ Start the desktop app from the application menu (or with `dsdbox-gui`), the term
 ## Fedora and RHEL: the .rpm file
 
 ```sh
-curl -fsSLO https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/dsdbox-0.1.0~beta.1-1.fc45.x86_64.rpm
-curl -fsSLO https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/dsdbox-cli-0.1.0~beta.1-1.fc45.x86_64.rpm
-sudo dnf install ./dsdbox-0.1.0~beta.1-1.fc45.x86_64.rpm ./dsdbox-cli-0.1.0~beta.1-1.fc45.x86_64.rpm
+curl -fsSLO https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/dsdbox-0.1.0.beta.1-1.fc45.x86_64.rpm
+curl -fsSLO https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/dsdbox-cli-0.1.0.beta.1-1.fc45.x86_64.rpm
+sudo dnf install ./dsdbox-0.1.0.beta.1-1.fc45.x86_64.rpm ./dsdbox-cli-0.1.0.beta.1-1.fc45.x86_64.rpm
 ```
 
 ## Debian and Ubuntu: apt repository (updates through apt)
@@ -63,9 +63,9 @@ The repository has one suite, `stable`, and carries the betas: apt sorts 0.1.0~b
 ## Debian and Ubuntu: the .deb file
 
 ```sh
-curl -fsSLO https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/dsdbox_0.1.0~beta.1-1_amd64.deb
-curl -fsSLO https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/dsdbox-cli_0.1.0~beta.1-1_amd64.deb
-sudo apt install ./dsdbox_0.1.0~beta.1-1_amd64.deb ./dsdbox-cli_0.1.0~beta.1-1_amd64.deb
+curl -fsSLO https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/dsdbox_0.1.0.beta.1-1_amd64.deb
+curl -fsSLO https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/dsdbox-cli_0.1.0.beta.1-1_amd64.deb
+sudo apt install ./dsdbox_0.1.0.beta.1-1_amd64.deb ./dsdbox-cli_0.1.0.beta.1-1_amd64.deb
 ```
 
 ## Flatpak
@@ -126,6 +126,7 @@ scriptable command line:
 dsdbox copy disc.iso --area stereo --out ~/Music/dsdbox
 dsdbox copy ps3://192.0.2.20
 dsdbox info disc.iso --json
+dsdbox isrc-submit --dry-run disc.iso
 dsdbox convert track.dsf --to flac --bits 24
 dsdbox convert track.dsf --to oga --bits 24   # Ogg FLAC
 dsdbox upsample track.dsf --rate 256

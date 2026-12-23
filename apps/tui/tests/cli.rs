@@ -26,7 +26,7 @@ fn help_lists_the_subcommands() {
     let o = run(&mut dsdbox(&["--help"]));
     assert!(o.status.success());
     let t = text(&o.stdout);
-    for s in ["copy", "upsample", "convert", "measure", "info", "settings"] {
+    for s in ["copy", "upsample", "convert", "measure", "info", "isrc-submit", "settings"] {
         assert!(t.contains(s), "--help lacks {s}: {t}");
     }
     assert!(!t.contains("ps3sim"), "the developer command is hidden");
@@ -167,4 +167,31 @@ fn measure_prints_json_results() {
     let first = text(&o.stdout).lines().next().unwrap().to_string();
     let v: serde_json::Value = serde_json::from_str(&first).expect("JSON");
     assert_eq!(v["outcome"], "done");
+}
+
+#[test]
+fn isrc_submit_has_its_help() {
+    let o = run(&mut dsdbox(&["isrc-submit", "--help"]));
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let t = text(&o.stdout);
+    for s in ["--user", "--dry-run", "--mb-release", "--mb-text-search"] {
+        assert!(t.contains(s), "isrc-submit --help lacks {s}: {t}");
+    }
+    assert!(!t.contains("mb-replay"), "the developer option is hidden");
+}
+
+/// A file name can hold terminal escape sequences; they are shown, not sent.
+#[test]
+fn file_names_are_escaped_on_the_terminal() {
+    let name = "a\u{1b}]0;x\u{7}.dsf";
+    for cmd in ["convert", "upsample", "measure", "info"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = dsdbox(&[cmd, name]);
+        let o = run(c.current_dir(dir.path()).env("HOME", dir.path()));
+        assert_eq!(o.status.code(), Some(1), "{cmd}: {}", text(&o.stderr));
+        for out in [&o.stdout, &o.stderr] {
+            assert!(!out.contains(&0x1b) && !out.contains(&7), "{cmd}: {:?}", text(out));
+        }
+        assert!(text(&o.stderr).contains("a\\x1b]0;x\\x07.dsf"), "{cmd}: {}", text(&o.stderr));
+    }
 }
