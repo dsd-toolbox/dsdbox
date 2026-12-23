@@ -427,12 +427,17 @@ impl Core {
 
     /// Disk space and time for jobs that are about to be submitted, in words. Reads only the headers. Conversions
     /// are checked; other kinds of job are not, and give an empty text. Each conversion checks the disk again when
-    /// its turn comes, since the ones before it have used some.
+    /// its turn comes, since the ones before it have used some. A job that would skip its file (`Existing::Skip`)
+    /// needs nothing and cannot fail for its size: it is left out, and the text says how many there are.
     pub fn check_start(&self, specs: &[JobSpec]) -> StartCheck {
-        let mut needs = Vec::new();
+        let (mut needs, mut skipped) = (Vec::new(), 0);
         let (mut time, mut free) = (Some(0.0), None);
         for s in specs {
             let JobSpec::Convert(c) = s else { continue };
+            if c.existing == Existing::Skip && engine::convert::output_path(c).exists() {
+                skipped += 1;
+                continue;
+            }
             let need = engine::space::convert_need(c);
             if let Some(n) = &need {
                 let speed = lock(&self.inner.st).speed.get(&speed_key(c)).copied();
@@ -443,7 +448,9 @@ impl Core {
             }
             needs.push(need);
         }
-        engine::space::check_list(&needs, free, time)
+        let mut check = engine::space::check_list(&needs, free, time);
+        engine::space::add_skipped(&mut check.text, skipped);
+        check
     }
 
     /// Whether the PS3 backend is usable and whether `host:port` answers.

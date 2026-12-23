@@ -2,6 +2,8 @@
 //! applies the events that come back, and never blocks.
 
 use crate::engine::*;
+use crate::upsample::{self, Key, Settings};
+use dsdbox_core::{Estimate, FileEstimate};
 use std::path::Path;
 
 pub const PAGES: [Page; 5] = [Page::Disc, Page::Convert, Page::Upsample, Page::Measure, Page::Results];
@@ -29,7 +31,7 @@ impl Page {
         match self {
             Page::Disc => "Read a disc image, or a disc in a PS3 over the network.",
             Page::Convert => "Turn DSF and DFF files into PCM.",
-            Page::Upsample => "Raise DSD or PCM files to a higher DSD rate.",
+            Page::Upsample => "Raise DSD or PCM files to a higher DSD rate, or turn DSD64 into PCM.",
             Page::Results => "Jobs finished in this session.",
             Page::Measure => "Check what a converter does to your files.",
         }
@@ -68,6 +70,10 @@ pub struct Item {
     pub err: Option<String>,
     pub out: Option<String>,
     pub job: Option<JobId>,
+    /// The preset the file was started with; until then it is the page's.
+    pub preset: Option<String>,
+    /// Limited and clipped samples of a finished file, in words.
+    pub counts: Option<String>,
 }
 
 pub struct Queue {
@@ -108,10 +114,15 @@ impl Queue {
     }
     pub fn add(&mut self, path: &str) -> Result<(), String> {
         let lower = path.to_lowercase();
-        let pcm = self.kind == "Upsample" && (lower.ends_with(".wav") || lower.ends_with(".flac"));
-        if !(lower.ends_with(".dsf") || lower.ends_with(".dff") || pcm) {
+        let ext = Path::new(&lower).extension().and_then(|e| e.to_str()).unwrap_or("");
+        let known: &[&str] = if self.kind == "Upsample" {
+            &upsample::INPUTS
+        } else {
+            &["dsf", "dff"]
+        };
+        if !known.contains(&ext) {
             return Err(if self.kind == "Upsample" {
-                "only .dsf, .dff, .wav and .flac files"
+                "only DSF, DFF, WAV, FLAC, AIFF, M4A, MP3, AAC and OGG files"
             } else {
                 "only .dsf and .dff files"
             }
@@ -135,6 +146,8 @@ impl Queue {
             err: None,
             out: None,
             job: None,
+            preset: None,
+            counts: None,
         });
         Ok(())
     }
@@ -150,6 +163,7 @@ impl Queue {
                 f.pct = 0.0;
                 f.elapsed_ms = 0;
                 f.err = None;
+                f.preset = None;
             }
         }
     }
@@ -267,6 +281,26 @@ impl Disc {
     }
 }
 
+/// Everything the figures of the waiting Upsample files depend on.
+#[derive(Clone, PartialEq, Debug)]
+struct EstKey {
+    files: Vec<String>,
+    preset: usize,
+    set: Settings,
+    out_dir: String,
+    /// A finished job changes the free space and what the core knows about the speed.
+    results: usize,
+}
+
+/// The newest question about size and time, and its answer. One question at a time: a change meanwhile is asked
+/// about when the answer is there.
+#[derive(Default)]
+struct Est {
+    key: Option<EstKey>,
+    pending: bool,
+    value: Option<Estimate>,
+}
+
 pub struct Model {
     pub engine: Box<dyn Engine>,
     pub page: Page,
@@ -274,6 +308,8 @@ pub struct Model {
     pub results: Vec<DoneRecord>,
     pub convert: Queue,
     pub upsample: Queue,
+    pub upsample_set: Settings,
+    est: Est,
     pub measure: Measure,
     pub disc: Disc,
     pub notice: Option<String>,
@@ -291,7 +327,12 @@ impl Model {
             out_dir,
             results: vec![],
             convert: Queue::new("Conversion", engine.convert_presets()),
-            upsample: Queue::new("Upsample", engine.upsample_presets()),
+            upsample: Queue {
+                preset: upsample::DEFAULT_PRESET,
+                ..Queue::new("Upsample", upsample::PRESETS.iter().map(|p| p.0.to_string()).collect())
+            },
+            upsample_set: Settings::default(),
+            est: Est::default(),
             measure: Measure {
                 profile: 0,
                 converter: 0,
@@ -348,6 +389,100 @@ impl Model {
         } else {
             &self.formats_iso
         }
+    }
+
+    pub fn cycle_preset(&mut self, p: Page, d: i32) {
+        if let Some(q) = self.queue_mut(p) {
+            q.cycle_preset(d);
+        }
+        let to = self.upsample_target();
+        self.upsample_set.fit(to);
+    }
+    pub fn upsample_target(&self) -> upsample::Target {
+        upsample::target(self.upsample.preset)
+    }
+    /// Changes one setting of the Upsample page.
+    pub fn cycle_setting(&mut self, key: Key, d: i32) {
+        let to = self.upsample_target();
+        self.upsample_set.cycle(to, key, d);
+    }
+
+    /// Starts a queue; an Upsample queue that is known not to fit on the disk is refused.
+    pub fn start_queue(&mut self, p: Page) {
+        if p == Page::Upsample && !self.upsample.running {
+            let short = self.estimate().filter(|e| !e.fits).map(|e| {
+                format!(
+                    "Not enough disk space: about {} needed, {} free",
+                    fmt_size(e.bytes),
+                    fmt_size(e.free.unwrap_or(0))
+                )
+            });
+            if short.is_some() {
+                self.notice = short;
+                self.est.key = None; // ask again: the user may be making room
+                return;
+            }
+        }
+        if let Some(q) = self.queue_mut(p) {
+            q.start();
+        }
+    }
+
+    // ---- what the waiting files will take (Upsample page)
+
+    fn est_key(&self) -> EstKey {
+        let waiting = self.upsample.files.iter().filter(|f| f.state == State::Queued);
+        EstKey {
+            files: waiting.map(|f| f.path.clone()).collect(),
+            preset: self.upsample.preset,
+            set: self.upsample_set,
+            out_dir: self.out_dir.clone(),
+            results: self.results.len(),
+        }
+    }
+    /// The page is open, files wait, and the last question was about something else.
+    fn est_due(&self) -> bool {
+        self.page == Page::Upsample && self.upsample.has(State::Queued) && self.est.key.as_ref() != Some(&self.est_key())
+    }
+    pub fn estimating(&self) -> bool {
+        self.est.pending || self.est_due()
+    }
+    /// The figures for the waiting files, when they are known for the page as it is now.
+    pub fn estimate(&self) -> Option<&Estimate> {
+        let e = self.est.value.as_ref()?;
+        (!self.est.pending && self.upsample.has(State::Queued) && self.est.key.as_ref() == Some(&self.est_key())).then_some(e)
+    }
+    /// The figures for the file in this row, when it waits.
+    pub fn file_estimate(&self, row: usize) -> Option<&FileEstimate> {
+        let files = &self.upsample.files;
+        if files.get(row)?.state != State::Queued {
+            return None;
+        }
+        let i = files[..row].iter().filter(|f| f.state == State::Queued).count();
+        self.estimate()?.files.get(i)
+    }
+    #[cfg(test)]
+    pub fn set_estimate(&mut self, change: impl FnOnce(&mut Estimate)) {
+        change(self.est.value.as_mut().expect("an estimate"));
+    }
+    fn ask_estimate(&mut self) {
+        if self.est.pending || !self.est_due() {
+            return;
+        }
+        let key = self.est_key();
+        let job = |input: &String| Job::Upsample {
+            input: input.clone(),
+            out_dir: key.out_dir.clone(),
+            preset: key.preset,
+            set: key.set,
+        };
+        let jobs = key.files.iter().map(job).collect();
+        self.est = Est {
+            key: Some(key),
+            pending: true,
+            value: None,
+        };
+        self.engine.estimate(jobs);
     }
 
     pub fn cancel_queue(&mut self, p: Page) {
@@ -434,6 +569,7 @@ impl Model {
 
     fn pump_queues(&mut self) {
         let out = self.out_dir.clone();
+        let set = self.upsample_set;
         for page in [Page::Convert, Page::Upsample] {
             let q = self.queue_mut(page).unwrap();
             if !q.running {
@@ -461,10 +597,15 @@ impl Model {
                             input,
                             out_dir: out.clone(),
                             preset,
+                            set,
                         }
                     };
                     let id = self.engine.submit(job);
-                    let f = &mut self.queue_mut(page).unwrap().files[i];
+                    let q = self.queue_mut(page).unwrap();
+                    let name = q.preset_name().to_string();
+                    let f = &mut q.files[i];
+                    f.preset = Some(name);
+                    f.counts = None;
                     f.state = State::Running;
                     f.job = Some(id);
                     f.pct = 0.0;
@@ -476,6 +617,7 @@ impl Model {
 
     pub fn tick(&mut self, dt: u64) {
         self.pump_queues();
+        self.ask_estimate();
         for ev in self.engine.poll(dt) {
             self.apply(ev, dt);
         }
@@ -519,17 +661,23 @@ impl Model {
                 self.disc.lookup = m.clone();
                 return;
             }
+            Ev::Estimate(e) => {
+                self.est.pending = false;
+                self.est.value = e.clone();
+                return;
+            }
             Ev::Finished(id, r) => (*id, r.clone()),
         };
         // queue item?
         for page in [Page::Convert, Page::Upsample] {
             let out_dir = self.out_dir.clone();
             let q = self.queue_mut(page).unwrap();
-            let preset = q.preset_name().to_string();
             if let Some(f) = q.files.iter_mut().find(|f| f.job == Some(id)) {
+                let preset = f.preset.clone().unwrap_or_default();
                 f.job = None;
                 match fin {
-                    Ok(Outcome::File(p)) => {
+                    Ok(Outcome::File { path: p, counts }) => {
+                        f.counts = counts;
                         f.state = State::Done;
                         f.pct = 100.0;
                         f.out = Some(p.clone());
@@ -616,13 +764,27 @@ impl Model {
             || self.disc.connecting.is_some()
             || self.disc.copy.is_some()
             || self.measure.job.is_some()
+            || self.estimating()
     }
 }
 
 pub fn fmt_size(n: u64) -> String {
-    if n > 1_000_000 {
+    if n >= 1_000_000_000 {
+        format!("{:.1} GB", n as f64 / 1e9)
+    } else if n > 1_000_000 {
         format!("{:.1} MB", n as f64 / 1e6)
     } else {
         format!("{} kB", n / 1000)
+    }
+}
+
+/// A working time in the desktop page's words.
+pub fn fmt_long(secs: f64) -> String {
+    if secs < 60.0 {
+        "less than a minute".into()
+    } else if secs < 5400.0 {
+        format!("about {} min", (secs / 60.0).round())
+    } else {
+        format!("about {:.1} h", secs / 3600.0)
     }
 }

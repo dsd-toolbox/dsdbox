@@ -8,6 +8,7 @@ mod lineedit;
 mod model;
 mod snapshot;
 mod ui;
+mod upsample;
 
 use app::App;
 use cli::args::Cli;
