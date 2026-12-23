@@ -82,11 +82,13 @@ uploads each installer with a SHA256SUMS file. Install it and lint it:
 
 `github/release.yml` also builds the Linux packages on GitHub's runner, creates the release, signs and publishes the apt
 repository (`apt-repo.sh`, key fingerprint in `apt-signing-key.fpr`, secret `APT_SIGNING_KEY` of the environment `release`)
-and COPR builds the release from source (`rpm/dsdbox-src.spec`, vendored crates, offline) through `.copr/Makefile` and `rpm/make-srpm.sh`. User commands: `docs/install.md`.
+and COPR builds the release from source (`rpm/dsdbox-src.spec`, vendored crates, offline) through `.copr/Makefile` and `rpm/make-srpm.sh`.
+`.copr/Makefile` stops unless the tag `v` + `VERSION` points at the checked-out commit; `rpm/make-srpm.sh REF OUTDIR` takes any
+commit, for a dry run. User commands: `docs/install.md`.
 
 Local equivalent on a Mac or Windows machine, from `apps/tauri/src-tauri`:
 
-    cargo install tauri-cli --version "^2" --locked
+    cargo install tauri-cli --version "=2.13.1" --locked
     cargo tauri icon icons/icon.png
     cargo tauri build --config ../../../packaging/tauri.bundle.conf.json
 
