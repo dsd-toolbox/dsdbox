@@ -137,6 +137,26 @@ fn a_very_short_last_block_round_trips() {
     roundtrip(&p, 88_200, 16, 1, &long).unwrap();
 }
 
+/// Issue 110: the fuzz job found a 21-frame 176.4 kHz mono stream whose payload holds frame-header look-alikes. The file is
+/// valid (libFLAC tests and decodes it to the input, ffmpeg agrees) but Symphonia 0.6.1 reports no packets. The round trip
+/// is judged by libFLAC when Symphonia disagrees; this input must pass.
+#[test]
+fn false_frame_headers_in_the_payload_round_trip() {
+    let _serial = serial();
+    let hex = "0a0000f803d95f5f5f5f0000ccd803fffff8ff0040fa000000000003ccff0ff8ff00400c00ff0ff8ff00400c00cf";
+    let data: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let dir = tmp();
+    flac_roundtrip_common::from_bytes(&data, dir.path());
+    // and the file itself is valid for the reference tool
+    if have("flac") {
+        let p = dir.path().join("f.flac");
+        assert!(Command::new("flac").args(["-t", "-s"]).arg(&p).status().unwrap().success());
+    }
+}
+
 #[test]
 fn fuzz_property_smoke() {
     let _serial = serial();
@@ -334,9 +354,11 @@ fn best_of<F: FnMut()>(n: usize, mut f: F) -> f64 {
         .fold(f64::MAX, f64::min)
 }
 
-#[test]
-fn size_and_speed_against_the_reference_encoder() {
-    let _serial = serial();
+/// One pass over both test files. `rounds` is how many times each encode is timed (the best one counts);
+/// `check_speed` adds the time limit to the size limit. Sizes do not depend on the host or the build profile,
+/// so the size check runs on every pull request in the dev profile; the time ratio to `flac -5` is only
+/// meaningful in a release build on a quiet host, so it runs in the perf lane.
+fn against_the_reference_encoder(rounds: usize, check_speed: bool) {
     if !have("flac") {
         return;
     }
@@ -345,12 +367,12 @@ fn size_and_speed_against_the_reference_encoder() {
     for (name, file) in [("a", "test-stereo-dsd64-440hz.dsf"), ("b", "test-stereo-dsd64-1khz.dsf")] {
         let (samples, wav, dir) = music(176_400, file);
         let ours = dir.path().join("ours.flac");
-        let t_ours = best_of(3, || encode_pcm(&ours, 176_400, 24, 2, &samples, &Tags::default()).unwrap());
+        let t_ours = best_of(rounds, || encode_pcm(&ours, 176_400, 24, 2, &samples, &Tags::default()).unwrap());
         let size = std::fs::metadata(&ours).unwrap().len() as f64;
         let mut refs = Vec::new();
         for level in ["-5", "-8"] {
             let out = dir.path().join(format!("ref{level}.flac"));
-            let t = best_of(3, || {
+            let t = best_of(rounds, || {
                 assert!(Command::new("flac")
                     .args([level, "-s", "-f", "--no-padding", "--no-seektable", "-o"])
                     .arg(&out)
@@ -378,17 +400,35 @@ fn size_and_speed_against_the_reference_encoder() {
                     failures.push(format!("{name}: size {size} is more than 1% above the baseline {b}"));
                 }
             }
-            if let Some(b) = baseline(&format!("{name}_time_vs_flac5")) {
-                if ratio > b * 1.25 {
-                    failures.push(format!(
-                        "{name}: encode time {ratio:.3} x flac -5 is more than 25% above the baseline {b}"
-                    ));
+            if check_speed {
+                if let Some(b) = baseline(&format!("{name}_time_vs_flac5")) {
+                    if ratio > b * 1.25 {
+                        failures.push(format!(
+                            "{name}: encode time {ratio:.3} x flac -5 is more than 25% above the baseline {b}"
+                        ));
+                    }
                 }
             }
         }
     }
-    if std::env::var("DSDTB_UPDATE_BASELINE").is_ok() {
+    if std::env::var("DSDTB_UPDATE_BASELINE").is_ok() && check_speed {
         std::fs::write("tests/flac_baseline.txt", report).unwrap();
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Every pull request: our file sizes against the baseline (1% limit); one encode of each file is enough.
+#[test]
+fn size_against_the_reference_encoder() {
+    let _serial = serial();
+    against_the_reference_encoder(1, false);
+}
+
+/// Perf lane only (release build, quiet host): sizes and the encode time against `flac -5`, the same 25% limit as
+/// before. Run with `cargo test --release -p dsd-toolbox-core --test flac_gate -- --ignored speed_against`.
+#[test]
+#[ignore = "perf lane: needs a release build on a quiet host"]
+fn speed_against_the_reference_encoder() {
+    let _serial = serial();
+    against_the_reference_encoder(3, true);
 }
