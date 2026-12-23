@@ -1014,7 +1014,8 @@ fn dff_with_extra_chunks(outer: u64, inner: u64) -> Vec<u8> {
 }
 
 /// A chunk size that takes a 64-bit file position back to the start of its own chunk must not hold up the check
-/// or the job. Without overflow checks (the release profile, which CI tests) an unchecked reader loops for ever.
+/// or the job. An unchecked reader panics with overflow checks (the dev profile, which CI tests) and loops for ever
+/// without them (the release profile).
 #[test]
 fn a_dff_chunk_size_that_wraps_around_is_refused() {
     const WRAPS: u64 = 0xFFFF_FFFF_FFFF_FFF4; // -12, the length of a chunk header

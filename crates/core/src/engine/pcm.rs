@@ -1,5 +1,6 @@
 //! Reads PCM audio files (WAV, FLAC, AIFF, ALAC and the lossy formats) with symphonia, block by block.
-//! (DEDUP: dsd_measure::aiff reads AIFF too; a shared audio-reader crate should own all PCM input.)
+//! The vendored `dsd_measure::aiff` is used only inside dsd-measure's own content analysis and goes when that crate is
+//! published with a reader we can share.
 
 use super::{Ctx, EngineError};
 use std::path::Path;
