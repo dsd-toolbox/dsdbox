@@ -1084,3 +1084,63 @@ fn a_converted_file_can_be_measured() {
     // the same audio gives the same level in every format
     assert!(peaks.iter().all(|p| (p - peaks[0]).abs() < 0.02), "{peaks:?}");
 }
+
+/// A 32-bit float WAV with exactly this header rate and channel count.
+fn float_wav(rate: u32, channels: u16, samples: &[f32]) -> Vec<u8> {
+    let data = samples.len() as u32 * 4;
+    let mut b = b"RIFF".to_vec();
+    b.extend((36 + data).to_le_bytes());
+    b.extend(b"WAVEfmt ");
+    b.extend(16u32.to_le_bytes());
+    b.extend(3u16.to_le_bytes()); // IEEE float
+    b.extend(channels.to_le_bytes());
+    b.extend(rate.to_le_bytes());
+    b.extend(rate.wrapping_mul(u32::from(channels) * 4).to_le_bytes());
+    b.extend((channels * 4).to_le_bytes());
+    b.extend(32u16.to_le_bytes());
+    b.extend(b"data");
+    b.extend(data.to_le_bytes());
+    b.extend(samples.iter().flat_map(|x| x.to_le_bytes()));
+    b
+}
+
+#[test]
+fn analyse_refuses_a_wav_the_statistics_cannot_handle() {
+    let dir = tempfile::tempdir().unwrap();
+    let analyse = |name: &str, bytes: Vec<u8>| {
+        let input = dir.path().join(name);
+        std::fs::write(&input, bytes).unwrap();
+        let (core, _rx) = Core::new();
+        let id = core.submit(JobSpec::Analyse(AnalyseSpec {
+            input,
+            out_dir: dir.path().into(),
+            spectrum: false,
+        }));
+        let state = core.wait(id, T).unwrap().state;
+        (state, core.results()[0].outcome.clone())
+    };
+    // 10 s at 1 kHz: three full blocks, so the dynamic range is sorted
+    let good = vec![0.5f32; 10_000];
+    let with = |x: f32| {
+        let mut s = good.clone();
+        s[5_000] = x;
+        s
+    };
+    // the same file with an honest header and samples is measured, also at the highest rate
+    for rate in [1_000, 1_536_000] {
+        let (state, outcome) = analyse("good.wav", float_wav(rate, 1, &good));
+        assert_eq!(state, JobState::Done, "{rate} Hz: {outcome:?}");
+    }
+    for (name, bytes, says) in [
+        ("rate-0.wav", float_wav(0, 1, &good), "sample rate is 0 Hz"),
+        ("rate-high.wav", float_wav(1_536_001, 1, &good), "sample rate is 1536001 Hz"),
+        ("rate-max.wav", float_wav(u32::MAX, 1, &good), "sample rate is 4294967295 Hz"),
+        ("channels-0.wav", float_wav(1_000, 0, &good), "channel"),
+        ("nan.wav", float_wav(1_000, 1, &with(f32::NAN)), "not numbers"),
+        ("inf.wav", float_wav(1_000, 1, &with(f32::INFINITY)), "infinite"),
+    ] {
+        let (state, outcome) = analyse(name, bytes);
+        assert_eq!(state, JobState::Failed, "{name}");
+        assert!(matches!(&outcome, Outcome::Failed(m) if m.contains(says)), "{name}: {outcome:?}");
+    }
+}
