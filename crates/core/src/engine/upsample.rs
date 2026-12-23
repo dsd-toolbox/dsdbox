@@ -2,12 +2,11 @@
 //! input; DSD input goes to DSD128 and up.
 
 use super::{ensure_dir, stem, Ctx, EngineError, EngineOutput};
-use crate::model::{DsdContainer, Existing, JobSpec, LowPass, UpsampleSpec};
+use crate::model::{DsdContainer, Existing, LowPass, UpsampleSpec};
 use dsd2pcm::wav::{WavFormat, WavWriter};
 use dsd_upsample::dsd2pcm::Cutoff;
 use dsd_upsample::{convert_file_to, FileOutput, Options, Output};
 use std::path::{Path, PathBuf};
-use symphonia::core::formats::FormatReader;
 
 pub const MULTS: [u32; 5] = [64, 128, 256, 512, 1024];
 /// The gains offered, in dB.
@@ -18,9 +17,7 @@ pub fn output_path(spec: &UpsampleSpec) -> PathBuf {
         .join(format!("{}-DSD{}.{}", stem(&spec.input), spec.mult, spec.container.ext()))
 }
 
-/// Files decoded here with symphonia first (AIFF included); dsd-upsample reads DSF, DFF, WAV and FLAC itself. The
-/// vendored `dsd_measure::aiff` is used only inside dsd-measure's own content analysis and goes when that crate is
-/// published with a reader we can share.
+/// Files decoded to a temporary WAV first (see `pcm.rs`; AIFF included); dsd-upsample reads DSF, DFF, WAV and FLAC itself.
 pub const DECODED: [&str; 8] = ["aif", "aiff", "m4a", "mp4", "mp3", "aac", "ogg", "oga"];
 
 /// The extension of a path in lower case, or nothing.
@@ -33,78 +30,26 @@ pub(crate) fn is_decoded(p: &Path) -> bool {
     DECODED.contains(&ext_of(p).as_str())
 }
 
-/// Opens a PCM file with symphonia.
-pub(crate) fn open_audio(input: &Path) -> Result<Box<dyn FormatReader>, EngineError> {
-    use symphonia::core::formats::probe::Hint;
-    use symphonia::core::formats::FormatOptions;
-    use symphonia::core::io::MediaSourceStream;
-    use symphonia::core::meta::MetadataOptions;
-    let file = std::fs::File::open(input).map_err(EngineError::failed)?;
-    let mut hint = Hint::new();
-    if let Some(e) = input.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(e);
-    }
-    let mss = MediaSourceStream::new(Box::new(file), Default::default());
-    symphonia::default::get_probe()
-        .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
-        .map_err(|e| EngineError::failed(format!("cannot read this audio file: {e}")))
-}
-
 fn decode_to_wav(input: &Path, tmp: &Path, ctx: &Ctx) -> Result<(), EngineError> {
-    use symphonia::core::codecs::audio::AudioDecoderOptions;
-    use symphonia::core::errors::Error as SErr;
-    use symphonia::core::formats::TrackType;
-    let mut fmt = open_audio(input)?;
-    let track = fmt
-        .default_track(TrackType::Audio)
-        .ok_or_else(|| EngineError::failed("no audio track in this file"))?;
-    let params = track
-        .codec_params
-        .as_ref()
-        .and_then(|p| p.audio())
-        .ok_or_else(|| EngineError::failed("no audio track in this file"))?
-        .clone();
-    let (id, total) = (track.id, track.num_frames.unwrap_or(0));
-    let mut dec = symphonia::default::get_codecs()
-        .make_audio_decoder(&params, &AudioDecoderOptions::default())
-        .map_err(|e| EngineError::failed(format!("this audio format cannot be decoded: {e}")))?;
     let mut writer: Option<WavWriter<std::io::BufWriter<std::fs::File>>> = None;
-    let (mut frames, mut buf, mut bytes) = (0u64, Vec::<f32>::new(), Vec::<u8>::new());
-    loop {
-        if ctx.is_cancelled() {
-            return Err(EngineError::Cancelled);
-        }
-        let p = match fmt.next_packet() {
-            Ok(Some(p)) => p,
-            Ok(None) => break,
-            Err(SErr::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(e) => return Err(EngineError::failed(e)),
-        };
-        if p.track_id != id {
-            continue;
-        }
-        let b = match dec.decode(&p) {
-            Ok(b) => b,
-            Err(SErr::DecodeError(_)) => continue,
-            Err(e) => return Err(EngineError::failed(e)),
-        };
-        let (ch, rate) = (b.spec().channels().count(), b.spec().rate());
+    let (mut frames, mut bytes) = (0u64, Vec::<u8>::new());
+    super::pcm::decode(input, ctx, |b| {
         if writer.is_none() {
             let f = std::fs::File::create(tmp).map_err(EngineError::failed)?;
-            writer = Some(WavWriter::new(std::io::BufWriter::new(f), WavFormat::I32, ch as u16, rate).map_err(EngineError::failed)?);
+            writer =
+                Some(WavWriter::new(std::io::BufWriter::new(f), WavFormat::I32, b.channels as u16, b.rate).map_err(EngineError::failed)?);
         }
-        buf.resize(b.samples_interleaved(), 0.0);
-        b.copy_to_slice_interleaved(&mut buf);
         bytes.clear();
-        for x in &buf {
+        for x in b.samples {
             bytes.extend_from_slice(&((f64::from(*x) * 2147483648.0).round().clamp(-2147483648.0, 2147483647.0) as i32).to_le_bytes());
         }
         writer.as_mut().unwrap().write_raw(&bytes).map_err(EngineError::failed)?;
-        frames += (buf.len() / ch) as u64;
-        if total > 0 {
-            ctx.progress((frames as f64 / total as f64 * 30.0).min(30.0), "Decoding");
+        frames += (b.samples.len() / b.channels) as u64;
+        if b.total > 0 {
+            ctx.progress((frames as f64 / b.total as f64 * 30.0).min(30.0), "Decoding");
         }
-    }
+        Ok(())
+    })?;
     writer
         .ok_or_else(|| EngineError::failed("the file has no audio"))?
         .finish()
@@ -122,10 +67,9 @@ pub fn run(spec: &UpsampleSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> 
             return Ok(super::one_file_output(None, false, &spec.out_dir, String::new()));
         }
     };
-    super::estimate::check_space(&JobSpec::Upsample(UpsampleSpec {
-        existing: Existing::Replace, // what was there is dealt with above
-        ..spec.clone()
-    }))?;
+    if let Some(need) = super::estimate::upsample_need(spec) {
+        super::space::check_item(&need, super::space::free_bytes(&spec.out_dir), &spec.out_dir)?;
+    }
     // A DSF input's own tag is carried over whole by dsd-upsample; a DFF output has no place for one.
     let from_pcm = !matches!(ext_of(&spec.input).as_str(), "dsf" | "dff" | "dsd");
     let tags = if from_pcm && spec.container == DsdContainer::Dsf {

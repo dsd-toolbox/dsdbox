@@ -24,7 +24,7 @@ impl Tags {
 /// are joined with `; `. Any problem gives no tags: tags are never a reason to fail a conversion.
 pub fn read_audio_tags(path: &Path) -> Vec<(String, String)> {
     use symphonia::core::meta::StandardTag as T;
-    let Ok(mut fmt) = super::upsample::open_audio(path) else {
+    let Ok(mut fmt) = super::pcm::open(path) else {
         return Vec::new();
     };
     let mut out: Vec<(String, String)> = Vec::new();

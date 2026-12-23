@@ -5,7 +5,7 @@
 
 use super::tags::Tags;
 use super::{ensure_dir, stem, Ctx, EngineError, EngineOutput};
-use crate::model::{ConvertSpec, Existing, JobSpec, LowPass, PcmFormat};
+use crate::model::{ConvertSpec, LowPass, PcmFormat};
 use dsd2pcm::io::PcmRead;
 use dsd2pcm::wav::{WavFormat, WavReader, WavWriter};
 use dsd2pcm::{convert_file_with, Cutoff, PcmOptions, PcmRate};
@@ -54,10 +54,9 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
             return Ok(super::one_file_output(None, false, &spec.out_dir, String::new()));
         }
     };
-    super::estimate::check_space(&JobSpec::Convert(ConvertSpec {
-        existing: Existing::Replace, // what was there is dealt with above
-        ..spec.clone()
-    }))?;
+    if let Some(need) = super::space::convert_need(spec) {
+        super::space::check_item(&need, super::space::free_bytes(&spec.out_dir), &spec.out_dir)?;
+    }
     let direct = spec.format == PcmFormat::Wav && spec.bits == 24;
     let wav24 = if direct {
         out.clone()

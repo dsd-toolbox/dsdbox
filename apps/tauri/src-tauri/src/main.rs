@@ -3,7 +3,9 @@
 
 mod open_folder;
 
-use dsd_toolbox_core::{Core, DiscInfo, Estimate, Event, ExistingCheck, Job, JobId, JobResult, JobSpec, MeasureStatus, Ps3Status};
+use dsd_toolbox_core::{
+    Core, DiscInfo, Estimate, Event, ExistingCheck, Job, JobId, JobResult, JobSpec, MeasureStatus, Ps3Status, StartCheck,
+};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -129,6 +131,14 @@ async fn check_existing(app: State<'_, App>, specs: Vec<JobSpec>) -> Result<Exis
 async fn estimate(app: State<'_, App>, specs: Vec<JobSpec>) -> Result<Estimate, String> {
     let core = app.core.clone();
     tauri::async_runtime::spawn_blocking(move || core.estimate(&specs))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn check_start(app: State<'_, App>, specs: Vec<JobSpec>) -> Result<StartCheck, String> {
+    let core = app.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.check_start(&specs))
         .await
         .map_err(|e| e.to_string())
 }
@@ -296,6 +306,7 @@ fn main() {
             lookup_cancel,
             check_existing,
             estimate,
+            check_start,
             ps3_status,
             measure_status
         ])

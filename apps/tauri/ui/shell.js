@@ -9,11 +9,11 @@ function previewCore() {
     snapshot: async () => ({ jobs: Object.values(jobs), results }),
     submit: async spec => {
       const id = next++; const name = base(spec.input || spec.iso || 'job');
-      const j = jobs[id] = { id, kind: spec.kind, spec, name, input: spec.input || spec.iso || '', preset: 'preview', state: 'running', pct: 0, message: '', elapsed_ms: 0 };
+      const j = jobs[id] = { id, kind: spec.kind, spec, name, input: spec.input || spec.iso || '', preset: 'preview', state: 'running', pct: 0, message: '', elapsed_ms: 0, left: '' };
       emit('job', { ...j });
       const iv = setInterval(() => {
         j.pct += 10; if (j.pct >= 100) { clearInterval(iv); j.state = 'done'; j.pct = 100;
-          const r = { id, kind: spec.kind, name, input: j.input, preset: j.preset, output: '/path/to/Music/DSD Toolbox/' + name + '.out', outputs: [], out_dir: '/path/to/Music/DSD Toolbox', duration_ms: 1000, outcome: 'done', detail: 'preview only' };
+          const r = { id, kind: spec.kind, name, input: j.input, preset: j.preset, output: '/path/to/Music/DSD Toolbox/' + name + '.out', outputs: ['/path/to/Music/DSD Toolbox/' + name + '.out'], out_dir: '/path/to/Music/DSD Toolbox', duration_ms: 1000, outcome: 'done', detail: 'preview only' };
           results.push(r); emit('result', r); }
         emit('job', { ...j });
       }, 200);
@@ -25,6 +25,7 @@ function previewCore() {
     ps3Status: async () => ({ reachable: false, message: 'preview', tool: { installed: true, problem: '' } }),
     lookupIso: async () => {}, lookupPs3: async () => {}, lookupCancel: async () => {}, checkExisting: async specs => ({ total: specs.length, existing: 0, folder: '' }),
     estimate: async specs => ({ files: specs.map(() => ({ known: true, bytes: 3.4e9, temp_bytes: 0, seconds: 105 })), bytes: 3.4e9 * specs.length, seconds: 105 * specs.length, free: 5e11, fits: true, large: 3.4e9 * specs.length > 2e10 }),
+    checkStart: async specs => ({ need_bytes: 0, free_bytes: null, seconds: null, enough: true, text: `${specs.length} files (preview).` }),
     probePs3: async () => ({ title: 'Example Quartet: Test Album', areas: [{ area: 'stereo', channels: 2, tracks: [{ number: 1, title: 'One', seconds: 200 }] }] }),
     measureStatus: async () => ({ tool: { installed: false, problem: '' }, converters: [] }),
     onJob: f => L.job.push(f), onLookup() {}, onResult: f => L.result.push(f), onRemoved: f => L.removed.push(f),
@@ -97,6 +98,7 @@ function previewCore() {
     lookupCancel: key => invoke('lookup_cancel', { key }),
     checkExisting: specs => invoke('check_existing', { specs }),
     estimate: specs => invoke('estimate', { specs }),
+    checkStart: specs => invoke('check_start', { specs }),
     takeOpenFile: () => invoke('take_open_file'),
     onLookup: cb => T.event.listen('lookup', e => cb(e.payload.data)),
     onOpenFile: cb => T.event.listen('open-file', e => cb(e.payload)),
