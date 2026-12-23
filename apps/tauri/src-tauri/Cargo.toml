@@ -15,6 +15,7 @@ tauri-plugin-dialog = { version = "2", default-features = false, features = ["xd
 tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"
 # The window keeps the size and maximized state the user left it in (no position: Wayland does not allow it).
+# On Linux src/window_size.rs keeps the size instead (plugins-workspace#3553).
 tauri-plugin-window-state = "2"
 serde.workspace = true
 serde_json.workspace = true

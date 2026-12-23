@@ -7,7 +7,7 @@ use std::path::Path;
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SErr;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, TrackType};
+use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 
@@ -20,17 +20,22 @@ pub(crate) struct Block<'a> {
     pub samples: &'a [f32],
 }
 
-/// Hands every decoded block to `each`. Returns how many damaged packets were left out.
-pub(crate) fn decode(input: &Path, ctx: &Ctx, mut each: impl FnMut(Block<'_>) -> Result<(), EngineError>) -> Result<u64, EngineError> {
+/// Opens a PCM file and reads its header.
+pub(crate) fn open(input: &Path) -> Result<Box<dyn FormatReader>, EngineError> {
     let file = std::fs::File::open(input).map_err(EngineError::failed)?;
     let mut hint = Hint::new();
     if let Some(e) = input.extension().and_then(|e| e.to_str()) {
         hint.with_extension(e);
     }
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
-    let mut fmt = symphonia::default::get_probe()
+    symphonia::default::get_probe()
         .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
-        .map_err(|e| EngineError::failed(format!("cannot read this audio file: {e}")))?;
+        .map_err(|e| EngineError::failed(format!("cannot read this audio file: {e}")))
+}
+
+/// Hands every decoded block to `each`. Returns how many damaged packets were left out.
+pub(crate) fn decode(input: &Path, ctx: &Ctx, mut each: impl FnMut(Block<'_>) -> Result<(), EngineError>) -> Result<u64, EngineError> {
+    let mut fmt = open(input)?;
     let track = fmt
         .default_track(TrackType::Audio)
         .ok_or_else(|| EngineError::failed("no audio track in this file"))?;

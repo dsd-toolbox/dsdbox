@@ -12,6 +12,10 @@ Shared versions live in the root `[workspace.dependencies]` table; `cargo deny` 
 - **chrono** (crates/sacd): flagged unmaintained (RUSTSEC-2026-0543); one local-date use. Moves to jiff or time when
   the sacd crate next changes.
 - **dsd-measure, dsd-signal**: vendored snapshots until published, see `vendor/VENDORED.md`.
+- **fs4 1.1** (crates/core): free disk space of the output folder, which std does not offer. Vetted 23 Dec 2026: MIT OR
+  Apache-2.0, 93 million downloads, 535 dependants, last release 2 Dec 2026, one owner. Only `available_space` is used,
+  without default features; it adds no other new package (rustix and windows-sys are in the tree already). Not chosen:
+  `fs2` (no release since 2018), `sysinfo` (seven times the size, processes and hardware we do not need).
 
 ## Vetting of the direct dependencies
 
@@ -41,9 +45,10 @@ All of these except alac-encoder had commits in the second half of 2026.
 
 **tauri** (desktop window; with tauri-build).
 - Fit: the interface is HTML, so it needs a web view, and tauri uses the system's. It is the largest tree here.
-- Open bugs read: the Linux ones of the last six months. Two can be seen in our app: dropping a link on the window can
-  load that page in it (tauri#15721), and Ctrl+Z does not undo in text fields (tauri#16299). Many of the others are about
-  the CEF runtime, which we do not use.
+- Open bugs read: the Linux ones of the last six months. One can be seen in our app: Ctrl+Z does not undo in text
+  fields (tauri#16299). Another is blocked: a link dropped on the window could load that page in it (tauri#15721), so
+  `main.rs` lets the window open only the app's own pages. Many of the others are about the CEF runtime, which we do not
+  use.
 - Alternatives: egui (38.5 M downloads, 11 releases in 12 months), slint (3.6 M, 10) and iced (4.0 M, none in
   12 months) draw their own widgets, so the interface would have to be rewritten.
 - Verdict: keep.
@@ -56,7 +61,7 @@ All of these except alac-encoder had commits in the second half of 2026.
 | opener 2.7.3 | "Open folder" | 14 | plugins-workspace#3750: the portal fallback on Linux cannot work; `main.rs` then opens the folder itself |
 | notification 2.8.1 | "job finished" message | 32 | plugins-workspace#1089: not shown on Cinnamon |
 | single-instance 2.5.5 | hands a file to the open window | 6 | plugins-workspace#3542: two windows are possible when starts race |
-| window-state 2.5.1 | remembers the window size | 20 | plugins-workspace#3553: the window grows at each start on GNOME with Wayland |
+| window-state 2.5.1 | remembers the window size (on Linux only whether it is maximized) | 20 | plugins-workspace#3553: the window grows at each start on GNOME with Wayland; `window_size.rs` keeps the size on Linux instead |
 
 - Opener, notification and single-instance use zbus 5, the source of the "unmaintained" notices. The move to zbus 6 is
   open upstream (plugins-workspace#3716); then those `deny.toml` entries go.

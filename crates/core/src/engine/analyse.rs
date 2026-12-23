@@ -13,6 +13,10 @@ use std::path::Path;
 /// The PCM files that can be checked: everything Convert writes.
 const PCM: [&str; 5] = ["wav", "flac", "aif", "aiff", "m4a"];
 
+/// The highest PCM sample rate that is checked (32 x 48 kHz). The statistics keep 3 s of audio in memory, so a header
+/// with an absurd rate would keep the whole file there.
+const MAX_PCM_RATE: u32 = 1_536_000;
+
 struct Bridge<'a>(&'a Ctx);
 
 impl Control for Bridge<'_> {
@@ -30,6 +34,21 @@ fn analyse_pcm(path: &Path, ext: &str, name: Option<&str>, ctx: &Ctx) -> Result<
     let mut frames = 0u64;
     let mut split: Vec<Vec<f64>> = Vec::new();
     let damaged = super::pcm::decode(path, ctx, |b| {
+        // The statistics divide by the rate and the channel count and cannot sort NaN: refuse those here.
+        if !(1..=MAX_PCM_RATE).contains(&b.rate) {
+            return Err(EngineError::failed(format!(
+                "the file says its sample rate is {} Hz; only rates from 1 to {MAX_PCM_RATE} Hz can be checked",
+                b.rate
+            )));
+        }
+        if b.channels == 0 {
+            return Err(EngineError::failed("the file says it has no channels"));
+        }
+        if !b.samples.iter().all(|x| x.is_finite()) {
+            return Err(EngineError::failed(
+                "the file is damaged: it has samples that are not numbers or are infinite",
+            ));
+        }
         let (rate, channels, st) =
             stats.get_or_insert_with(|| (b.rate, b.channels, StreamStats::new(b.channels, b.rate, DR_BLOCK_S, DR_TOP)));
         if (*rate, *channels) != (b.rate, b.channels) {

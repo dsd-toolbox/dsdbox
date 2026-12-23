@@ -1,5 +1,5 @@
-//! The few tags the app carries over: title, artist and album. Read from the ID3v2 tag of a
-//! DSF file; other inputs carry none.
+//! The tags the app carries over: title, artist, album and cover from the ID3v2 tag of a DSF file, and the common
+//! text tags of a PCM file (FLAC, M4A, MP3, ...) that is upsampled to DSF.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -18,6 +18,55 @@ impl Tags {
     pub fn is_empty(&self) -> bool {
         self.title.is_none() && self.artist.is_none() && self.album.is_none() && self.cover.is_none()
     }
+}
+
+/// The common text tags of a PCM file, under the names `dsd_upsample::id3::tag` knows. Several values of one tag
+/// are joined with `; `. Any problem gives no tags: tags are never a reason to fail a conversion.
+pub fn read_audio_tags(path: &Path) -> Vec<(String, String)> {
+    use symphonia::core::meta::StandardTag as T;
+    let Ok(mut fmt) = super::pcm::open(path) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut add = |key: &str, value: String, many: bool| {
+        let value = value.replace('\0', " ").trim().to_string();
+        if value.is_empty() {
+            return;
+        }
+        match out.iter_mut().find(|(k, _)| k == key) {
+            None => out.push((key.to_string(), value)),
+            Some((_, have)) if many && !have.split("; ").any(|h| h == value) => {
+                have.push_str("; ");
+                have.push_str(&value);
+            }
+            Some(_) => {}
+        }
+    };
+    let mut log = fmt.metadata();
+    loop {
+        if let Some(rev) = log.current() {
+            let tags = rev.media.tags.iter().chain(rev.per_track.iter().flat_map(|t| &t.metadata.tags));
+            for tag in tags.filter_map(|t| t.std.as_ref()) {
+                match tag {
+                    T::TrackTitle(v) => add("title", v.to_string(), false),
+                    T::Artist(v) => add("artist", v.to_string(), true),
+                    T::Album(v) => add("album", v.to_string(), false),
+                    T::AlbumArtist(v) => add("albumartist", v.to_string(), true),
+                    T::Composer(v) => add("composer", v.to_string(), true),
+                    T::Genre(v) => add("genre", v.to_string(), true),
+                    T::TrackNumber(n) => add("track", n.to_string(), false),
+                    T::DiscNumber(n) => add("disc", n.to_string(), false),
+                    T::RecordingDate(v) | T::ReleaseDate(v) => add("date", v.to_string(), false),
+                    T::RecordingYear(y) | T::ReleaseYear(y) => add("date", y.to_string(), false),
+                    _ => {}
+                }
+            }
+        }
+        if log.pop().is_none() {
+            break;
+        }
+    }
+    out
 }
 
 // DEDUP: ID3v2 reading also lives in dsd_toolbox_sacd::id3 (writer and vectors) and dsd-upsample's id3 (writer);
