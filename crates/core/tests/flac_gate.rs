@@ -13,6 +13,16 @@ use dsdbox_core::Tags;
 use flac_roundtrip_common::{decode, roundtrip, RATES};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, MutexGuard};
+
+/// The tests of this binary run one at a time. The size and speed test compares an in-process
+/// encode with the reference encoder, so a parallel test taking the cores skews the ratio (CI saw
+/// 5.3 to 7.6 against a baseline of 4.1 only when the other tests ran beside it).
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 struct Rng(u64);
 impl Rng {
@@ -66,6 +76,7 @@ fn tmp() -> tempfile::TempDir {
 
 #[test]
 fn round_trip_corpus() {
+    let _serial = serial();
     let dir = tmp();
     let p = dir.path().join("t.flac");
     for rate in RATES {
@@ -81,6 +92,7 @@ fn round_trip_corpus() {
 
 #[test]
 fn round_trip_short_and_odd_lengths() {
+    let _serial = serial();
     let dir = tmp();
     let p = dir.path().join("t.flac");
     // shorter than one block, one frame, exactly one block, one block plus one frame, an odd count past two blocks
@@ -104,6 +116,7 @@ fn round_trip_short_and_odd_lengths() {
 /// otherwise symphonia skips the CRC8 and reports no packets.
 #[test]
 fn twenty_one_frames_at_176k_round_trip() {
+    let _serial = serial();
     let data = [
         10u8, 0, 0, 248, 3, 217, 95, 95, 95, 95, 0, 0, 216, 3, 204, 255, 255, 248, 255, 0, 64, 250, 0, 0, 0, 248, 3, 217, 95, 95, 95, 95,
         0, 0, 216, 3, 204, 255, 255, 248, 255, 0, 64, 250, 0, 207,
@@ -115,6 +128,7 @@ fn twenty_one_frames_at_176k_round_trip() {
 /// The inputs the fuzz job found: a last block of 4 or 8 frames made flac-codec 1.3.3 write a broken stream.
 #[test]
 fn a_very_short_last_block_round_trips() {
+    let _serial = serial();
     let d = tmp();
     let p = d.path().join("f.flac");
     roundtrip(&p, 44_100, 16, 1, &[-1, -1, -1, 0, 0, 0, 8, 12_288]).unwrap();
@@ -125,6 +139,7 @@ fn a_very_short_last_block_round_trips() {
 
 #[test]
 fn fuzz_property_smoke() {
+    let _serial = serial();
     // the property the cargo-fuzz target checks, on seeded random inputs
     let dir = tmp();
     let mut rng = Rng(42);
@@ -179,6 +194,7 @@ fn is_subset(rate: u32, block: u32) -> bool {
 
 #[test]
 fn conformance_with_reference_tools_and_symphonia() {
+    let _serial = serial();
     if !have("flac") || !have("metaflac") {
         return;
     }
@@ -316,8 +332,11 @@ fn best_of<F: FnMut()>(n: usize, mut f: F) -> f64 {
         .fold(f64::MAX, f64::min)
 }
 
-#[test]
-fn size_and_speed_against_the_reference_encoder() {
+/// One pass over both test files. `rounds` is how many times each encode is timed (the best one counts);
+/// `check_speed` adds the time limit to the size limit. Sizes do not depend on the host or the build profile,
+/// so the size check runs on every pull request in the dev profile; the time ratio to `flac -5` is only
+/// meaningful in a release build on a quiet host, so it runs in the perf lane.
+fn against_the_reference_encoder(rounds: usize, check_speed: bool) {
     if !have("flac") {
         return;
     }
@@ -326,12 +345,12 @@ fn size_and_speed_against_the_reference_encoder() {
     for (name, file) in [("a", "test-stereo-dsd64-440hz.dsf"), ("b", "test-stereo-dsd64-1khz.dsf")] {
         let (samples, wav, dir) = music(176_400, file);
         let ours = dir.path().join("ours.flac");
-        let t_ours = best_of(3, || encode_pcm(&ours, 176_400, 24, 2, &samples, &Tags::default()).unwrap());
+        let t_ours = best_of(rounds, || encode_pcm(&ours, 176_400, 24, 2, &samples, &Tags::default()).unwrap());
         let size = std::fs::metadata(&ours).unwrap().len() as f64;
         let mut refs = Vec::new();
         for level in ["-5", "-8"] {
             let out = dir.path().join(format!("ref{level}.flac"));
-            let t = best_of(3, || {
+            let t = best_of(rounds, || {
                 assert!(Command::new("flac")
                     .args([level, "-s", "-f", "--no-padding", "--no-seektable", "-o"])
                     .arg(&out)
@@ -359,17 +378,35 @@ fn size_and_speed_against_the_reference_encoder() {
                     failures.push(format!("{name}: size {size} is more than 1% above the baseline {b}"));
                 }
             }
-            if let Some(b) = baseline(&format!("{name}_time_vs_flac5")) {
-                if ratio > b * 1.25 {
-                    failures.push(format!(
-                        "{name}: encode time {ratio:.3} x flac -5 is more than 25% above the baseline {b}"
-                    ));
+            if check_speed {
+                if let Some(b) = baseline(&format!("{name}_time_vs_flac5")) {
+                    if ratio > b * 1.25 {
+                        failures.push(format!(
+                            "{name}: encode time {ratio:.3} x flac -5 is more than 25% above the baseline {b}"
+                        ));
+                    }
                 }
             }
         }
     }
-    if std::env::var("DSDTB_UPDATE_BASELINE").is_ok() {
+    if std::env::var("DSDTB_UPDATE_BASELINE").is_ok() && check_speed {
         std::fs::write("tests/flac_baseline.txt", report).unwrap();
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Every pull request: our file sizes against the baseline (1% limit); one encode of each file is enough.
+#[test]
+fn size_against_the_reference_encoder() {
+    let _serial = serial();
+    against_the_reference_encoder(1, false);
+}
+
+/// Perf lane only (release build, quiet host): sizes and the encode time against `flac -5`, the same 25% limit as
+/// before. Run with `cargo test --release -p dsd-toolbox-core --test flac_gate -- --ignored speed_against`.
+#[test]
+#[ignore = "perf lane: needs a release build on a quiet host"]
+fn speed_against_the_reference_encoder() {
+    let _serial = serial();
+    against_the_reference_encoder(3, true);
 }
