@@ -9,6 +9,9 @@ use std::sync::Mutex;
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{Emitter, Manager, State};
 
+#[cfg(target_os = "linux")]
+mod window_size;
+
 struct App {
     core: Core,
     /// A file named on the command line, until the web view has asked for it.
@@ -247,12 +250,47 @@ fn apply_min_size(app: &tauri::AppHandle, factor: f64) {
     let (mw, mh) = min_size(factor, avail);
     let _ = w.set_min_size(Some(LogicalSize::new(mw, mh)));
     // only a raised minimum moves the size
-    if let Ok(cur) = w.inner_size() {
-        let (cw, ch) = (f64::from(cur.width) / scale, f64::from(cur.height) / scale);
+    #[cfg(target_os = "linux")]
+    let content = window_size::content_size(app);
+    #[cfg(not(target_os = "linux"))]
+    let content = None;
+    let inner = || {
+        w.inner_size()
+            .ok()
+            .map(|s| (f64::from(s.width) / scale, f64::from(s.height) / scale))
+    };
+    if let Some((cw, ch)) = content.or_else(inner) {
         if cw < mw || ch < mh {
             let _ = w.set_size(LogicalSize::new(cw.max(mw), ch.max(mh)));
         }
     }
+}
+
+/// The parts of the window's state the window-state plugin keeps. On Linux `window_size` keeps the size.
+fn state_flags() -> tauri_plugin_window_state::StateFlags {
+    use tauri_plugin_window_state::StateFlags;
+    if cfg!(target_os = "linux") {
+        StateFlags::MAXIMIZED
+    } else {
+        StateFlags::SIZE | StateFlags::MAXIMIZED
+    }
+}
+
+/// Whether `url` is one of the app's own pages: `tauri://localhost`, on Windows `http(s)://tauri.localhost`.
+fn is_app_url(url: &tauri::Url) -> bool {
+    match url.scheme() {
+        "tauri" => url.host_str() == Some("localhost"),
+        "http" | "https" => cfg!(windows) && url.host_str() == Some("tauri.localhost") && url.port().is_none(),
+        _ => false,
+    }
+}
+
+/// Keeps the window on the app's own pages. A link dropped on the window would otherwise load in it on Linux
+/// (tauri#15721); a content security policy does not cover that.
+fn stay_in_app() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("stay-in-app")
+        .on_navigation(|_, url| is_app_url(url))
+        .build()
 }
 
 fn main() {
@@ -260,7 +298,12 @@ fn main() {
     nvidia_dmabuf_guard();
     let (core, rx) = Core::new();
     let open = file_arg(&std::env::args().collect::<Vec<_>>());
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Before window-state, so that the size is set before the window is maximized.
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(window_size::plugin());
+    builder
+        .plugin(stay_in_app())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
@@ -272,7 +315,7 @@ fn main() {
         }))
         .plugin(
             tauri_plugin_window_state::Builder::default()
-                .with_state_flags(tauri_plugin_window_state::StateFlags::SIZE | tauri_plugin_window_state::StateFlags::MAXIMIZED)
+                .with_state_flags(state_flags())
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
@@ -371,6 +414,26 @@ mod tests {
         assert!(directives.contains(&"default-src 'self'"));
         // Without a script-src of its own, script falls back to default-src: only the app's own files run.
         assert!(!csp.contains("script-src") && !csp.contains("unsafe-eval"));
+    }
+
+    #[test]
+    fn the_window_opens_only_the_apps_own_pages() {
+        let ok = |u: &str| is_app_url(&tauri::Url::parse(u).unwrap());
+        assert!(ok("tauri://localhost"));
+        assert!(ok("tauri://localhost/index.html#main"));
+        assert_eq!(ok("http://tauri.localhost/"), cfg!(windows));
+        for u in [
+            "https://example.org/",
+            "http://localhost/",
+            "http://tauri.localhost.example.org/",
+            "http://tauri.localhost:8080/",
+            "tauri://example.org/",
+            "file:///etc/hostname",
+            "data:text/html,x",
+            "about:blank",
+        ] {
+            assert!(!ok(u), "{u}");
+        }
     }
 
     #[test]
