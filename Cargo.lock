@@ -1229,7 +1229,9 @@ dependencies = [
  "dsdbox-core",
  "dsdbox-sacd",
  "ratatui",
+ "rustix",
  "serde_json",
+ "signal-hook",
  "tempfile",
 ]
 

@@ -3,6 +3,7 @@
 pub mod args;
 mod disc;
 mod jobs;
+mod prompt;
 
 use args::{Cmd, SettingsAction};
 

@@ -27,7 +27,7 @@ serde_json.workspace = true
 libflac-sys = { version = "0.3", default-features = false }
 libc = "0.2"
 dirs.workspace = true
-# alac-encoder: niche crate (about 18 k downloads, 3 dependants, last release 2022, one owner), but there is no
+# alac-encoder: niche crate (about 42 k downloads, 3 dependants, last release 2022, one owner), but there is no
 # popular ALAC encoder or MP4 muxer to use instead. Risk recorded in DEPENDENCIES.md.
 alac-encoder = "0.3"
 symphonia = { version = "0.6", default-features = false, features = ["aiff", "alac", "isomp4", "aac", "mp3", "vorbis", "ogg", "wav", "pcm", "flac", "id3v2"] }

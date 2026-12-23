@@ -22,6 +22,11 @@ clap.workspace = true
 dirs.workspace = true
 serde_json.workspace = true
 
+# The password prompt: terminal echo, and its restoration on Ctrl-C.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["termios"] }
+signal-hook = "0.3"
+
 [build-dependencies]
 clap.workspace = true
 clap_complete = "4"
@@ -30,3 +35,6 @@ clap_mangen = "0.2"
 [dev-dependencies]
 tempfile.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { version = "1", features = ["process", "pty", "termios"] }
