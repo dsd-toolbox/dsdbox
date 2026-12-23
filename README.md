@@ -59,8 +59,15 @@ Settings are in `~/.config/dsdbox/settings.toml`; the default output folder is `
 
 ## Build
 
+Needs a current stable Rust, a C compiler, make and cmake (the bundled libFLAC is C code). Fedora:
+`sudo dnf install cargo gcc make cmake`. Debian and Ubuntu: `sudo apt install build-essential cmake`, with Rust from
+[rustup](https://rustup.rs) if the packaged one is too old.
+
     cargo build --release -p dsdbox
     cargo test --workspace --release --exclude dsdbox-gui
+    target/release/dsdbox --help
+
+The FLAC tests that compare with the reference encoder are skipped unless `flac` and `metaflac` are installed.
 
 The desktop app also needs the webkit2gtk-4.1 and gtk3 development packages; `apps/tauri/NOTES.md` has the
 container build and the Flatpak. Packages (Flatpak, RPM, DEB, tarball) are built from `packaging/`.
