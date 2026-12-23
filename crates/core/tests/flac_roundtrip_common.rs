@@ -135,8 +135,8 @@ pub fn roundtrip_reference(path: &Path, ogg: bool, rate: u32, bits: u32, ch: u8,
 }
 
 /// Does the file at `path` hold these samples with these parameters? The reference decoder decides on the samples
-/// (symphonia if `flac` is not installed): symphonia 0.6.1 loses sync in a stream whose verbatim frame holds many
-/// look-alike frame headers (issue 110), which is the decoder's limit, not the encoder's, so random input must not be
+/// (symphonia if `flac` is not installed): symphonia 0.6.1 loses the first frame when it holds two whole
+/// frame headers with a right CRC8 (issue 50), which is the decoder's limit, not the encoder's, so random input must not be
 /// judged by it. The stream parameters must be right in every case (issue 130: raw samples alone do not show a wrong
 /// rate or channel count).
 pub fn check(path: &Path, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
