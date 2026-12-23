@@ -50,6 +50,9 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
             return Ok(super::one_file_output(None, false, &spec.out_dir, String::new()));
         }
     };
+    if let Some(need) = super::space::convert_need(spec) {
+        super::space::check_item(&need, super::space::free_bytes(&spec.out_dir), &spec.out_dir)?;
+    }
     let direct = spec.format == PcmFormat::Wav && spec.bits == 24;
     let wav24 = if direct {
         out.clone()

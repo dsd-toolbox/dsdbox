@@ -117,3 +117,7 @@ progress:indeterminate::-webkit-progress-bar{background:transparent}
 .saveto .path{max-width:36ch}
 .linkbtn{all:unset;color:var(--accent);cursor:pointer;text-decoration:underline}
 .linkbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#space{margin:4px 0 0;user-select:text}
+#space:empty{display:none}
+p.warn,.muted.warn{color:var(--warn);font-size:12.5px;user-select:text}
+.actions p.warn{margin:0 0 6px}

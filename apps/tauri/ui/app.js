@@ -22,6 +22,17 @@ for (const [fmt, label] of [['wav', 'WAV'], ['flac', 'FLAC'], ['ogg_flac', 'Ogg 
       const ok = true;
       CONVERT_PRESETS.push([`${label} ${bits}-bit / ${khz} kHz`, ok, ok ? '' : 'FLAC output is limited to 88.2 kHz', { rate_hz: hz, format: fmt, bits }]);
     }
+// What each choice is for, in words; shown under the preset.
+const FORMAT_WORDS = {
+  wav: 'WAV: uncompressed, no title or cover.', flac: 'FLAC: smaller than WAV with the same sound; keeps title, artist, album and cover.',
+  ogg_flac: 'Ogg FLAC (.oga): FLAC in an Ogg container, for players that ask for it; keeps title, artist, album and cover.',
+  aiff: 'AIFF: uncompressed, no title or cover.', alac: 'ALAC: for Apple players; keeps title, artist and album.',
+};
+const RATE_WORDS = {
+  88200: '88.2 kHz: the smallest files.', 176400: '176.4 kHz: twice the size; check that your player takes this rate.',
+  352800: '352.8 kHz: four times the size; check that your player takes this rate.',
+};
+const convertWords = v => `${FORMAT_WORDS[v.format]} ${RATE_WORDS[v.rate_hz]}${v.bits === 16 ? ' 16-bit output is dithered.' : ''}`;
 const UPSAMPLE_PRESETS = [['DSD64 (PCM input only)', true, '', 64], ['DSD128', true, '', 128], ['DSD256', true, '', 256], ['DSD512', true, '', 512], ['DSD1024 (about 2.7 GB per 4-minute stereo track)', true, '', 1024]];
 // "~/Music/dsdbox" (or an existing "~/Music/DSD Toolbox"), shortened from the left when long; the full path is the tooltip.
 let HOME = '';
@@ -87,14 +98,14 @@ document.addEventListener('keydown', e => {
 });
 
 // ---- dialogs
-const EXTS = { Convert: ['dsf', 'dff'], Upsample: ['dsf', 'dff', 'wav', 'flac', 'aif', 'aiff', 'm4a', 'mp3', 'aac', 'ogg'] };
+const EXTS = { Convert: ['dsf', 'dff'], Measure: ['dsf', 'dff', 'wav', 'flac', 'oga', 'aif', 'aiff', 'm4a'], Upsample: ['dsf', 'dff', 'wav', 'flac', 'aif', 'aiff', 'm4a', 'mp3', 'aac', 'ogg'] };
 async function pickFiles(q) {
   const sel = await shell.openFiles(q === st.upsample ? EXTS.Upsample : EXTS.Convert);
   if (sel.length) await addFiles(q, sel);
 }
 async function pickOut() {
   const d = await shell.openFolder(st.outDir);
-  if (d) { st.outDir = d; render(); }
+  if (d) { st.outDir = d; render(); refreshCheck(st.convert, 'Convert'); }
 }
 async function addFiles(q, paths) {
   const exts = q === st.upsample ? EXTS.Upsample : EXTS.Convert;
@@ -104,6 +115,7 @@ async function addFiles(q, paths) {
     q.files.push({ path: p, name: base(p), size: await shell.fileSize(p), jobId: null });
   }
   render();
+  if (q === st.convert) await refreshCheck(q, 'Convert');
 }
 function activeList() { return st.page === 'Upsample' ? st.upsample : st.convert; }
 
@@ -135,30 +147,87 @@ async function chooseExisting(specs) {
 const summaryText = s => `${s.written} written, ${s.skipped} skipped (already there), ${s.replaced} replaced, ${s.failed} failed`;
 const resOf = f => f.jobId && st.results.find(r => r.id === f.jobId);
 
-async function startQueue(q, kind) {
-  const presets = kind === 'Convert' ? CONVERT_PRESETS : UPSAMPLE_PRESETS;
-  const v = presetVal(presets, q.preset);
-  const fresh = q.files.filter(f => !f.jobId);
-  const specs = fresh.map(f => kind === 'Convert'
+// The jobs for the files that have not been started.
+function freshSpecs(q, kind) {
+  const v = presetVal(kind === 'Convert' ? CONVERT_PRESETS : UPSAMPLE_PRESETS, q.preset);
+  return q.files.filter(f => !f.jobId).map(f => kind === 'Convert'
     ? { kind: 'convert', input: f.path, out_dir: st.outDir, ...v }
     : { kind: 'upsample', input: f.path, out_dir: st.outDir, mult: v, container: 'dsf' });
+}
+// Disk space and time for those jobs, in the core's words. Asked again whenever the answer may have changed; only
+// the newest answer counts.
+async function refreshCheck(q, kind) {
+  const n = q.checkNo = (q.checkNo || 0) + 1;
+  const specs = freshSpecs(q, kind);
+  let c = null;
+  if (specs.length) { try { c = await shell.checkStart(specs); } catch (e) { console.warn(e); } }
+  if (n !== q.checkNo) return;
+  q.check = c;
+  showCheck(q);
+}
+function showCheck(q) {
+  const el = $('#space');
+  if (!el || activeList() !== q) return;
+  el.textContent = q.check ? q.check.text : '';
+  el.classList.toggle('warn', !!q.check && !q.check.enough);
+}
+
+async function startQueue(q, kind) {
+  const fresh = q.files.filter(f => !f.jobId);
+  const specs = freshSpecs(q, kind);
   q.checking = true; render();
   const choice = await chooseExisting(specs);
   q.checking = false;
   if (!choice) { render(); return; }
   for (let i = 0; i < fresh.length; i++) fresh[i].jobId = await shell.submit({ ...specs[i], existing: choice });
+  q.checkNo = (q.checkNo || 0) + 1; q.check = null;
   render();
 }
 async function cancelQueue(q) {
   for (const f of q.files) if (f.jobId && ['queued', 'running'].includes(fstate(f))) await shell.cancel(f.jobId);
 }
+// Failed and cancelled files run again, in the folder that is chosen now: a full disk is a reason to pick another.
+async function retryQueue(q) {
+  const again = q.files.filter(f => f.jobId && ['failed', 'cancelled'].includes(fstate(f)));
+  const moved = again.filter(f => jobOf(f).spec.out_dir !== st.outDir);
+  let specs = moved.map(f => ({ ...jobOf(f).spec, out_dir: st.outDir }));
+  if (moved.length) {
+    // what the user chose about existing files was about the other folder
+    const existing = await chooseExisting(specs);
+    if (!existing) return;
+    specs = specs.map(s => ({ ...s, existing }));
+  }
+  for (const f of again) {
+    const i = moved.indexOf(f), old = f.jobId;
+    const n = i < 0 ? await shell.retry(old) : await shell.submit(specs[i]);
+    if (n) f.jobId = n;
+    if (i >= 0) await shell.removeJob(old);
+  }
+  render();
+}
 function updateRows(q) {
   q.files.forEach((f, i) => {
     const r = document.getElementById('row' + i); if (!r) return;
-    const p = $('progress', r); p.value = fpct(f); p.setAttribute('aria-label', `Progress ${Math.round(fpct(f))}%`);
+    const p = $('progress', r); if (p) { p.value = fpct(f); p.setAttribute('aria-label', `Progress ${Math.round(fpct(f))}%`); }
     const s = $('.state', r); s.textContent = stateText(f); s.className = 'state ' + fstate(f);
     r.title = jobOf(f) && jobOf(f).message || '';
   });
+  const now = $('#now'); if (now) now.textContent = nowText(q);
+}
+// The running file and its time left.
+function nowText(q) {
+  const f = q.files.find(x => x.jobId && fstate(x) === 'running');
+  if (!f) return 'Waiting for another job to finish…';
+  const j = jobOf(f);
+  return `${j.message || f.name}${j.left ? `: ${j.left}` : ''}`;
+}
+// The one file a finished job wrote, or '' (skipped, failed, still running).
+const madeBy = f => { const r = resOf(f); return r && r.outcome === 'done' && r.outputs && r.outputs.length === 1 ? r.outputs[0] : ''; };
+async function measureResult(r) {
+  const m = st.measure;
+  m.file = r.outputs[0];
+  m.jobId = await shell.submit({ kind: 'analyse', input: m.file, out_dir: r.out_dir, spectrum: m.spectrum });
+  go('Measure');
 }
 const stateText = f => {
   if (fstate(f) === 'running') return Math.round(fpct(f)) + '%';
@@ -168,13 +237,16 @@ const stateText = f => {
 };
 
 function queueCard(q, kind, presets) {
-  const rows = q.files.map((f, i) => `<li class="q" id="row${i}" title="${esc((jobOf(f) && jobOf(f).message) || '')}"><span class="name" title="${esc(f.path)}">${esc(f.name)}</span><span class="muted">${fmtSize(f.size)}</span><span class="muted">${esc(q.preset)}</span><progress max="100" value="${fpct(f)}" aria-label="Progress ${Math.round(fpct(f))}%"></progress><span class="state ${fstate(f)}">${stateText(f)}</span></li>`).join('');
+  const rows = q.files.map((f, i) => `<li class="q" id="row${i}" title="${esc((jobOf(f) && jobOf(f).message) || '')}"><span class="name" title="${esc(f.path)}">${esc(f.name)}</span><span class="muted">${fmtSize(f.size)}</span><span class="muted">${esc(q.preset)}</span>${madeBy(f) ? `<button class="btn small" data-measure="${i}" aria-label="Measure the result of ${esc(f.name)}">Measure this result</button>` : `<progress max="100" value="${fpct(f)}" aria-label="Progress ${Math.round(fpct(f))}%"></progress>`}<span class="state ${fstate(f)}">${stateText(f)}</span></li>`).join('');
   const has = s => q.files.some(f => f.jobId && fstate(f) === s);
   const fresh = q.files.some(f => !f.jobId);
-  const note = kind === 'Convert' ? 'Output: WAV, AIFF, FLAC, Ogg FLAC (.oga) or ALAC (16-bit only), 16 or 24 bit (16-bit is dithered). Input must be DSD64.' : 'DSD input goes to DSD128 and up; DSD64 output needs a PCM input (WAV, FLAC, AIFF, ALAC, MP3, AAC or Ogg Vorbis).';
+  const note = kind === 'Convert' ? `${convertWords(presetVal(presets, q.preset))} Input must be DSD64.` : 'DSD input goes to DSD128 and up; DSD64 output needs a PCM input (WAV, FLAC, AIFF, ALAC, MP3, AAC or Ogg Vorbis).';
   const rs = q.files.map(resOf).filter(Boolean);
   const sum = rs.reduce((a, r) => { const x = r.data; if (x && x.written !== undefined) { a.written += x.written; a.skipped += x.skipped; a.replaced += x.replaced; a.failed += x.failed; } else if (r.outcome === 'failed') a.failed++; return a; }, { written: 0, skipped: 0, replaced: 0, failed: 0 });
   const summary = rs.length && !busy(q) ? `<div class="row progline"><span class="summary" role="status">${esc(summaryText(sum))}</span><button class="btn small" id="openq">Open folder</button></div>` : '';
+  const working = busy(q) ? `<div class="row progline"><span class="line" id="now">${esc(nowText(q))}</span></div>` : '';
+  const bad = q.files.filter(f => f.jobId && fstate(f) === 'failed');
+  const failures = bad.slice(0, 3).map(f => `<p class="warn">${esc(f.name)}: ${esc(jobOf(f).message)}</p>`).join('') + (bad.length > 3 ? `<p class="warn">and ${bad.length - 3} more; see Results.</p>` : '');
   const types = kind === 'Convert' ? 'DSF or DFF' : 'DSF, DFF, WAV, FLAC, AIFF, M4A, MP3, AAC or OGG';
   const empty = `<div class="cta"><button class="btn primary big" id="add">Add files…</button><p class="muted">or drop ${types} files here</p></div>`;
   return `
@@ -186,6 +258,7 @@ function queueCard(q, kind, presets) {
   <div class="card grow">
     <div class="list ${q.files.length ? '' : 'drop'}" id="drop" aria-label="Files to ${kind === 'Convert' ? 'convert' : 'upsample'}; drop files here">${q.files.length ? `<ul class="queue" aria-label="Queue">${rows}</ul>` : empty}</div>
     <p class="muted" style="margin:8px 0 0">${note}</p>
+    <p class="muted${q.check && !q.check.enough ? ' warn' : ''}" id="space" role="status">${esc(q.check ? q.check.text : '')}</p>
   </div>
   <div class="actions">
     <div class="row">
@@ -195,21 +268,19 @@ function queueCard(q, kind, presets) {
       <button class="btn" id="clear" ${has('done') ? '' : 'disabled'}>Remove completed</button>
       <span class="spacer"></span>${saveTo(rs.length > 0)}
     </div>
-    ${summary}
+    ${working}${failures}${summary}
   </div>`;
 }
 function wireQueue(q, kind) {
-  $('#preset').onchange = e => { q.preset = e.target.value; render(); };
+  $('#preset').onchange = e => { q.preset = e.target.value; render(); if (kind === 'Convert') refreshCheck(q, kind); };
+  document.querySelectorAll('[data-measure]').forEach(b => b.onclick = () => measureResult(resOf(q.files[+b.dataset.measure])));
   $('#add').onclick = () => pickFiles(q);
   $('#outbtn').onclick = pickOut;
   if ($('#openout')) $('#openout').onclick = () => openFolder(st.outDir);
   $('#start').onclick = () => startQueue(q, kind);
   if ($('#openq')) $('#openq').onclick = () => { const r = q.files.map(resOf).filter(Boolean).pop(); openFolder(r ? r.out_dir : st.outDir); };
   $('#cancel').onclick = () => cancelQueue(q);
-  $('#retry').onclick = async () => {
-    for (const f of q.files) if (f.jobId && ['failed', 'cancelled'].includes(fstate(f))) { const n = await shell.retry(f.jobId); if (n) f.jobId = n; }
-    render();
-  };
+  $('#retry').onclick = () => retryQueue(q);
   $('#clear').onclick = async () => {
     for (const f of q.files) if (f.jobId && fstate(f) === 'done') await shell.removeJob(f.jobId);
     q.files = q.files.filter(f => !(f.jobId && fstate(f) === 'done')); render();
@@ -226,6 +297,7 @@ function onJob(j) {
     const q = activeList(); updateRows(q);
     const prev = q._busy; q._busy = busy(q);
     if (prev !== q._busy || j.state !== 'running') render();
+    if (prev && !q._busy && q === st.convert) refreshCheck(q, 'Convert');
   } else if (st.page === 'Copy a disc' && st.disc.jobId === j.id) render();
   else if (st.page === 'Measure' && st.measure.jobId === j.id) render();
 }
@@ -273,30 +345,35 @@ const pages = {
     const res = m.jobId && st.results.find(r => r.id === m.jobId);
     const running = job && ['queued', 'running'].includes(job.state);
     const d = res && res.outcome === 'done' && res.data;
+    const pcm = d && d.kind === 'pcm_file';
+    const sacd = v => (v === undefined ? '' : ` (${Number(v).toFixed(2)} dB SACD)`);
+    const full = pcm ? 'This is the quick check: levels and dynamic range. The full check reads a DSD bitstream, so it does not apply to a PCM file.'
+      : d && d.file.rate >= 11289600 ? 'This is the quick check. The full check of files at DSD256 and above is not available in this version.' : '';
     const db = v => (v === null || v === undefined ? 'n/a' : Number(v).toFixed(2));
     const per = a => (a || []).map(db).join(' / ');
     let out = '';
-    if (job && running) out = `<div class="card"><progress max="100" value="${job.pct}" aria-label="Analysis progress"></progress> <span class="state running">${Math.round(job.pct)}%</span><p class="muted" style="margin:6px 0 0">${esc(job.message)}</p></div>`;
+    if (job && running) out = `<div class="card"><progress max="100" value="${job.pct}" aria-label="Analysis progress"></progress> <span class="state running">${Math.round(job.pct)}%</span><p class="muted" style="margin:6px 0 0">${esc(job.state === 'queued' ? 'Waiting for another job to finish…' : job.message)}</p></div>`;
     else if (job && job.state === 'failed') out = `<div class="card"><p style="color:var(--bad,#c33)">${esc(job.message)}</p></div>`;
     else if (job && job.state === 'cancelled') out = '<div class="card"><p class="muted">Cancelled.</p></div>';
     else if (d) out = `<div class="card"><h2 style="margin-top:0;font-size:16px">${esc(d.name || res.name)}</h2>
-      <dl class="kv"><dt>Format</dt><dd>${esc(d.file.format)}, ${(d.file.rate / 1e6).toFixed(4)} MHz, ${d.file.channels} ch, ${d.file.seconds} s</dd>
-      <dt>Peak</dt><dd>${db(d.level_overall.peak_dbfs)} dBFS (${db(d.level_overall.peak_db_sacd)} dB SACD)</dd>
-      <dt>RMS</dt><dd>${db(d.level_overall.rms_dbfs)} dBFS (${db(d.level_overall.rms_db_sacd)} dB SACD)</dd>
+      <dl class="kv"><dt>Format</dt><dd>${esc(d.file.format)}, ${pcm ? d.file.rate / 1000 + ' kHz' : (d.file.rate / 1e6).toFixed(4) + ' MHz'}, ${d.file.channels} ch, ${d.file.seconds} s</dd>
+      <dt>Peak</dt><dd>${db(d.level_overall.peak_dbfs)} dBFS${sacd(d.level_overall.peak_db_sacd)}</dd>
+      <dt>RMS</dt><dd>${db(d.level_overall.rms_dbfs)} dBFS${sacd(d.level_overall.rms_db_sacd)}</dd>
       <dt>Crest factor</dt><dd>${per((d.levels || []).map(l => l.crest_db))} dB (per channel)</dd>
       <dt>Dynamic range</dt><dd>${d.dr ? esc(typeof d.dr.dr === 'number' ? 'DR' + d.dr.dr : JSON.stringify(d.dr.dr)) : esc((d.not_run && d.not_run.dr) || 'n/a')}</dd>
-      <dt>Bitstream power</dt><dd>${(d.bands || []).map(b => `${esc(b.band)}: ${per(b.db)} dB`).join('<br>')}</dd>
+      ${d.bands ? `<dt>Bitstream power</dt><dd>${d.bands.map(b => `${esc(b.band)}: ${per(b.db)} dB`).join('<br>')}</dd>` : ''}
       <dt>SHA-256</dt><dd><code style="word-break:break-all">${esc(d.sha256)}</code></dd></dl>
       ${d.spectrum ? spectrumSvg(d.spectrum) : ''}
+      ${full ? `<p class="muted" style="margin:8px 0 0">${full}</p>` : ''}
       <p class="muted" style="margin:8px 0 0">Saved as ${esc(res.output)}</p></div>`;
     return [`<h1>Measure</h1><p class="sub">Check what a converter does to your files.</p>
-    <div class="card row"><span class="path" style="max-width:60ch" title="${esc(m.file)}">${esc(m.file || 'No file chosen')}</span><button class="btn" id="mfile">Choose a DSF or DFF file…</button>
-      <label class="row" style="gap:6px"><input type="checkbox" id="mspec" ${m.spectrum ? 'checked' : ''}> Include the spectrum</label>
+    <div class="card row"><span class="path" style="max-width:60ch" title="${esc(m.file)}">${esc(m.file || 'No file chosen')}</span><button class="btn" id="mfile">Choose a file…</button>
+      <label class="row" style="gap:6px"><input type="checkbox" id="mspec" ${m.spectrum ? 'checked' : ''}> Include the spectrum (DSF and DFF)</label>
       <span class="spacer"></span>${running ? '<button class="btn" id="mstop">Cancel</button>' : ''}<button class="btn primary" id="mrun" ${m.file && !running ? '' : 'disabled'}>Analyse</button></div>
     ${out}
     <div class="card"><div class="empty">Measuring a converter (tone, noise, linearity, null test) is coming in a later beta.</div></div>`,
     () => {
-      $('#mfile').onclick = async () => { const sel = await shell.openFiles(['dsf', 'dff']); if (sel.length) { m.file = sel[0]; m.jobId = null; render(); } };
+      $('#mfile').onclick = async () => { const sel = await shell.openFiles(EXTS.Measure); if (sel.length) { m.file = sel[0]; m.jobId = null; render(); } };
       $('#mspec').onchange = e => { m.spectrum = e.target.checked; };
       if ($('#mstop')) $('#mstop').onclick = () => shell.cancel(m.jobId);
       $('#mrun').onclick = async () => { m.jobId = await shell.submit({ kind: 'analyse', input: m.file, out_dir: st.outDir, spectrum: m.spectrum }); render(); };

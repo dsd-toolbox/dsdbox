@@ -85,13 +85,13 @@ impl JobKind {
             JobKind::DiscIso => "Copy a disc (ISO)",
             JobKind::DiscPs3 => "Copy a disc (PS3)",
             JobKind::Measure => "Measure",
-            JobKind::Analyse => "Analyse a DSD file",
+            JobKind::Analyse => "Quick check",
         }
     }
 }
 
 /// PCM file formats the app writes itself (FLAC and Ogg FLAC through libFLAC, the rest in Rust).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PcmFormat {
     #[default]
@@ -167,6 +167,20 @@ pub struct ExistingCheck {
     pub existing: usize,
     /// The folder of the first file.
     pub folder: String,
+}
+
+/// Disk space and time for a list of jobs, before they start (`Core::check_start`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StartCheck {
+    /// Free space needed, at most: every result plus the largest temporary file.
+    pub need_bytes: u64,
+    /// `None` when the system does not say.
+    pub free_bytes: Option<u64>,
+    /// Estimated run time, once a job with the same settings has finished in this session.
+    pub seconds: Option<f64>,
+    pub enough: bool,
+    /// The same in words for the UI; empty when no input could be checked.
+    pub text: String,
 }
 
 fn bits24() -> u32 {
@@ -293,12 +307,14 @@ pub struct MeasureSpec {
     pub out_dir: PathBuf,
 }
 
-/// Measure a DSD file (DSF or DFF): levels, dynamic range, bands, spectrum (`dsd-measure`).
+/// Quick check of a file (`dsd-measure`). DSF and DFF: levels, dynamic range, bands, spectrum. WAV, FLAC, AIFF
+/// and ALAC (m4a): levels and dynamic range.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AnalyseSpec {
     pub input: PathBuf,
     /// Where `<name>.analysis.json` is written.
     pub out_dir: PathBuf,
+    /// DSD files only.
     #[serde(default)]
     pub spectrum: bool,
 }
@@ -381,6 +397,9 @@ pub struct Job {
     /// Latest status line from the engine.
     pub message: String,
     pub elapsed_ms: u64,
+    /// Time left in words (`about 3 min left`); empty until there is enough progress to tell.
+    #[serde(default)]
+    pub left: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]

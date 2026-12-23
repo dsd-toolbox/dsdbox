@@ -11,7 +11,9 @@ mod libflac;
 pub mod lookup;
 pub mod m4a;
 pub mod measure;
+pub(crate) mod pcm;
 pub mod ps3;
+pub mod space;
 pub mod tags;
 pub mod upsample;
 
@@ -50,6 +52,16 @@ pub struct EngineOutput {
     pub detail: String,
     /// Structured result for the shell, if the engine has one.
     pub data: Option<serde_json::Value>,
+}
+
+/// What one job will write, read from the input's header.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Need {
+    pub audio_secs: f64,
+    /// The finished file, at most.
+    pub out_bytes: u64,
+    /// Temporary files beside it, gone when the job ends.
+    pub temp_bytes: u64,
 }
 
 // DEDUP: progress and cancel exist three more times: dsd_measure::control::Control (fraction, cancelled),
