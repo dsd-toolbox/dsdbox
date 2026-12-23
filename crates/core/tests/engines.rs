@@ -754,3 +754,141 @@ fn an_existing_output_is_skipped_replaced_or_kept_as_the_user_chose() {
     assert_eq!((s.written, s.skipped, s.replaced), (0, 0, 1));
     assert_eq!(&std::fs::read(&out).unwrap()[..4], b"RIFF");
 }
+
+fn convert_spec(input: PathBuf, out_dir: &Path, format: PcmFormat, bits: u32) -> JobSpec {
+    JobSpec::Convert(ConvertSpec {
+        existing: Default::default(),
+        input,
+        out_dir: out_dir.into(),
+        rate_hz: 88_200,
+        format,
+        bits,
+    })
+}
+
+#[test]
+fn one_job_runs_at_a_time_whatever_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, rx) = Core::new();
+    let one = core.submit(convert_spec(
+        testdata("test-stereo-dsd64-1khz.dsf"),
+        dir.path(),
+        PcmFormat::Flac,
+        24,
+    ));
+    let two = core.submit(JobSpec::Upsample(UpsampleSpec {
+        existing: Default::default(),
+        input: testdata("test-stereo-dsd64-440hz.dsf"),
+        out_dir: dir.path().into(),
+        mult: 128,
+        container: DsdContainer::Dsf,
+    }));
+    let three = core.submit(convert_spec(
+        testdata("test-stereo-dsd64-440hz.dsf"),
+        dir.path(),
+        PcmFormat::Wav,
+        24,
+    ));
+    for id in [one, two, three] {
+        assert_eq!(core.wait(id, T).unwrap().state, JobState::Done);
+    }
+    // results are sent in the order of the queue, and no job starts before the one ahead has finished
+    let mut running = None;
+    let mut order = vec![];
+    for e in rx.try_iter() {
+        let Event::Job(j) = e else { continue };
+        if j.state == JobState::Running {
+            assert!(running.is_none() || running == Some(j.id), "{} started while {running:?} ran", j.id);
+            running = Some(j.id);
+        } else if j.state.is_finished() {
+            order.push(j.id);
+            running = None;
+        }
+    }
+    assert_eq!(order, [one, two, three]);
+}
+
+#[test]
+fn a_cancelled_conversion_can_be_retried() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, _rx) = Core::new();
+    let first = core.submit(convert_spec(testdata("test-stereo-dsd64-1khz.dsf"), dir.path(), PcmFormat::Wav, 24));
+    let id = core.submit(convert_spec(
+        testdata("test-stereo-dsd64-440hz.dsf"),
+        dir.path(),
+        PcmFormat::Wav,
+        24,
+    ));
+    core.cancel(id);
+    assert_eq!(core.job(id).unwrap().state, JobState::Cancelled);
+    let again = core.retry(id).expect("a cancelled job can be retried");
+    assert!(core.job(id).is_none());
+    assert_eq!(core.wait(again, T).unwrap().state, JobState::Done);
+    assert_eq!(core.wait(first, T).unwrap().state, JobState::Done);
+    assert!(core.retry(again).is_none(), "a finished job is not run again");
+}
+
+#[test]
+fn space_and_time_are_known_before_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    // the folder does not exist yet: the disk that will hold it is asked
+    let out = dir.path().join("new").join("folder");
+    let (core, _rx) = Core::new();
+    let spec = convert_spec(testdata("test-stereo-dsd64-1khz.dsf"), &out, PcmFormat::Wav, 24);
+    let c = core.check_start(std::slice::from_ref(&spec));
+    assert!(!out.exists(), "a check creates nothing");
+    assert!(c.enough && c.free_bytes.unwrap() > 0, "{c:?}");
+    assert!(c.seconds.is_none());
+    assert!(c.text.contains("The time is estimated once"), "{}", c.text);
+    let id = core.submit(spec.clone());
+    assert_eq!(core.wait(id, T).unwrap().state, JobState::Done);
+    // the size given is an upper bound, and not a wild one
+    let written = std::fs::metadata(&core.results()[0].output).unwrap().len();
+    let margin = 16 << 20;
+    assert!(
+        c.need_bytes >= written && c.need_bytes - margin < written * 11 / 10,
+        "{} for {written}",
+        c.need_bytes
+    );
+    let c = core.check_start(&[spec]);
+    assert!(c.seconds.unwrap() > 0.0);
+    assert!(c.text.contains("Time: about "), "{}", c.text);
+    // another preset has no estimate yet
+    let flac = convert_spec(testdata("test-stereo-dsd64-1khz.dsf"), &out, PcmFormat::Flac, 24);
+    assert!(core.check_start(&[flac]).seconds.is_none());
+}
+
+#[test]
+fn a_converted_file_can_be_measured() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut peaks = vec![];
+    for (format, bits) in [
+        (PcmFormat::Wav, 24),
+        (PcmFormat::Flac, 24),
+        (PcmFormat::Aiff, 24),
+        (PcmFormat::Alac, 16),
+    ] {
+        let (core, _rx) = Core::new();
+        let id = core.submit(convert_spec(testdata("test-stereo-dsd64-1khz.dsf"), dir.path(), format, bits));
+        assert_eq!(core.wait(id, T).unwrap().state, JobState::Done);
+        let id = core.submit(JobSpec::Analyse(AnalyseSpec {
+            input: core.results()[0].output.clone().into(),
+            out_dir: dir.path().into(),
+            spectrum: true,
+        }));
+        let j = core.wait(id, T).unwrap();
+        assert_eq!(j.state, JobState::Done, "{format:?}: {}", j.message);
+        let v = core.results()[1].data.clone().unwrap();
+        assert_eq!(v["file"]["rate"], 88_200);
+        assert_eq!(v["file"]["channels"], 2);
+        assert_eq!(v["levels"].as_array().unwrap().len(), 2);
+        assert!(v["level_overall"].get("peak_db_sacd").is_none());
+        assert!(v["not_run"]["spectrum"].is_string());
+        // the crest factor of a sine is 3.01 dB
+        let crest = v["levels"][0]["crest_db"].as_f64().unwrap();
+        assert!((2.5..4.0).contains(&crest), "{format:?}: crest {crest}");
+        peaks.push(v["level_overall"]["peak_dbfs"].as_f64().unwrap());
+    }
+    // the same audio gives the same level in every format
+    assert!(peaks.iter().all(|p| (p - peaks[0]).abs() < 0.02), "{peaks:?}");
+}

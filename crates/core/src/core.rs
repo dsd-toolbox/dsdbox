@@ -5,6 +5,7 @@
 use crate::engine::ps3::{self, Ps3Backend, SacdPs3};
 use crate::engine::{self, Ctx, EngineError, EngineOutput};
 use crate::model::*;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -17,10 +18,19 @@ struct Rec {
     started: Option<Instant>,
 }
 
+/// The settings that decide how fast a conversion runs.
+type SpeedKey = (u32, PcmFormat, u32);
+
+fn speed_key(s: &ConvertSpec) -> SpeedKey {
+    (s.rate_hz, s.format, s.bits)
+}
+
 struct State {
     next_id: JobId,
     jobs: Vec<Rec>,
     results: Vec<JobResult>,
+    /// Seconds of audio converted per second, from the newest finished job of each kind.
+    speed: HashMap<SpeedKey, f64>,
 }
 
 struct Inner {
@@ -60,6 +70,7 @@ impl Core {
                 next_id: 1,
                 jobs: Vec::new(),
                 results: Vec::new(),
+                speed: HashMap::new(),
             }),
             tx,
             ps3,
@@ -105,6 +116,7 @@ impl Core {
                 pct: 0.0,
                 message: String::new(),
                 elapsed_ms: 0,
+                left: String::new(),
             };
             job_ev = job.clone();
             st.jobs.push(Rec {
@@ -155,8 +167,23 @@ impl Core {
             Ok(r) => r,
             Err(_) => Err(EngineError::Failed("internal error (engine panicked)".into())),
         };
+        self.note_speed(id, &spec, &r);
         self.finish(id, r);
         self.dispatch();
+    }
+
+    /// Remembers how fast a conversion went, for the estimates of `check_start`.
+    fn note_speed(&self, id: JobId, spec: &JobSpec, r: &Result<EngineOutput, EngineError>) {
+        let (JobSpec::Convert(c), Ok(out)) = (spec, r) else { return };
+        if out.outputs.is_empty() {
+            return; // skipped: nothing was converted
+        }
+        let Some(need) = engine::space::convert_need(c) else { return };
+        let mut st = lock(&self.inner.st);
+        let took = st.jobs.iter().find(|r| r.job.id == id).and_then(|r| r.started).map(|s| s.elapsed());
+        if let Some(t) = took.map(|t| t.as_secs_f64()).filter(|t| *t > 0.0 && need.audio_secs > 0.0) {
+            st.speed.insert(speed_key(c), need.audio_secs / t);
+        }
     }
 
     fn progress(&self, id: JobId, pct: f64, msg: &str) {
@@ -175,6 +202,7 @@ impl Core {
                 r.job.message = msg.to_string();
             }
             r.job.elapsed_ms = r.started.map_or(0, |s| s.elapsed().as_millis() as u64);
+            r.job.left = left_words(r.job.elapsed_ms, r.job.pct);
             r.job.clone()
         };
         self.emit(Event::Job(ev));
@@ -201,6 +229,7 @@ impl Core {
             };
             rec.job.state = state;
             rec.job.elapsed_ms = dur;
+            rec.job.left.clear();
             if state == JobState::Done {
                 rec.job.pct = 100.0;
             }
@@ -379,6 +408,27 @@ impl Core {
         })
     }
 
+    /// Disk space and time for jobs that are about to be submitted, in words. Reads only the headers. Conversions
+    /// are checked; other kinds of job are not, and give an empty text. Each conversion checks the disk again when
+    /// its turn comes, since the ones before it have used some.
+    pub fn check_start(&self, specs: &[JobSpec]) -> StartCheck {
+        let mut needs = Vec::new();
+        let (mut time, mut free) = (Some(0.0), None);
+        for s in specs {
+            let JobSpec::Convert(c) = s else { continue };
+            let need = engine::space::convert_need(c);
+            if let Some(n) = &need {
+                let speed = lock(&self.inner.st).speed.get(&speed_key(c)).copied();
+                time = time.zip(speed).map(|(t, v)| t + n.audio_secs / v);
+            }
+            if free.is_none() {
+                free = engine::space::free_bytes(&c.out_dir);
+            }
+            needs.push(need);
+        }
+        engine::space::check_list(&needs, free, time)
+    }
+
     /// Whether the PS3 backend is usable and whether `host:port` answers.
     pub fn ps3_status(&self, host: &str, port: u16) -> Ps3Status {
         let tool = self.inner.ps3.status();
@@ -410,6 +460,15 @@ impl Core {
     }
 }
 
+/// The time left at the pace so far; empty in the first seconds, when it would jump about.
+fn left_words(elapsed_ms: u64, pct: f64) -> String {
+    if elapsed_ms < 2000 || pct < 3.0 || pct >= 100.0 {
+        return String::new();
+    }
+    let left = elapsed_ms as f64 / 1000.0 * (100.0 - pct) / pct;
+    format!("about {} left", engine::space::time_words(left))
+}
+
 fn file_name(p: &Path) -> String {
     p.file_name()
         .map(|s| s.to_string_lossy().into_owned())
@@ -438,5 +497,18 @@ fn run_engine(spec: &JobSpec, ctx: &Ctx, ps3: &dyn Ps3Backend) -> Result<EngineO
         JobSpec::DiscPs3(s) => ps3.copy(s, ctx),
         JobSpec::Measure(s) => engine::measure::run(s, ctx),
         JobSpec::Analyse(s) => engine::analyse::run(s, ctx),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_time_left_follows_the_pace() {
+        assert_eq!(left_words(60_000, 25.0), "about 3 min left");
+        assert_eq!(left_words(500, 25.0), "");
+        assert_eq!(left_words(60_000, 1.0), "");
+        assert_eq!(left_words(60_000, 100.0), "");
     }
 }

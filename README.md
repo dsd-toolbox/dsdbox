@@ -7,11 +7,11 @@ shells sit on top of it: a Tauri desktop app (`apps/tauri`) and a terminal UI (`
 
 | Page | Status |
 |---|---|
-| Convert | DSD64 (DSF, DFF) to 24-bit WAV at 88.2, 176.4 or 352.8 kHz (`dsd2pcm`) |
+| Convert | DSD64 (DSF, DFF) to WAV, FLAC, AIFF or ALAC at 88.2, 176.4 or 352.8 kHz (`dsd2pcm`); guide: `docs/convert.md` |
 | Upsample | DSD or PCM to DSD64 (PCM input only), DSD128, DSD256 and up (`dsd-upsample`) |
 | Copy a disc | List and extract tracks of an SACD ISO to DSF or DFF (`scarletbook`) |
 | Results | Every finished job: input, output, time, outcome |
-| PS3 copy, Measure | Not yet: shown as "coming in a later beta" |
+| Measure | Quick check of a DSD or PCM file: levels and dynamic range, for DSD also the spectrum (`dsd-measure`). Measuring a converter comes in a later beta |
 
 This is a beta. Windows and macOS builds are described in `packaging/README.md`.
 

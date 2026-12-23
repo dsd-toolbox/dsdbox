@@ -16,76 +16,29 @@ pub fn output_path(spec: &UpsampleSpec) -> PathBuf {
 
 /// Files dsd-upsample reads itself.
 const NATIVE: [&str; 5] = ["dsf", "dff", "dsd", "wav", "flac"];
-/// Files decoded here with symphonia first (DEDUP: dsd_measure::aiff reads AIFF too; a shared audio-reader crate
-/// should own all PCM input).
+/// Files decoded to a temporary WAV first (see `pcm.rs`).
 pub const DECODED: [&str; 8] = ["aif", "aiff", "m4a", "mp4", "mp3", "aac", "ogg", "oga"];
 
 fn decode_to_wav(input: &std::path::Path, tmp: &std::path::Path, ctx: &Ctx) -> Result<(), EngineError> {
-    use symphonia::core::codecs::audio::AudioDecoderOptions;
-    use symphonia::core::errors::Error as SErr;
-    use symphonia::core::formats::probe::Hint;
-    use symphonia::core::formats::{FormatOptions, TrackType};
-    use symphonia::core::io::MediaSourceStream;
-    use symphonia::core::meta::MetadataOptions;
-    let file = std::fs::File::open(input).map_err(EngineError::failed)?;
-    let mut hint = Hint::new();
-    if let Some(e) = input.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(e);
-    }
-    let mss = MediaSourceStream::new(Box::new(file), Default::default());
-    let mut fmt = symphonia::default::get_probe()
-        .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
-        .map_err(|e| EngineError::failed(format!("cannot read this audio file: {e}")))?;
-    let track = fmt
-        .default_track(TrackType::Audio)
-        .ok_or_else(|| EngineError::failed("no audio track in this file"))?;
-    let params = track
-        .codec_params
-        .as_ref()
-        .and_then(|p| p.audio())
-        .ok_or_else(|| EngineError::failed("no audio track in this file"))?
-        .clone();
-    let (id, total) = (track.id, track.num_frames.unwrap_or(0));
-    let mut dec = symphonia::default::get_codecs()
-        .make_audio_decoder(&params, &AudioDecoderOptions::default())
-        .map_err(|e| EngineError::failed(format!("this audio format cannot be decoded: {e}")))?;
     let mut writer: Option<WavWriter<std::io::BufWriter<std::fs::File>>> = None;
-    let (mut frames, mut buf, mut bytes) = (0u64, Vec::<f32>::new(), Vec::<u8>::new());
-    loop {
-        if ctx.is_cancelled() {
-            return Err(EngineError::Cancelled);
-        }
-        let p = match fmt.next_packet() {
-            Ok(Some(p)) => p,
-            Ok(None) => break,
-            Err(SErr::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(e) => return Err(EngineError::failed(e)),
-        };
-        if p.track_id != id {
-            continue;
-        }
-        let b = match dec.decode(&p) {
-            Ok(b) => b,
-            Err(SErr::DecodeError(_)) => continue,
-            Err(e) => return Err(EngineError::failed(e)),
-        };
-        let (ch, rate) = (b.spec().channels().count(), b.spec().rate());
+    let (mut frames, mut bytes) = (0u64, Vec::<u8>::new());
+    super::pcm::decode(input, ctx, |b| {
         if writer.is_none() {
             let f = std::fs::File::create(tmp).map_err(EngineError::failed)?;
-            writer = Some(WavWriter::new(std::io::BufWriter::new(f), WavFormat::I32, ch as u16, rate).map_err(EngineError::failed)?);
+            writer =
+                Some(WavWriter::new(std::io::BufWriter::new(f), WavFormat::I32, b.channels as u16, b.rate).map_err(EngineError::failed)?);
         }
-        buf.resize(b.samples_interleaved(), 0.0);
-        b.copy_to_slice_interleaved(&mut buf);
         bytes.clear();
-        for x in &buf {
+        for x in b.samples {
             bytes.extend_from_slice(&((f64::from(*x) * 2147483648.0).round().clamp(-2147483648.0, 2147483647.0) as i32).to_le_bytes());
         }
         writer.as_mut().unwrap().write_raw(&bytes).map_err(EngineError::failed)?;
-        frames += (buf.len() / ch) as u64;
-        if total > 0 {
-            ctx.progress((frames as f64 / total as f64 * 30.0).min(30.0), "Decoding");
+        frames += (b.samples.len() / b.channels) as u64;
+        if b.total > 0 {
+            ctx.progress((frames as f64 / b.total as f64 * 30.0).min(30.0), "Decoding");
         }
-    }
+        Ok(())
+    })?;
     writer
         .ok_or_else(|| EngineError::failed("the file has no audio"))?
         .finish()

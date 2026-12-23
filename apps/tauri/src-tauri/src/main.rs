@@ -1,7 +1,7 @@
 // DSD Toolbox desktop app. GPL-3.0-or-later. A thin shell over dsd-toolbox-core.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use dsd_toolbox_core::{Core, DiscInfo, Event, ExistingCheck, Job, JobId, JobResult, JobSpec, MeasureStatus, Ps3Status};
+use dsd_toolbox_core::{Core, DiscInfo, Event, ExistingCheck, Job, JobId, JobResult, JobSpec, MeasureStatus, Ps3Status, StartCheck};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -136,6 +136,14 @@ async fn check_existing(app: State<'_, App>, specs: Vec<JobSpec>) -> Result<Exis
     tauri::async_runtime::spawn_blocking(move || core.check_existing(&specs))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn check_start(app: State<'_, App>, specs: Vec<JobSpec>) -> Result<StartCheck, String> {
+    let core = app.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.check_start(&specs))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -300,6 +308,7 @@ fn main() {
             lookup_ps3,
             lookup_cancel,
             check_existing,
+            check_start,
             ps3_status,
             measure_status
         ])
