@@ -21,4 +21,6 @@ recording does not have yet.
   medium must have the same track count). Tracks without a well-formed ISRC, without a recording,
   or whose recording already has the ISRC are left out and listed.
 - **Tests**: `apps/tui/tests/isrc.rs` runs the plan and the POST against canned responses, and
-  `src/digest.rs` checks the digest against the RFC 2617 vector. CI never submits.
+  `crates/sacd/src/digest.rs` checks the digest against the RFC 2617 vector. The tests in `crates/sacd/src/musicbrainz.rs`
+  check that credentials are refused to any other host, and the login exchange (401, challenge,
+  second request) against canned answers. CI never submits.

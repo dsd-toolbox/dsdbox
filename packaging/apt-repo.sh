@@ -50,14 +50,19 @@ if [[ -d $site/pool && -n $(find "$site/pool" -name '*.deb' -print -quit) ]]; th
     # "SHA256 path" of every package in the signed index
     awk '$1 == "Filename:" {f = $2} $1 == "SHA256:" {h = $2} /^$/ {if (f) print h, f; f = h = ""} END {if (f) print h, f}' \
         "$work/Packages" > "$work/listed"
-    while IFS= read -r -d '' f; do
-        n=${f##*/}
-        [[ ! -e $work/in/$n ]] || fail "$n is in the pool twice"
-        cp "$f" "$work/in/$n"
+    # The signed list says which files are taken; names found in the pool are never used, only counted.
+    form='^pool/main/d/dsdbox/[A-Za-z0-9.+~_-]+\.deb$'
+    while read -r want path; do
+        [[ $path =~ $form ]] || fail "the signed index names an unexpected path"
+        n=${path##*/}
+        [[ ! -e $work/in/$n ]] || fail "$n is in the signed index twice"
+        [[ -f $site/$path ]] || fail "$path of the signed index is missing from the pool"
+        cp "$site/$path" "$work/in/$n"
         h=$(sha256sum < "$work/in/$n")
-        grep -qxF -- "${h%% *} ${f#"$site/"}" "$work/listed" || fail "${f#"$site/"} is not the file the signed index names"
-    done < <(find "$site/pool" -name '*.deb' -print0)
-    [[ $(find "$work/in" -name '*.deb' | wc -l) -eq $(wc -l < "$work/listed") ]] || fail "a package of the signed index is missing from the pool"
+        [[ ${h%% *} == "$want" ]] || fail "$path is not the file the signed index names"
+    done < "$work/listed"
+    [[ $(find "$site/pool" -name '*.deb' -print0 | tr -cd '\0' | wc -c) -eq $(wc -l < "$work/listed") ]] \
+        || fail "the pool has a package that the signed index does not name"
 fi
 while IFS= read -r -d '' f; do
     if [[ -e $work/in/${f##*/} ]]; then

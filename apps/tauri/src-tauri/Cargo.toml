@@ -26,3 +26,8 @@ tauri-plugin-window-state = "2"
 serde.workspace = true
 serde_json.workspace = true
 dsdbox-core = { path = "../../../crates/core", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Only for the portal call of open_folder.rs; the versions and features notify-rust already brings.
+zbus.workspace = true
+futures-lite.workspace = true

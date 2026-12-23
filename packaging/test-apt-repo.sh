@@ -67,6 +67,14 @@ cp -r "$t/good" "$t/site"; echo evil > "$t/site/$pool/dsdbox_1_amd64.deb"
 refused "a changed package"
 cp -r "$t/good" "$t/site"; rm "$t/site/$pool/dsdbox-cli_1_amd64.deb"
 refused "a removed package"
+# The second line of this folder name and the file name below it read like a line of the signed index.
+cp -r "$t/good" "$t/site"
+h=$(sha256sum < "$t/site/$pool/dsdbox_1_amd64.deb")
+trick="$t/site/pool/x"$'\n'"${h%% *} $pool"
+mkdir -p "$trick"; rm "$t/site/$pool/dsdbox_1_amd64.deb"; echo evil > "$trick/dsdbox_1_amd64.deb"
+refused "a changed package below a folder name with a newline"
+cp -r "$t/good" "$t/site"; mkdir -p "$trick"; echo evil > "$trick/dsdbox_1_amd64.deb"
+refused "the same with the real package in place"
 cp -r "$t/good" "$t/site"; echo evil > "$t/site/$pool/dsdbox-x_9_amd64.deb"
 (cd "$t/site" && apt-ftparchive packages pool > dists/stable/main/binary-amd64/Packages)
 refused "an added package with its own index"

@@ -111,39 +111,56 @@ pub fn roundtrip_in(path: &Path, ogg: bool, rate: u32, bits: u32, ch: u8, sample
     Ok(())
 }
 
-/// Encode, then require the reference decoder to return the input (symphonia if `flac` is not installed). This is
-/// the fuzz oracle: symphonia 0.6.1 loses sync in a stream whose verbatim frame holds many look-alike frame
-/// headers (found by the fuzzer: 233 frames of mono 24-bit noise; `flac -t` accepts it), which is the decoder's
-/// limit, not the encoder's, so random input must not be judged by it.
+/// Sample rate, bits per sample and channels from STREAMINFO, at its fixed place in the first bytes of a FLAC or an Ogg
+/// FLAC file. `flac -d` itself refuses a stream whose frame headers disagree with STREAMINFO.
+fn stream_params(path: &Path) -> Result<(u32, u32, usize), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("read: {e}"))?;
+    // Ogg FLAC: a page header with one lacing value (28 bytes), then 0x7F "FLAC", the version and the header count.
+    let start = if bytes.starts_with(b"OggS") { 28 + 9 } else { 0 };
+    let head = bytes.get(start..start + 42).ok_or("no STREAMINFO")?;
+    if !head.starts_with(b"fLaC") || head[4] & 0x7F != 0 {
+        return Err("no STREAMINFO".into());
+    }
+    // "fLaC", a block header of 4 bytes, 10 bytes of block and frame sizes, then rate:20, channels-1:3, bits-1:5.
+    let v = u32::from_be_bytes([head[18], head[19], head[20], head[21]]);
+    Ok((v >> 12, ((v >> 4) & 0x1F) + 1, ((v >> 9) & 7) as usize + 1))
+}
+
 pub static OVERRULED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Encode, then `check`. This is the fuzz oracle.
 pub fn roundtrip_reference(path: &Path, ogg: bool, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
     encode_under_test(path, ogg, rate, bits, ch, samples)?;
-    match decode_reference(path, bits) {
-        Some(reference) => {
-            same(&reference?, samples, "flac -d")?;
-            // Counted and printed so that a rise is noticed: each line is a stream libFLAC reads right and symphonia does not.
-            let symphonia = decode(path).map_err(|e| e.to_string()).and_then(|(b, r, c, got)| {
-                if (r, b, c) != (rate, bits, usize::from(ch)) {
-                    Err(format!("stream parameters {:?}", (r, b, c)))
-                } else {
-                    same(&got, samples, "symphonia")
-                }
-            });
-            if let Err(e) = symphonia {
-                let n = OVERRULED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                eprintln!("libFLAC overruled symphonia ({e}); {n} so far in this process");
-            }
-            Ok(())
-        }
-        None => {
-            let (b, r, c, got) = decode(path)?;
-            if (r, b, c) != (rate, bits, usize::from(ch)) {
-                return Err(format!("stream parameters {:?}", (r, b, c)));
-            }
-            same(&got, samples, "symphonia")
-        }
+    check(path, rate, bits, ch, samples)
+}
+
+/// Does the file at `path` hold these samples with these parameters? The reference decoder decides on the samples
+/// (symphonia if `flac` is not installed): symphonia 0.6.1 loses sync in a stream whose verbatim frame holds many
+/// look-alike frame headers (issue 110), which is the decoder's limit, not the encoder's, so random input must not be
+/// judged by it. The stream parameters must be right in every case (issue 130: raw samples alone do not show a wrong
+/// rate or channel count).
+pub fn check(path: &Path, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
+    let want = (rate, bits, usize::from(ch));
+    let params = stream_params(path)?;
+    if params != want {
+        return Err(format!("STREAMINFO holds {params:?}, not {want:?}"));
     }
+    let symphonia = decode(path).and_then(|(b, r, c, got)| {
+        if (r, b, c) != want {
+            return Err(format!("stream parameters {:?}", (r, b, c)));
+        }
+        same(&got, samples, "symphonia")
+    });
+    let Some(reference) = decode_reference(path, bits) else {
+        return symphonia;
+    };
+    same(&reference?, samples, "flac -d")?;
+    if let Err(e) = symphonia {
+        // Counted and printed so that a rise is noticed: each line is a stream libFLAC reads right and symphonia does not.
+        let n = OVERRULED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        eprintln!("libFLAC overruled symphonia ({e}); {n} so far in this process");
+    }
+    Ok(())
 }
 
 /// The fuzz and smoke-test entry: parameters and samples from raw bytes.
