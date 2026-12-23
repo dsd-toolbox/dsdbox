@@ -131,6 +131,7 @@ dsdbox convert track.dsf --to flac --bits 24
 dsdbox convert track.dsf --to oga --bits 24   # Ogg FLAC
 dsdbox upsample track.dsf --rate 256
 dsdbox measure track.dsf
+dsdbox converters
 dsdbox settings path
 ```
 

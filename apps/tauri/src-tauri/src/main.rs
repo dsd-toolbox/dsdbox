@@ -5,7 +5,9 @@ mod open_folder;
 
 use dsdbox_core::launch::file_arg;
 use dsdbox_core::support_log::{log_panics, SupportLog};
-use dsdbox_core::{Core, DiscInfo, Estimate, Event, ExistingCheck, Job, JobId, JobResult, JobSpec, MeasureStatus, Ps3Status, StartCheck};
+use dsdbox_core::{
+    ConverterSearch, Core, DiscInfo, Estimate, Event, ExistingCheck, Job, JobId, JobResult, JobSpec, MeasureStatus, Ps3Status, StartCheck,
+};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -178,6 +180,14 @@ async fn probe_ps3(app: State<'_, App>, host: String, port: u16) -> Result<DiscI
     tauri::async_runtime::spawn_blocking(move || core.probe_ps3(&host, port))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn find_converters(app: State<'_, App>) -> Result<ConverterSearch, String> {
+    let core = app.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.find_converters())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -380,7 +390,8 @@ fn main() {
             estimate,
             check_start,
             ps3_status,
-            measure_status
+            measure_status,
+            find_converters
         ])
         .setup(move |app| {
             let l = app.path().app_log_dir().ok().and_then(|d| SupportLog::open(&d).ok()).map(Arc::new);
