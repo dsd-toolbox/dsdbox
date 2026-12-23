@@ -1176,3 +1176,47 @@ fn analyse_refuses_a_wav_the_statistics_cannot_handle() {
         assert!(matches!(&outcome, Outcome::Failed(m) if m.contains(says)), "{name}: {outcome:?}");
     }
 }
+
+/// An 8-bit AIFF at 44.1 kHz with exactly this header channel count and ten frames of silence.
+fn silent_aiff(channels: u16) -> Vec<u8> {
+    const FRAMES: u32 = 10;
+    let data = u32::from(channels) * FRAMES;
+    let pad = data % 2;
+    let mut b = b"FORM".to_vec();
+    b.extend((4 + 8 + 18 + 8 + 8 + data + pad).to_be_bytes());
+    b.extend(b"AIFFCOMM");
+    b.extend(18u32.to_be_bytes());
+    b.extend(channels.to_be_bytes());
+    b.extend(FRAMES.to_be_bytes());
+    b.extend(8u16.to_be_bytes());
+    b.extend([0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0]); // 44100 as an 80-bit float
+    b.extend(b"SSND");
+    b.extend((8 + data).to_be_bytes());
+    b.extend([0; 8]); // offset, block size
+    b.resize(b.len() + (data + pad) as usize, 0);
+    b
+}
+
+#[test]
+fn analyse_refuses_an_aiff_with_too_many_channels() {
+    let dir = tempfile::tempdir().unwrap();
+    for (channels, ok) in [(8, true), (9, false), (4_000, false)] {
+        let input = dir.path().join(format!("{channels}.aiff"));
+        std::fs::write(&input, silent_aiff(channels)).unwrap();
+        let (core, _rx) = Core::new();
+        let id = core.submit(JobSpec::Analyse(AnalyseSpec {
+            input,
+            out_dir: dir.path().into(),
+            spectrum: false,
+        }));
+        let state = core.wait(id, T).unwrap().state;
+        let outcome = core.results()[0].outcome.clone();
+        if ok {
+            assert_eq!(state, JobState::Done, "{channels} channels: {outcome:?}");
+        } else {
+            assert_eq!(state, JobState::Failed, "{channels} channels");
+            let says = format!("the file says it has {channels} channels");
+            assert!(matches!(&outcome, Outcome::Failed(m) if m.contains(&says)), "{outcome:?}");
+        }
+    }
+}
