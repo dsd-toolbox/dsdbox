@@ -73,8 +73,16 @@ fn processors() -> u64 {
     std::thread::available_parallelism().map_or(1, |n| n.get() as u64)
 }
 
+/// Test hook: `units` panics on an input with this file name, as a parser with a bug would.
+#[cfg(test)]
+pub(crate) const PANICS: &str = "units-panics.dsf";
+
 /// The work a job is, in the units of [`Speed`]; `None` for other kinds of job and unreadable inputs.
 pub fn units(spec: &JobSpec) -> Option<f64> {
+    #[cfg(test)]
+    if matches!(spec, JobSpec::Convert(s) if s.input.ends_with(PANICS)) {
+        panic!("test hook: units");
+    }
     Some(match spec {
         JobSpec::Upsample(s) => upsample_units(&probe(&s.input)?, s.mult, processors()),
         JobSpec::Convert(s) => convert_units(&probe(&s.input)?, processors()),
