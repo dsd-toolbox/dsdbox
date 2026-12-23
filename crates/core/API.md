@@ -11,6 +11,8 @@ Shell-independent. No UI types; every type is `serde` (JSON). Work runs on worke
 - `core.check_start(&[JobSpec]) -> StartCheck{need_bytes, free_bytes, seconds, enough, text}`: disk space (an upper bound) and time for conversions that are about to start; `text` says it in words. `seconds` is known once a conversion with the same rate, format and bits has finished in this session. Other job kinds are not checked. Each conversion checks the disk again when its turn comes and fails with a sentence when it is too full.
 - `core.ps3_status(host, port)`, `core.probe_ps3(host, port)`: whether the PS3 answers, and its disc (table of contents only). `host` is a plain name or IP address (`check_ps3_address`); a URL, a path or `host:port` is refused before any network use. The protocol has no authentication and no encryption; the app opens no listening port.
 - `core.measure_status()`: reports "coming in a later beta" for now.
+- `core.shutdown(timeout) -> bool`: cancels everything and waits until the engines have removed their partial output; call it when the app ends.
+- `launch::file_arg(args, cwd)`: the file a start (or a second start) names. `support_log::SupportLog`: the log file for problem reports.
 - `core.estimate(&[JobSpec]) -> Estimate`: output size, working time, free disk space, whether it fits and whether it is above 20 GB, for `Convert` and `Upsample` jobs to one folder, from the input headers (it reads files: call it off the UI thread). The time uses a first guess, then the speed of the last job. `Existing::Skip` counts existing files as nothing. The engines make the same check when a job starts and fail it when the file does not fit.
 - `default_output_dir()`: `~/Music/dsdbox`.
 

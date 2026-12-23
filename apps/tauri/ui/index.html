@@ -16,14 +16,23 @@
     <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)"/><g fill="#fff"><rect x="6" y="13" width="3" height="6" rx="1.5"/><rect x="11" y="9" width="3" height="14" rx="1.5"/><rect x="16" y="6" width="3" height="20" rx="1.5"/><rect x="21" y="10" width="3" height="12" rx="1.5"/></g></svg><span>dsdbox</span></div>
     <ul id="nav"></ul>
     <ul id="navb" class="navb"></ul>
-    <div class="side-foot"><button class="linkbtn" id="aboutbtn">About</button> · v0.1.0-beta.1</div>
+    <div class="side-foot"><button class="linkbtn" id="aboutbtn">About</button> · <button class="linkbtn" id="quitbtn" aria-keyshortcuts="Control+Q">Quit</button> · v0.1.0-beta.1</div>
   </nav>
   <main id="main" tabindex="-1"></main>
 </div>
 <dialog id="about" aria-labelledby="about-t">
   <h2 id="about-t">dsdbox</h2>
   <p>Beta 0.1.0-beta.1. GPL-3.0-or-later.<br>Convert, upsample, copy a disc (ISO or PS3) and analysing a DSD file are real; measuring a converter comes in a later beta.</p>
+  <p><button class="linkbtn" id="logbtn">Show the log file</button> (attach it to a problem report)</p>
   <form method="dialog"><button class="btn primary">Close</button></form>
+</dialog>
+<dialog id="quit" aria-labelledby="quit-t">
+  <h2 id="quit-t">Quit while jobs are running?</h2>
+  <p>Unfinished jobs are cancelled and their partial files removed.</p>
+  <form method="dialog" class="row" style="justify-content:flex-end">
+    <button class="btn" value="">Keep running</button>
+    <button class="btn primary" value="quit">Quit</button>
+  </form>
 </dialog>
 <dialog id="exists" aria-labelledby="exists-t">
   <h2 id="exists-t">Files already exist</h2>
