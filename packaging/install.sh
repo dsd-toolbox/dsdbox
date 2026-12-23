@@ -1,96 +1,120 @@
 #!/bin/sh
-# dsdbox installer.
+# dsdbox installer; usage() below lists the options.
 #   curl -fsSL https://github.com/dsd-toolbox/dsdbox/releases/latest/download/install.sh | sh
-#   ... | sh -s -- --system          install to /usr/local (uses sudo)
-#   ... | sh -s -- --uninstall       remove (add --system for /usr/local)
-#   ... | sh -s -- --version latest    newest non-prerelease (default is 0.1.0-beta.1)
 # For testing, DSDTB_BASE_URL overrides the download location (file:// or http://).
+# Everything runs from main, called on the last line, so a script cut off during the download does nothing.
+# Test: packaging/test-install.sh.
 set -eu
 
-repo=dsd-toolbox/dsdbox
-mode=user
-action=install
-version=0.1.0-beta.1
+usage() {
+    cat <<'USAGE'
+dsdbox installer (Linux). Options, after `| sh -s --`:
+  (none)               install to ~/.local
+  --system             install to /usr/local (uses sudo, unless you are root)
+  --uninstall          remove (add --system for /usr/local)
+  --version VERSION    a version, or `latest` for the newest that is not a beta (default 0.1.0-beta.1)
+  --help               this text
+USAGE
+}
 
-while [ $# -gt 0 ]; do
-    case $1 in
-        --system) mode=system ;;
-        --uninstall) action=uninstall ;;
-        --version) shift; version=${1:?--version needs a value} ;;
-        -h|--help) sed -n '2,7p' "$0" 2>/dev/null || true; exit 0 ;;
-        *) echo "unknown option: $1" >&2; exit 2 ;;
-    esac
-    shift
-done
+fail() { echo "$*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || fail "$1 is needed and was not found, nothing changed"; }
+fetch() { curl -fsSL -o "$2" "$1" || fail "could not download $1, nothing installed"; }
 
-if [ "$mode" = system ]; then
-    prefix=/usr/local
-    if [ "$(id -u)" -eq 0 ]; then sudo=; else sudo=sudo; fi
-else
-    prefix=$HOME/.local
+main() {
+    repo=dsd-toolbox/dsdbox
+    mode=user
+    action=install
+    version=0.1.0-beta.1
+
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --system) mode=system ;;
+            --uninstall) action=uninstall ;;
+            --version) shift; version=${1:?--version needs a value} ;;
+            -h|--help) usage; exit 0 ;;
+            *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
+        esac
+        shift
+    done
+
     sudo=
-fi
+    if [ "$mode" = system ]; then
+        prefix=/usr/local
+        if [ "$(id -u)" -ne 0 ]; then sudo=sudo; need sudo; fi
+    else
+        prefix=${HOME:?HOME is not set}/.local
+    fi
 
-files="bin/dsdbox-gui bin/dsdbox share/applications/io.github.dsd_toolbox.dsdbox.desktop share/metainfo/io.github.dsd_toolbox.dsdbox.metainfo.xml"
+    files="bin/dsdbox-gui bin/dsdbox share/applications/io.github.dsd_toolbox.dsdbox.desktop share/metainfo/io.github.dsd_toolbox.dsdbox.metainfo.xml"
+    for s in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do files="$files share/icons/hicolor/$s/apps/io.github.dsd_toolbox.dsdbox.png"; done
+    files="$files share/icons/hicolor/scalable/apps/io.github.dsd_toolbox.dsdbox.svg"
+    files="$files share/man/man1/dsdbox.1 share/bash-completion/completions/dsdbox share/zsh/site-functions/_dsdbox"
+    files="$files share/fish/vendor_completions.d/dsdbox.fish share/dsdbox/completions/_dsdbox.ps1"
+    for c in copy upsample convert measure info isrc-submit settings; do files="$files share/man/man1/dsdbox-$c.1"; done
 
-for s in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do files="$files share/icons/hicolor/$s/apps/io.github.dsd_toolbox.dsdbox.png"; done
-files="$files share/icons/hicolor/scalable/apps/io.github.dsd_toolbox.dsdbox.svg"
-files="$files share/man/man1/dsdbox.1 share/bash-completion/completions/dsdbox share/zsh/site-functions/_dsdbox"
-files="$files share/fish/vendor_completions.d/dsdbox.fish share/dsdbox/completions/_dsdbox.ps1"
-for c in copy upsample convert measure info isrc-submit settings; do files="$files share/man/man1/dsdbox-$c.1"; done
+    if [ "$action" = uninstall ]; then
+        echo "This removes the dsdbox programs, icons, man pages and shell completions from $prefix${sudo:+ with sudo}. Settings and music stay."
+        for f in $files; do $sudo rm -f "$prefix/$f"; done
+        echo "Removed dsdbox from $prefix"
+        exit 0
+    fi
 
-if [ "$action" = uninstall ]; then
-    for f in $files; do $sudo rm -f "$prefix/$f"; done
-    echo "Removed dsdbox from $prefix"
-    exit 0
-fi
+    case $(uname -s) in
+        Linux) os=linux ;;
+        *) fail "This installer supports Linux only. On macOS and Windows use the installer from the releases page." ;;
+    esac
+    case $(uname -m) in
+        x86_64|amd64) arch=x86_64 ;;
+        aarch64|arm64) arch=aarch64 ;;
+        *) fail "unsupported architecture: $(uname -m)" ;;
+    esac
+    for t in curl tar gzip sha256sum install; do need "$t"; done
 
-case $(uname -s) in
-    Linux) os=linux ;;
-    *) echo "This installer supports Linux only. On macOS and Windows use the installer from the releases page." >&2; exit 1 ;;
-esac
-case $(uname -m) in
-    x86_64|amd64) arch=x86_64 ;;
-    aarch64|arm64) arch=aarch64 ;;
-    *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
-esac
+    if [ -n "${DSDTB_BASE_URL:-}" ]; then
+        base=$DSDTB_BASE_URL
+    elif [ "$version" = latest ]; then
+        base=https://github.com/$repo/releases/latest/download
+    else
+        base=https://github.com/$repo/releases/download/v$version
+    fi
 
-if [ -n "${DSDTB_BASE_URL:-}" ]; then
-    base=$DSDTB_BASE_URL
-elif [ "$version" = latest ]; then
-    base=https://github.com/$repo/releases/latest/download
-else
-    base=https://github.com/$repo/releases/download/v$version
-fi
+    if [ "$version" = latest ]; then
+        pattern="dsdbox-*-$arch-$os.tar.gz"
+    else
+        pattern="dsdbox-$version-$arch-$os.tar.gz"
+    fi
 
-if [ "$version" = latest ]; then
-    pattern="dsdbox-*-$arch-$os.tar.gz"
-else
-    pattern="dsdbox-$version-$arch-$os.tar.gz"
-fi
+    echo "This installs dsdbox ($version) into $prefix:"
+    echo "  1. download the archive and SHA256SUMS from $base"
+    echo "  2. check the archive against SHA256SUMS; stop if it differs"
+    echo "  3. copy two programs, icons, man pages and shell completions to $prefix/bin and $prefix/share${sudo:+ with sudo, which may ask for your password}"
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT INT TERM
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    trap 'exit 1' INT TERM
 
-fetch() { curl -fsSL -o "$2" "$1"; }
+    fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS"
+    line=$(grep -E "  $(printf '%s' "$pattern" | sed 's/[.]/[.]/g; s/\*/[0-9A-Za-z.+-]*/')\$" "$tmp/SHA256SUMS" | tail -n 1 || true)
+    [ -n "$line" ] || fail "no $arch $os archive listed in SHA256SUMS, nothing installed"
+    tarball=${line##*  }
 
-echo "Downloading checksums from $base"
-fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS"
+    echo "Downloading $tarball"
+    fetch "$base/$tarball" "$tmp/$tarball"
+    (cd "$tmp" && printf '%s\n' "$line" | sha256sum -c -) || fail "checksum mismatch, nothing installed"
 
-# shellcheck disable=SC2086  # the pattern is a glob for grep, not for the shell
-line=$(grep -E "  $(printf '%s' "$pattern" | sed 's/[.]/[.]/g; s/\*/[0-9A-Za-z.+-]*/')\$" "$tmp/SHA256SUMS" | tail -n 1 || true)
-[ -n "$line" ] || { echo "no $arch $os tarball listed in SHA256SUMS" >&2; exit 1; }
-tarball=${line##*  }
+    tar -C "$tmp" -xzf "$tmp/$tarball"
+    src=$tmp/${tarball%.tar.gz}
+    for f in $files; do [ -f "$src/$f" ] || fail "the archive has no $f, nothing installed"; done
+    for f in $files; do
+        $sudo install -D -m "$(if [ "${f#bin/}" != "$f" ]; then echo 755; else echo 644; fi)" "$src/$f" "$prefix/$f"
+    done
 
-echo "Downloading $tarball"
-fetch "$base/$tarball" "$tmp/$tarball"
-(cd "$tmp" && printf '%s\n' "$line" | sha256sum -c -) || { echo "checksum mismatch, nothing installed" >&2; exit 1; }
+    echo "Installed to $prefix (bin/dsdbox-gui, bin/dsdbox, man pages and shell completions)"
+    case ":$PATH:" in *":$prefix/bin:"*) ;; *) echo "Add $prefix/bin to your PATH to run them." ;; esac
+    if command -v ldd >/dev/null 2>&1 && ldd "$prefix/bin/dsdbox-gui" 2>/dev/null | grep -q 'not found'; then
+        echo "The desktop app (dsdbox-gui) needs WebKitGTK 4.1 and GTK 3, which are not all installed here. The dsdbox command works without them."
+    fi
+}
 
-tar -C "$tmp" -xzf "$tmp/$tarball"
-src=$tmp/${tarball%.tar.gz}
-for f in $files; do
-    $sudo install -D -m "$(if [ "${f#bin/}" != "$f" ]; then echo 755; else echo 644; fi)" "$src/$f" "$prefix/$f"
-done
-
-echo "Installed to $prefix (bin/dsdbox-gui, bin/dsdbox, man pages and shell completions)"
-case ":$PATH:" in *":$prefix/bin:"*) ;; *) echo "Add $prefix/bin to your PATH to run them." ;; esac
+main "$@"
