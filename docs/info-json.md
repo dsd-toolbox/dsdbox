@@ -21,7 +21,9 @@ document with an unknown member is not schema 1. Readers should check `schema` f
 know.
 
 All SACD reading is done by scarletbook; this document only reports what it decoded. Text the disc stores may contain
-control characters; JSON escapes U+0000 to U+001F, and `dsdbox info --json` also writes DEL, the C1 controls, bidirectional and other invisible format characters as `\\uXXXX` escapes (the decoded value is the same, so the data is not changed); a program that prints a value should still filter it for its own output.
+control characters. In the output of `dsdbox info --json` every control character, and every other invisible one such as
+a bidirectional override, is written as a `\uXXXX` escape (a surrogate pair above U+FFFF), so printing the document to
+a terminal is safe. The decoded value still has the character: a program that prints a value must filter it.
 
 ## Document
 
