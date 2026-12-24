@@ -12,7 +12,12 @@ container and the GitHub runners have. They are bundled on purpose: one binary s
 system library's soname differs between them (libFLAC.so.12 on Ubuntu 24.04, .14 on Debian 13 and Fedora 45). A package
 that a distribution builds from source (`rpm/dsdbox-src.spec`, the COPR package) uses `--no-default-features` and links
 the system libFLAC (`BuildRequires: pkgconfig(flac)`, the library is found by the ELF dependency). libFLAC 1.3.3 (RHEL 9,
-Ubuntu 22.04) is enough: dsdbox writes 16 and 24 bit only (32-bit PCM needs 1.4). Licences: `docs/third-party-notices.md`.
+Ubuntu 22.04) is enough: dsdbox writes 16 and 24 bit only (32-bit PCM needs 1.4).
+
+Their licence asks for its text in every binary package. `stage.sh` copies `docs/third-party-notices.md` into the stage, and
+each package carries it: the tarball and `install.sh` in `share/doc/dsdbox/`, each `.deb` in `/usr/share/doc/<package>/` (and in
+its `copyright` file), each `.rpm` in `/usr/share/licenses/<package>/`, the Flatpak in `share/licenses/<app id>/`, the macOS app
+in `Contents/Resources/` and the Windows installer beside the program. The COPR package bundles neither library.
 
 ## 0. Build and stage the binaries
 
