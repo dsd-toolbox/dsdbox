@@ -83,8 +83,10 @@ dbus-daemon --config-file="$work/bus.conf" --nofork --nopidfile &
 mkdir "$work/fb"
 Xvfb "$DISPLAY" -screen 0 1100x720x24 -fbdir "$work/fb" -nolisten tcp > "$work/xvfb.log" 2>&1 &
 for _ in {1..50}; do [[ ! -S $XDG_RUNTIME_DIR/bus || ! -S /tmp/.X11-unix/X9 ]] || break; sleep 0.2; done
+stand_ins=()
 for name in org.freedesktop.portal.Desktop org.freedesktop.Notifications org.freedesktop.FileManager1; do
   dbus-test-tool black-hole --name="$name" &
+  stand_ins+=($!)
 done
 sleep 1
 
@@ -98,6 +100,8 @@ sees() {  # yes|no NAME: whether the app sees a service of the session bus
 sees yes org.freedesktop.portal.Desktop # without a permission of its own
 sees yes org.freedesktop.Notifications
 sees no org.freedesktop.FileManager1
+# They never answer, and GTK waits for a portal that is there: without them the desktop app starts at once.
+kill "${stand_ins[@]}"
 
 music=$HOME/Music
 mkdir -p "$music" "$HOME/private" "$HOME/.config"
@@ -152,6 +156,7 @@ if kill -0 "$gui" 2>/dev/null && xwininfo -root -tree | grep -q '"dsdbox"' && ((
   else cat "$log" >> "$work/out" 2>&1 || true; bad "second start"; fi
 else
   xwininfo -root -tree >> "$work/out" 2>&1 || true
+  cat "$HOME/.var/app/$app/data/$app/logs/dsdbox.log" >> "$work/out" 2>&1 || true
   bad "the desktop app ($drawn colours)"
 fi
 flatpak kill "$app" 2>/dev/null || true
