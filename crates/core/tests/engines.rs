@@ -964,6 +964,7 @@ fn flac_carries_tags_and_cover() {
 /// audio and the other tags are written. To FLAC and to Ogg FLAC.
 #[test]
 fn tags_that_flac_cannot_hold_do_not_fail_the_conversion() {
+    const LONG_TITLE: &[u8] = &[b'a'; 1000];
     let album = || text_frame(b"TALB", "Test Album");
     let cases = [
         // ID3v2.4 separates several artists with a NUL: one comment each
@@ -984,6 +985,20 @@ fn tags_that_flac_cannot_hold_do_not_fail_the_conversion() {
             vec![text_frame(b"TIT2", "Test Title"), album(), cover_frame(b"image/jp\xE9g")],
             vec!["TITLE=Test Title"],
             Some(FAKE_JPEG),
+        ),
+        // Close to the 4 MiB that the tag reader accepts: the values are limited in number and in total size
+        // (issue 181), and `core.wait` below bounds the time.
+        (
+            "two million titles",
+            vec![text_frame(b"TIT2", &"a\0".repeat((4 << 20) / 2 - 100)), album()],
+            vec!["TITLE=a"],
+            None,
+        ),
+        (
+            "a title of 4 MiB",
+            vec![text_frame(b"TIT2", &"a".repeat((4 << 20) - 200)), album()],
+            vec![],
+            Some(LONG_TITLE),
         ),
     ];
     for (what, frames, comments, left_out) in cases {
@@ -1011,7 +1026,7 @@ fn tags_that_flac_cannot_hold_do_not_fail_the_conversion() {
                 assert!(has(&entry), "{what}, {format:?}: no comment {c}");
             }
             if let Some(image) = left_out {
-                assert!(!has(image), "{what}, {format:?}: the picture is in the file");
+                assert!(!has(image), "{what}, {format:?}: what FLAC cannot hold is in the file");
             }
             match std::process::Command::new("flac").args(["-t", "-s"]).arg(&out).output() {
                 Ok(t) => assert!(t.status.success(), "{what}, {format:?}: {}", String::from_utf8_lossy(&t.stderr)),
