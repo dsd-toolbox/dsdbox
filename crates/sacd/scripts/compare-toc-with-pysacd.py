@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Compares pysacd's TOC API (the oracle) with `dsdbox info --json`, field by field.
 
-    compare-toc-with-pysacd.py [--dsdbox PROGRAM] [--expect N] ISO_OR_DIRECTORY...
+    compare-toc-with-pysacd.py [--dsdbox PROGRAM] [--schema FILE] [--expect N] ISO_OR_DIRECTORY...
 
 Needs pysacd (`pip install --no-deps pysacd==0.6.0`) and a built dsdbox. A directory is searched for *.iso files. Images are
-only read. Prints one row per difference, then a summary. A difference listed in docs/info-json.md ("Differences from
+only read. With --schema (docs/info-json.schema.json; needs the jsonschema package) every document is also checked
+against that file. Prints one row per difference, then a summary. A difference listed in docs/info-json.md ("Differences from
 pysacd") is counted there with its reason; any other one is UNEXPLAINED. Exit status: 0 when every image was compared
 and every difference is explained, 1 otherwise, 2 when there was nothing to compare or the number of images is not the
 one given with --expect.
@@ -27,7 +28,8 @@ import pysacd
 # The intended differences, with the reason. docs/info-json.md has the same list for readers.
 REASONS = {
     "speaker-names": "area.layout uses the names 5.0 and 5.1, pysacd 5ch and 5.1ch",
-    "genre-name": "a genre name is given for category 1 (general) only; pysacd names every category from that table",
+    "genre-name": "a genre name is given for category 1 (general) and a known index only, else null; pysacd names every "
+                  "category from that table and an unknown index Unknown(n)",
     "empty-is-null": "no manufacturer information is null, pysacd an empty value",
     "warnings": "the wording and number of messages depend on the scarletbook version and are informative only; pysacd "
                 "keeps an area's messages with the area, disc.warnings has all of them",
@@ -82,7 +84,8 @@ class Comparison:
         # The category's name follows from its number, which is compared above.
         self.seen["Genre"].add("category_name")
         self.eq("Genre", at, "name", want.name, got["name"],
-                "genre-name" if got["name"] is None and want.category != GENERAL else None)
+                "genre-name" if got["name"] is None and (want.category != GENERAL or want.name.startswith("Unknown("))
+                else None)
 
     def genres(self, cls, where, name, want, got):
         self.eq(cls, where, name, len(want), len(got))
@@ -182,7 +185,7 @@ class Comparison:
             self.area(f"area {i}", a, k)
 
 
-def compare(iso, program):
+def compare(iso, program, validator):
     """(Comparison, None), or (None, message) when the image could not be compared; ("both", message) when
     neither program reads it."""
     try:
@@ -201,6 +204,9 @@ def compare(iso, program):
     if doc["schema"] != 1:
         return None, f"schema {doc['schema']}, this script knows 1"
     c = Comparison()
+    if validator is not None:
+        for e in validator.iter_errors(doc):
+            c.rows.append(("schema", e.json_path, "valid", e.message, None))
     c.disc(toc, sectors, doc["disc"])
     return c, None
 
@@ -213,6 +219,7 @@ def shown(value):
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     p.add_argument("--dsdbox", default="target/release/dsdbox")
+    p.add_argument("--schema", type=Path, help="also check every document against this JSON Schema file")
     p.add_argument("--jobs", type=int, default=4, help="images read at the same time (default 4)")
     p.add_argument("--expect", type=int, help="the number of images there must be")
     p.add_argument("paths", nargs="+", type=Path)
@@ -226,12 +233,17 @@ def main():
         print(f"{len(images)} images found" + (f", {args.expect} expected" if args.expect is not None else ""))
         return 2
 
+    validator = None
+    if args.schema:
+        import jsonschema
+        validator = jsonschema.Draft202012Validator(json.loads(args.schema.read_text(encoding="utf-8")))
+
     explained, seen = collections.Counter(), collections.defaultdict(set)
     explained_images = collections.defaultdict(set)
     values = compared = neither = unexplained = failed = 0
     print("image | where | field | pysacd | dsdbox | reason")
     with concurrent.futures.ThreadPoolExecutor(max(1, args.jobs)) as pool:
-        results = list(pool.map(lambda iso: compare(iso, args.dsdbox), images))
+        results = list(pool.map(lambda iso: compare(iso, args.dsdbox, validator), images))
     for n, (iso, (c, message)) in enumerate(zip(images, results), 1):
         if c == "both":
             neither += 1
