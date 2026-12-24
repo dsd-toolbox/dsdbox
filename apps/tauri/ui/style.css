@@ -124,3 +124,15 @@ progress:indeterminate::-webkit-progress-bar{background:transparent}
 #space:empty{display:none}
 p.warn,.muted.warn{color:var(--warn);font-size:12.5px;user-select:text}
 .actions p.warn{margin:0 0 6px}
+/* Results: the kept runs */
+.run{max-width:26ch;overflow-wrap:anywhere}
+.acts{white-space:nowrap}
+#over{margin-top:10px}
+#running{margin:0 0 8px}
+#running:empty{display:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+dialog.wide{width:min(680px,92vw);max-height:88vh;overflow:auto}
+#run-info{margin:16px 0;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+#run-info ul{margin:0;padding-left:18px}
+.first{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.first li{display:grid;grid-template-columns:130px 1fr;gap:14px;align-items:center}

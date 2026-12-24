@@ -2,7 +2,7 @@
 // window.shell object (via preload) and leave index.html, style.css and app.js unchanged.
 // Browser preview only: pretends to run jobs so the layout can be checked. Not used in the app.
 function previewCore() {
-  const L = { job: [], result: [], removed: [] }; let next = 1; const jobs = {}; let results = []; let added = []; let addedId = 0;
+  const L = { job: [], result: [], removed: [] }; let next = 1; const jobs = {}; let results = []; let added = []; let addedId = 0; let kept = []; let keep = 50;
   const emit = (t, d) => L[t].forEach(f => f(d));
   const base = p => p.split(/[\\/]/).pop();
   return {
@@ -14,7 +14,7 @@ function previewCore() {
       const iv = setInterval(() => {
         j.pct += 10; if (j.pct >= 100) { clearInterval(iv); j.state = 'done'; j.pct = 100;
           const r = { id, kind: spec.kind, name, input: j.input, preset: j.preset, output: '/path/to/Music/dsdbox/' + name + '.out', outputs: ['/path/to/Music/dsdbox/' + name + '.out'], out_dir: '/path/to/Music/dsdbox', duration_ms: 1000, outcome: 'done', detail: 'preview only' };
-          results.push(r); emit('result', r); }
+          results.push(r); kept.unshift({ id, name: '', ended: Math.floor(Date.now() / 1000), spec, result: r }); emit('result', r); }
         emit('job', { ...j });
       }, 200);
       return id;
@@ -37,6 +37,10 @@ function previewCore() {
     allowConverter: async id => { added.find(c => c.id === id).state = 'ready'; },
     checkConverter: async () => ({ reads_dsf: 'yes', problem: '' }),
     removeConverter: async id => { added = added.filter(c => c.id !== id); },
+    runs: async () => ({ runs: kept.map(r => ({ ...r })), keep, choices: [50, 200, 1000, 0], over: 0, over_text: '', problem: '', welcomed: true }),
+    run: async id => kept.find(r => r.id === id), openRunFolder: async () => {}, setWelcomed: async () => {},
+    renameRun: async (id, name) => { kept.find(r => r.id === id).name = name; }, removeRun: async id => { kept = kept.filter(r => r.id !== id); },
+    setKeepRuns: async n => { keep = n; }, removeOldRuns: async () => 0,
     onJob: f => L.job.push(f), onLookup() {}, onResult: f => L.result.push(f), onRemoved: f => L.removed.push(f),
   };
 }
@@ -110,6 +114,14 @@ function previewCore() {
     allowConverter: (id, sha256) => invoke('allow_converter', { id, sha256 }),
     checkConverter: id => invoke('check_converter', { id }),
     removeConverter: id => invoke('remove_converter', { id }),
+    runs: () => invoke('runs'),
+    run: id => invoke('run', { id }),
+    openRunFolder: id => invoke('open_run_folder', { id }),
+    renameRun: (id, name) => invoke('rename_run', { id, name }),
+    removeRun: id => invoke('remove_run', { id }),
+    setKeepRuns: keep => invoke('set_keep_runs', { keep }),
+    removeOldRuns: agreed => invoke('remove_old_runs', { agreed }),
+    setWelcomed: () => invoke('set_welcomed'),
     lookupIso: path => invoke('lookup_iso', { path }),
     lookupPs3: (host, port) => invoke('lookup_ps3', { host, port }),
     lookupCancel: key => invoke('lookup_cancel', { key }),

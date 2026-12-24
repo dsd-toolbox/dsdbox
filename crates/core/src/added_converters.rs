@@ -9,7 +9,6 @@ use crate::converters::{self, args, Machine, Os, ReadsDsf};
 use dsdbox_sacd::text::clean_text;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -333,35 +332,11 @@ fn load(file: &Path) -> Result<Stored, String> {
     }
 }
 
-/// Writes a new file that only the user can read, then puts it in place of the old one. On Windows the user's
-/// configuration folder already keeps other users out.
 fn save(file: &Path, stored: &Stored) -> Result<(), String> {
-    let write = || -> std::io::Result<()> {
-        let dir = file.parent().unwrap_or(Path::new("."));
-        std::fs::create_dir_all(dir)?;
-        let new = file.with_extension(format!("{}.new", std::process::id()));
-        let _ = std::fs::remove_file(&new); // left by a crash
-        let mut o = std::fs::OpenOptions::new();
-        o.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            o.mode(0o600);
-        }
-        let mut f = o.open(&new)?;
-        let done = f
-            .write_all(&serde_json::to_vec_pretty(stored)?)
-            .and_then(|()| f.sync_all())
-            .and_then(|()| {
-                drop(f);
-                std::fs::rename(&new, file)
-            });
-        if done.is_err() {
-            let _ = std::fs::remove_file(&new);
-        }
-        done
-    };
-    write().map_err(|e| format!("The list of added converters could not be saved: {e}"))
+    serde_json::to_vec_pretty(stored)
+        .map_err(std::io::Error::from)
+        .and_then(|b| crate::settings::write_private(file, &b))
+        .map_err(|e| format!("The list of added converters could not be saved: {e}"))
 }
 
 #[cfg(test)]
