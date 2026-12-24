@@ -15,6 +15,7 @@ pub mod event;
 pub mod extract;
 pub mod id3;
 pub mod info;
+pub mod info_json;
 pub mod isrc;
 pub mod musicbrainz;
 pub mod naming;

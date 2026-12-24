@@ -1,0 +1,249 @@
+{
+  "disc": {
+    "album_catalog_number": "ALB-CAT-0042",
+    "album_genres": [
+      {
+        "category": 1,
+        "index": 5,
+        "name": "Classical"
+      },
+      {
+        "category": 2,
+        "index": 14,
+        "name": null
+      },
+      {
+        "category": 1,
+        "index": 29,
+        "name": "Blues"
+      },
+      {
+        "category": 0,
+        "index": 0,
+        "name": null
+      }
+    ],
+    "album_sequence_number": 1,
+    "album_set_size": 1,
+    "areas": [
+      {
+        "area_config": 0,
+        "area_mute_flags": 0,
+        "audio_end_lsn": 564,
+        "audio_start_lsn": 546,
+        "channel_count": 2,
+        "coding": "DSD",
+        "frame_format": 2,
+        "kind": "TWOCHTOC",
+        "layout": "Stereo",
+        "locales": [
+          {
+            "charset": 2,
+            "language": "en"
+          }
+        ],
+        "max_available_channels": 2,
+        "max_byte_rate": 705600,
+        "playtime": {
+          "frames": 4,
+          "minutes": 0,
+          "seconds": 0,
+          "total_frames": 4
+        },
+        "sample_frequency_code": 4,
+        "slot": "stereo",
+        "text": {
+          "copyright": "Area copyright",
+          "copyright_phonetic": "AREA COPY PH",
+          "description": "Area description",
+          "description_phonetic": "AREA DESC PH"
+        },
+        "toc_lsn": 540,
+        "toc_sectors": 6,
+        "track_attribute": 0,
+        "track_offset": 0,
+        "tracks": [
+          {
+            "duration": {
+              "frames": 1,
+              "minutes": 0,
+              "seconds": 0,
+              "total_frames": 1
+            },
+            "duration_flags": 0,
+            "duration_seconds": 0.013333333333333334,
+            "genre": {
+              "category": 1,
+              "index": 5,
+              "name": "Classical"
+            },
+            "isrc": "USABC9900001",
+            "length_sectors": 4,
+            "number": 1,
+            "start": {
+              "frames": 0,
+              "minutes": 0,
+              "seconds": 0,
+              "total_frames": 0
+            },
+            "start_flags": 0,
+            "start_lsn": 546,
+            "text": {
+              "arranger": "Arranger 1",
+              "composer": "Composer 1",
+              "extra_message": "Extra message 1",
+              "message": "Message 1",
+              "performer": "Performer 1",
+              "songwriter": "Songwriter 1",
+              "title": "Title 1"
+            }
+          },
+          {
+            "duration": {
+              "frames": 1,
+              "minutes": 0,
+              "seconds": 0,
+              "total_frames": 1
+            },
+            "duration_flags": 64,
+            "duration_seconds": 0.013333333333333334,
+            "genre": {
+              "category": 2,
+              "index": 14,
+              "name": null
+            },
+            "isrc": null,
+            "length_sectors": 5,
+            "number": 2,
+            "start": {
+              "frames": 1,
+              "minutes": 0,
+              "seconds": 0,
+              "total_frames": 1
+            },
+            "start_flags": 1,
+            "start_lsn": 550,
+            "text": {
+              "arranger": "Arranger 2",
+              "arranger_phonetic": "Arranger phonetic 2",
+              "composer": "Composer 2",
+              "composer_phonetic": "Composer phonetic 2",
+              "extra_message": "Extra message 2",
+              "extra_message_phonetic": "Extra message phonetic 2",
+              "message": "Message 2",
+              "message_phonetic": "Message phonetic 2",
+              "performer": "Performer 2",
+              "performer_phonetic": "Performer phonetic 2",
+              "songwriter": "Songwriter 2",
+              "songwriter_phonetic": "Songwriter phonetic 2",
+              "title": "Title 2",
+              "title_phonetic": "Title phonetic 2"
+            }
+          },
+          {
+            "duration": {
+              "frames": 2,
+              "minutes": 0,
+              "seconds": 0,
+              "total_frames": 2
+            },
+            "duration_flags": 192,
+            "duration_seconds": 0.02666666666666667,
+            "genre": {
+              "category": 0,
+              "index": 0,
+              "name": null
+            },
+            "isrc": "JPXYZ0100003",
+            "length_sectors": 10,
+            "number": 3,
+            "start": {
+              "frames": 2,
+              "minutes": 0,
+              "seconds": 0,
+              "total_frames": 2
+            },
+            "start_flags": 128,
+            "start_lsn": 555,
+            "text": {
+              "performer": "Performer 3",
+              "songwriter": "Songwriter 3",
+              "title": "Track 3 title, second item"
+            }
+          }
+        ],
+        "version": {
+          "major": 1,
+          "minor": 20
+        }
+      }
+    ],
+    "barcode": null,
+    "date": {
+      "day": 31,
+      "month": 12,
+      "year": 1999
+    },
+    "disc_catalog_number": "DISC-CAT-0042",
+    "disc_genres": [
+      {
+        "category": 1,
+        "index": 18,
+        "name": "Opera"
+      },
+      {
+        "category": 0,
+        "index": 0,
+        "name": null
+      },
+      {
+        "category": 0,
+        "index": 0,
+        "name": null
+      },
+      {
+        "category": 0,
+        "index": 0,
+        "name": null
+      }
+    ],
+    "hybrid": true,
+    "locales": [
+      {
+        "charset": 2,
+        "language": "en"
+      },
+      {
+        "charset": 3,
+        "language": "ja"
+      }
+    ],
+    "manufacturer_info": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "sectors": 571,
+    "text": {
+      "album_artist": "Album artist",
+      "album_artist_phonetic": "ALBUM ARTIST PHONETIC",
+      "album_copyright": "Album copyright © 2026",
+      "album_copyright_phonetic": "ALBUM COPYRIGHT PHONETIC",
+      "album_publisher": "Album publisher",
+      "album_publisher_phonetic": "ALBUM PUBLISHER PHONETIC",
+      "album_title": "Album title",
+      "album_title_phonetic": "ALBUM TITLE PHONETIC",
+      "disc_artist": "Disc artist",
+      "disc_artist_phonetic": "DISC ARTIST PHONETIC",
+      "disc_copyright": "Disc copyright",
+      "disc_copyright_phonetic": "DISC COPYRIGHT PHONETIC",
+      "disc_publisher": "Disc publisher",
+      "disc_publisher_phonetic": "DISC PUBLISHER PHONETIC",
+      "disc_title": "Disc title",
+      "disc_title_phonetic": "DISC TITLE PHONETIC"
+    },
+    "version": {
+      "major": 1,
+      "minor": 20
+    },
+    "warnings": []
+  },
+  "path": "testdata/full-text.iso",
+  "schema": 1
+}

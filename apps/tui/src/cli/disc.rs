@@ -24,17 +24,34 @@ pub fn normalise_spec(spec: &str) -> String {
     }
 }
 
+/// Writes characters that can control a terminal (DEL, C1, bidi and other invisible ones) as JSON `\\uXXXX` escapes, so
+/// that printing the document to a terminal cannot act on them. The decoded JSON value is unchanged.
+fn escape_invisible(json: &str) -> String {
+    let mut o = String::with_capacity(json.len());
+    for c in json.chars() {
+        if c as u32 >= 0x7f && dsdbox_sacd::text::is_invisible(c) {
+            let mut b = [0u16; 2];
+            for u in c.encode_utf16(&mut b) {
+                o.push_str(&format!("\\u{u:04x}"));
+            }
+        } else {
+            o.push(c);
+        }
+    }
+    o
+}
+
 pub fn info(a: InfoArgs) -> i32 {
     let (json, images) = (a.json, a.images);
     let mut rc = 0;
     let mut out = Vec::new();
-    for spec in &images {
-        let spec = &normalise_spec(spec);
+    for given in &images {
+        let spec = &normalise_spec(given);
         let src = from_spec(spec);
         let cancel = CancelToken::new();
         let mut sink = |_: Event| {};
         let dir = std::env::temp_dir();
-        let r = src
+        let r: Result<serde_json::Value, String> = src
             .open(
                 Want::Toc,
                 &mut dsdbox_sacd::source::Ctx {
@@ -43,28 +60,45 @@ pub fn info(a: InfoArgs) -> i32 {
                     workdir: &dir,
                 },
             )
-            .and_then(|o| read_info(&o.image));
-        match r {
-            Ok(info) => {
+            .map_err(|e| e.to_string())
+            .and_then(|o| {
                 if json {
-                    out.push(serde_json::json!({"path": spec, "disc": info}));
+                    // `path` is the argument as given, not the normalised form used to open it.
+                    dsdbox_sacd::info_json::read_document(given, &o.image)
+                        .map_err(|e| e.to_string())
+                        .and_then(|d| serde_json::to_value(d).map_err(|e| e.to_string()))
                 } else {
-                    print_info(spec, &info);
+                    read_info(&o.image).map_err(|e| e.to_string()).map(|i| {
+                        print_info(spec, &i);
+                        serde_json::Value::Null
+                    })
+                }
+            });
+        match r {
+            Ok(v) => {
+                if json {
+                    out.push(v);
                 }
             }
             Err(e) => {
-                eprintln!("{}: {}", for_terminal(spec), for_terminal(&e.to_string()));
+                eprintln!("{}: {}", for_terminal(spec), for_terminal(&e));
                 rc = 1;
             }
         }
     }
     if json {
-        let v = if out.len() == 1 {
-            out.remove(0)
+        // One image given: its document, or nothing on standard output when it cannot be read. Several given:
+        // an array of the documents that could be read, in the order given (possibly empty).
+        if images.len() == 1 {
+            if let Some(v) = out.pop() {
+                println!("{}", escape_invisible(&serde_json::to_string_pretty(&v).unwrap_or_default()));
+            }
         } else {
-            serde_json::Value::Array(out)
-        };
-        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+            println!(
+                "{}",
+                escape_invisible(&serde_json::to_string_pretty(&serde_json::Value::Array(out)).unwrap_or_default())
+            );
+        }
     }
     rc
 }
