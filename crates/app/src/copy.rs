@@ -1,11 +1,12 @@
-//! The Copy a disc page: list the disc in an ISO or a PS3, choose format and area, copy it.
+//! The Copy a disc page: list the disc in an ISO or a PS3, look its names up, choose format and area, copy it.
 //!
-//! Not here yet: the MusicBrainz lookup of a loaded disc and the question about files that exist (issue 79). Until
-//! then a copy leaves existing files alone and looks the disc up itself, which are the core's defaults.
+//! A listed disc is looked up on MusicBrainz at once, unless the user turned that off; the copy uses what was found.
+//! Before a copy starts, the files it would write are checked: when some are there already, the page asks what to
+//! do with them.
 
 use dsdbox_core::{
-    check_ps3_address, AreaChoice, AreaInfo, DiscInfo, DsdContainer, Existing, IsoSpec, Job, JobId, JobResult, JobSpec, JobState, Outcome,
-    Page, Ps3Spec,
+    check_ps3_address, lookup_key_iso, lookup_key_ps3, AreaChoice, AreaInfo, DiscInfo, DsdContainer, Existing, ExistingCheck, IsoSpec, Job,
+    JobId, JobResult, JobSpec, JobState, LookupInfo, LookupStatus, Outcome, Page, Ps3Spec, Summary,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -28,7 +29,17 @@ pub enum Source {
     Ps3 { host: String, port: u16 },
 }
 
-/// Tells the answer to the newest `Effect::Probe` from the answers to earlier ones.
+impl Source {
+    /// The disc's name in `LookupInfo::key` and `Core::lookup_cancel`.
+    fn lookup_key(&self) -> String {
+        match self {
+            Source::Iso(path) => lookup_key_iso(path),
+            Source::Ps3 { host, port } => lookup_key_ps3(host, *port),
+        }
+    }
+}
+
+/// Tells the answer to the newest `Effect::Probe` or `Effect::CheckExisting` from the answers to earlier ones.
 pub type RequestId = u64;
 
 /// A listed disc, with the area chosen for it.
@@ -38,6 +49,8 @@ struct Loaded {
     disc: DiscInfo,
     /// `None` for a disc without areas.
     area: Option<AreaChoice>,
+    /// The newest news of its lookup; `None` until there is some, and when lookups are off.
+    lookup: Option<LookupInfo>,
 }
 
 /// What one of the two sources holds. Each keeps its own, so changing between them loses nothing.
@@ -53,6 +66,16 @@ struct Slot {
 enum Copying {
     #[default]
     Idle,
+    /// The core counts the files that are there already.
+    Checking {
+        request: RequestId,
+        spec: JobSpec,
+    },
+    /// The user is asked what to do with them.
+    Asking {
+        spec: JobSpec,
+        found: ExistingCheck,
+    },
     /// The job is on its way to the engine and has no id yet.
     Starting {
         cancel: bool,
@@ -81,6 +104,8 @@ pub struct State {
     port: String,
     iso: Slot,
     ps3: Slot,
+    /// Discs are looked up on MusicBrainz.
+    lookup: bool,
     container: DsdContainer,
     out_dir: PathBuf,
     copying: Copying,
@@ -96,6 +121,7 @@ impl State {
             port: "2002".into(),
             iso: Slot::default(),
             ps3: Slot::default(),
+            lookup: true,
             container: DsdContainer::default(),
             out_dir,
             copying: Copying::default(),
@@ -115,14 +141,18 @@ impl State {
             SourceKind::Ps3 => &mut self.ps3,
         }
     }
+    /// From the check for existing files to the end of the job.
     fn copy_active(&self) -> bool {
-        matches!(self.copying, Copying::Starting { .. } | Copying::Running { .. })
+        !matches!(self.copying, Copying::Idle | Copying::Ended { .. })
+    }
+    fn next_request(&mut self) -> RequestId {
+        self.last_request += 1;
+        self.last_request
     }
 
     /// Asks for the listing of `source` on the page's current side. A copy that runs goes on.
     fn probe(&mut self, source: Source) -> Effect {
-        self.last_request += 1;
-        let request = self.last_request;
+        let request = self.next_request();
         *self.slot_mut() = Slot {
             probing: Some((request, source.clone())),
             ..Slot::default()
@@ -133,9 +163,10 @@ impl State {
         Effect::Probe { request, source }
     }
 
+    /// The copy as the page is set now, with existing files left alone.
     fn copy_spec(&self) -> Option<JobSpec> {
         let l = self.slot().loaded.as_ref()?;
-        let (out_dir, container, area) = (self.out_dir.clone(), self.container, l.area);
+        let (out_dir, container, area, lookup) = (self.out_dir.clone(), self.container, l.area, self.lookup);
         Some(match l.source.clone() {
             Source::Iso(iso) => JobSpec::DiscIso(IsoSpec {
                 iso,
@@ -143,7 +174,7 @@ impl State {
                 area,
                 tracks: vec![],
                 container,
-                lookup: true,
+                lookup,
                 existing: Existing::default(),
             }),
             Source::Ps3 { host, port } => JobSpec::DiscPs3(Ps3Spec {
@@ -153,10 +184,18 @@ impl State {
                 container,
                 area,
                 tracks: vec![],
-                lookup: true,
+                lookup,
                 existing: Existing::default(),
             }),
         })
+    }
+
+    fn submit(&mut self, mut spec: JobSpec, choice: Existing) -> Effect {
+        if let JobSpec::DiscIso(IsoSpec { existing, .. }) | JobSpec::DiscPs3(Ps3Spec { existing, .. }) = &mut spec {
+            *existing = choice;
+        }
+        self.copying = Copying::Starting { cancel: false };
+        Effect::Submit(spec)
     }
 }
 
@@ -181,7 +220,11 @@ pub enum Intent {
     /// Ignored for an area the disc does not have.
     SetArea(AreaChoice),
     SetOutDir(PathBuf),
+    /// Look discs up on MusicBrainz, or stop doing so. Applies at once to the discs that are listed.
+    SetLookup(bool),
     Copy,
+    /// The answer to `ViewModel::prompt`. `CancelCopy` closes the question without a copy.
+    AnswerExisting(Existing),
     CancelCopy,
     /// Not from the user: the answer to an effect, or news of the copy.
     Reply(Reply),
@@ -195,6 +238,13 @@ pub enum Reply {
     Probed {
         request: RequestId,
         result: Result<DiscInfo, String>,
+    },
+    /// `dsdbox_core::Event::Lookup`; news of other discs is ignored.
+    Lookup(LookupInfo),
+    /// The answer to `Effect::CheckExisting`, with its request number.
+    Checked {
+        request: RequestId,
+        result: Result<ExistingCheck, String>,
     },
     /// The answer to `Effect::Submit`. It must arrive before any `Job` or `Finished` of that job.
     Submitted(JobId),
@@ -210,6 +260,13 @@ pub enum Reply {
 pub enum Effect {
     /// List the disc (`Core::probe_iso`, `Core::probe_ps3`) and answer with `Reply::Probed`. It can take seconds.
     Probe { request: RequestId, source: Source },
+    /// `Core::lookup_iso`, `Core::lookup_ps3`. The news arrives as `Reply::Lookup`.
+    Lookup(Source),
+    /// `Core::lookup_cancel` with this key. There is no answer.
+    CancelLookup(String),
+    /// `Core::check_existing` for this one job; answer with `Reply::Checked`. It waits for a running lookup, which
+    /// can take minutes.
+    CheckExisting { request: RequestId, spec: JobSpec },
     /// `Core::submit`; answer with `Reply::Submitted`.
     Submit(JobSpec),
     /// `Core::cancel`. The end of the job arrives as `Reply::Finished`.
@@ -264,15 +321,46 @@ pub fn update(mut state: State, intent: Intent) -> (State, Vec<Effect>) {
             s.out_dir = dir;
             vec![]
         }
+        Intent::SetLookup(on) if on == s.lookup => vec![],
+        Intent::SetLookup(on) => {
+            s.lookup = on;
+            let listed = [&mut s.iso, &mut s.ps3].into_iter().filter_map(|slot| slot.loaded.as_mut());
+            listed
+                .map(|l| {
+                    l.lookup = None;
+                    if on {
+                        Effect::Lookup(l.source.clone())
+                    } else {
+                        Effect::CancelLookup(l.source.lookup_key())
+                    }
+                })
+                .collect()
+        }
         Intent::Copy if s.copy_active() => vec![],
         Intent::Copy => match s.copy_spec() {
             Some(spec) => {
-                s.copying = Copying::Starting { cancel: false };
-                vec![Effect::Submit(spec)]
+                let request = s.next_request();
+                s.copying = Copying::Checking {
+                    request,
+                    spec: spec.clone(),
+                };
+                vec![Effect::CheckExisting { request, spec }]
             }
             None => vec![Effect::Notice(NO_DISC.into())],
         },
+        Intent::AnswerExisting(existing) => match std::mem::take(&mut s.copying) {
+            Copying::Asking { spec, .. } => vec![s.submit(spec, existing)],
+            other => {
+                s.copying = other;
+                vec![]
+            }
+        },
         Intent::CancelCopy => match &mut s.copying {
+            // nothing has started: there is nothing to stop, and a late answer to the check is ignored
+            Copying::Checking { .. } | Copying::Asking { .. } => {
+                s.copying = Copying::Idle;
+                vec![]
+            }
             Copying::Starting { cancel } => {
                 *cancel = true;
                 vec![]
@@ -299,11 +387,47 @@ fn reply(s: &mut State, r: Reply) -> Vec<Effect> {
             match result {
                 Ok(disc) => {
                     let area = first_area(&disc);
-                    slot.loaded = Some(Loaded { source, disc, area });
-                    vec![]
+                    let effects = if s.lookup { vec![Effect::Lookup(source.clone())] } else { vec![] };
+                    slot.loaded = Some(Loaded {
+                        source,
+                        disc,
+                        area,
+                        lookup: None,
+                    });
+                    effects
                 }
                 Err(e) => {
                     slot.error = Some(format!("Could not read the disc: {e}"));
+                    vec![Effect::Notice(e)]
+                }
+            }
+        }
+        Reply::Lookup(info) => {
+            let listed = [&mut s.iso, &mut s.ps3].into_iter().filter_map(|slot| slot.loaded.as_mut());
+            if s.lookup {
+                for l in listed.filter(|l| l.source.lookup_key() == info.key) {
+                    l.lookup = Some(info.clone());
+                }
+            }
+            vec![]
+        }
+        Reply::Checked { request, result } => {
+            let spec = match &s.copying {
+                Copying::Checking { request: asked, spec } if *asked == request => spec.clone(),
+                _ => return vec![], // cancelled meanwhile
+            };
+            match result {
+                Ok(found) if found.existing > 0 => {
+                    s.copying = Copying::Asking { spec, found };
+                    vec![]
+                }
+                Ok(_) => vec![s.submit(spec, Existing::Skip)],
+                Err(e) => {
+                    s.copying = Copying::Ended {
+                        state: JobState::Failed,
+                        text: e.clone(),
+                        folder: String::new(),
+                    };
                     vec![Effect::Notice(e)]
                 }
             }
@@ -338,17 +462,23 @@ fn reply(s: &mut State, r: Reply) -> Vec<Effect> {
             if !matches!(s.copying, Copying::Running { job, .. } if job == r.id) {
                 return vec![];
             }
-            let (state, text) = match r.outcome {
+            let (state, notice) = match r.outcome {
                 Outcome::Done => (JobState::Done, "Disc copy finished".to_string()),
                 Outcome::Cancelled => (JobState::Cancelled, "Disc copy cancelled".to_string()),
                 Outcome::Failed(e) => (JobState::Failed, e),
             };
+            // a finished copy says what it did with its files
+            let summary = r
+                .data
+                .as_ref()
+                .filter(|_| state == JobState::Done)
+                .and_then(|d| Summary::deserialize(d).ok());
             s.copying = Copying::Ended {
                 state,
-                text: text.clone(),
+                text: summary.map_or_else(|| notice.clone(), |s| s.text()),
                 folder: r.out_dir,
             };
-            vec![Effect::Notice(text)]
+            vec![Effect::Notice(notice)]
         }
     }
 }
@@ -408,9 +538,14 @@ pub struct AreaView {
 
 #[derive(Clone, PartialEq, Debug, Serialize)]
 pub struct DiscView {
+    /// From MusicBrainz when the disc was found there, else the disc's own.
     pub title: String,
-    /// Empty when the disc names nobody, or only repeats its title.
+    /// Empty when nobody is named, or only the title is repeated.
     pub artist: String,
+    /// The front cover as a `data:` URL, when one was found.
+    pub cover: Option<String>,
+    /// How the MusicBrainz lookup goes; empty when it is off.
+    pub lookup: String,
     /// What to know about the disc's own text; often empty.
     pub note: String,
     /// All areas in one line.
@@ -440,6 +575,18 @@ pub struct ResultView {
     pub folder: String,
 }
 
+/// A question that has to be answered before the page goes on.
+#[derive(Clone, PartialEq, Debug, Serialize)]
+pub struct PromptView {
+    pub title: &'static str,
+    pub text: String,
+    pub hint: &'static str,
+    /// Sent back with `Intent::AnswerExisting`. The selected one is the safe one.
+    pub choices: Vec<Choice<Existing>>,
+    /// Sends `Intent::CancelCopy`.
+    pub cancel: &'static str,
+}
+
 /// The page as every front end shows it.
 #[derive(Clone, PartialEq, Debug, Serialize)]
 pub struct ViewModel {
@@ -461,9 +608,14 @@ pub struct ViewModel {
     pub failed: bool,
     pub disc: Option<DiscView>,
     pub formats: Vec<Choice<DsdContainer>>,
+    /// Discs are looked up, and the words for that switch.
+    pub lookup: bool,
+    pub lookup_label: &'static str,
     pub out_dir: String,
     pub can_copy: bool,
     pub can_cancel: bool,
+    /// Files are there already: what to do with them.
+    pub prompt: Option<PromptView>,
     pub progress: Option<ProgressView>,
     /// How the last copy ended.
     pub result: Option<ResultView>,
@@ -481,7 +633,15 @@ pub fn view(s: &State) -> ViewModel {
         (_, _, SourceKind::Ps3) => "Connect to the PS3 to list its disc.".into(),
     };
     let (progress, result) = match &s.copying {
-        Copying::Idle => (None, None),
+        Copying::Idle | Copying::Asking { .. } => (None, None),
+        Copying::Checking { .. } => {
+            let checking = ProgressView {
+                pct: None,
+                label: "Checking…".into(),
+                message: String::new(),
+            };
+            (Some(checking), None)
+        }
         Copying::Starting { cancel } => (Some(progress(0.0, "", "", *cancel)), None),
         Copying::Running {
             pct,
@@ -520,19 +680,51 @@ pub fn view(s: &State) -> ViewModel {
         loading,
         hint,
         failed: slot.error.is_some(),
-        disc: slot.loaded.as_ref().map(disc_view),
+        disc: slot.loaded.as_ref().map(|l| disc_view(l, s.lookup)),
         formats: choices(&[DsdContainer::Dsf, DsdContainer::Dff], Some(s.container), |c| match c {
             DsdContainer::Dsf => "DSF",
             DsdContainer::Dff => "DFF",
         }),
+        lookup: s.lookup,
+        lookup_label: "Look up names and cover art (MusicBrainz)",
         out_dir: s.out_dir.display().to_string(),
         can_copy: slot.loaded.is_some() && !s.copy_active(),
-        can_cancel: matches!(
-            s.copying,
-            Copying::Starting { cancel: false } | Copying::Running { cancel: false, .. }
-        ),
+        can_cancel: s.copy_active()
+            && !matches!(
+                s.copying,
+                Copying::Starting { cancel: true } | Copying::Running { cancel: true, .. }
+            ),
+        prompt: match &s.copying {
+            Copying::Asking { found, .. } => Some(existing_prompt(found)),
+            _ => None,
+        },
         progress,
         result,
+    }
+}
+
+fn existing_prompt(c: &ExistingCheck) -> PromptView {
+    let files = if c.total == 1 { "file" } else { "files" };
+    let exist = if c.existing == 1 { "exists" } else { "exist" };
+    let place = if c.folder.is_empty() {
+        String::new()
+    } else {
+        format!(" in {}", c.folder)
+    };
+    PromptView {
+        title: "Files already exist",
+        text: format!("{} of {} {files} already {exist}{place}.", c.existing, c.total),
+        hint: "Nothing is overwritten unless you choose Replace.",
+        choices: choices(
+            &[Existing::Skip, Existing::Replace, Existing::KeepBoth],
+            Some(Existing::Skip),
+            |e| match e {
+                Existing::Skip => "Skip existing",
+                Existing::Replace => "Replace",
+                Existing::KeepBoth => "Keep both",
+            },
+        ),
+        cancel: "Cancel",
     }
 }
 
@@ -551,8 +743,32 @@ fn progress(pct: f64, message: &str, left: &str, cancel: bool) -> ProgressView {
     }
 }
 
-fn disc_view(l: &Loaded) -> DiscView {
+/// How the lookup of a listed disc goes, in words. Without news it has just been asked for.
+fn lookup_text(news: Option<&LookupInfo>) -> String {
+    match news.map_or(LookupStatus::Running, |i| i.status) {
+        LookupStatus::Running => "Looking up on MusicBrainz…".into(),
+        LookupStatus::Matched => {
+            let (title, artist, year) = news.map_or(("", "", ""), |i| (i.title.as_str(), i.artist.as_str(), i.year.as_str()));
+            let names = [title, artist].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>();
+            let year = if year.is_empty() { String::new() } else { format!(" ({year})") };
+            format!("Matched: {}{year}", names.join(" · "))
+        }
+        LookupStatus::NoMatch => "No MusicBrainz match; using the disc's own text".into(),
+        LookupStatus::Failed => "MusicBrainz did not answer (busy or offline); using the disc's own text".into(),
+        LookupStatus::NoNetwork => {
+            "This Flatpak has no network access, so names and cover art are not looked up; using the disc's own text".into()
+        }
+    }
+}
+
+fn disc_view(l: &Loaded, lookup: bool) -> DiscView {
     let d = &l.disc;
+    let matched = l.lookup.as_ref().filter(|i| i.status == LookupStatus::Matched);
+    // a release without a title does not hide the disc's own
+    let (title, artist) = match matched {
+        Some(m) if !m.title.is_empty() => (&m.title, &m.artist),
+        _ => (&d.title, &d.artist),
+    };
     let areas = d
         .areas
         .iter()
@@ -560,13 +776,11 @@ fn disc_view(l: &Loaded) -> DiscView {
     let all = area_choices(d);
     let taken = |a: &&AreaInfo| l.area == Some(AreaChoice::Both) || l.area == Some(a.area);
     DiscView {
-        title: if d.title.is_empty() {
-            "Untitled disc".into()
-        } else {
-            d.title.clone()
-        },
-        artist: if d.artist == d.title { String::new() } else { d.artist.clone() },
-        note: d.note.clone(),
+        title: if title.is_empty() { "Untitled disc".into() } else { title.clone() },
+        artist: if artist == title { String::new() } else { artist.clone() },
+        cover: matched.and_then(|m| m.cover.clone()),
+        lookup: if lookup { lookup_text(l.lookup.as_ref()) } else { String::new() },
+        note: if matched.is_some() { String::new() } else { d.note.clone() },
         areas: if d.areas.is_empty() {
             "No areas".into()
         } else {

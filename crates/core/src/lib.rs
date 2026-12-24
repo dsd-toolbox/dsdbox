@@ -19,6 +19,7 @@ pub mod words;
 pub use crate::added_converters::{AddedCheck, AddedConverters, AddedList, ToolKind};
 pub use crate::converters::{Converter, ConverterSearch, InstallStep, ReadsDsf};
 pub use crate::core::{default_output_dir, output_dir_in, Core};
+pub use crate::engine::lookup::{key_iso as lookup_key_iso, key_ps3 as lookup_key_ps3};
 pub use crate::engine::ps3::{check_address as check_ps3_address, Ps3Backend, SacdPs3};
 pub use crate::engine::tags::Tags;
 pub use crate::engine::{Ctx, EngineError, EngineOutput};
