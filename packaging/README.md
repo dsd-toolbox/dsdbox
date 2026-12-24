@@ -93,7 +93,7 @@ Runs `deb/make-debs.sh` (dpkg-deb) in a debian:13 container and writes `dist/deb
 
 It installs `dsdbox-cli`, measures a file up to the report, installs `dsdbox`, starts it on a virtual screen until its page is
 drawn, and removes both. CI (`.forgejo/workflows/deb.yml`) builds both files and runs this test on Debian 13 and Ubuntu 24.04:
-on a pull request that changes the packaging, every week, and by hand.
+on a pull request that changes the packaging, every week, and by hand. It also runs `lintian` on both; an error of lintian fails it.
 
 ## 5. macOS and Windows (unsigned)
 

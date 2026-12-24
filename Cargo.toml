@@ -27,6 +27,8 @@ codegen-units = 1
 strip = true
 
 [profile.release.package.dsdbox-gui]
+# Cargo does not pass `strip` of [profile.release] on to a package with a section of its own: without this the symbols ship.
+strip = true
 opt-level = "s"
 
 [profile.dev.package.scarletbook]
