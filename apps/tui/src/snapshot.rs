@@ -339,10 +339,8 @@ mod tests {
 
     /// The Copy page with the simulated disc listed; `existing` of its files are there already.
     fn listed_app(existing: usize, ascii: bool) -> App {
-        let engine = FakeEngine {
-            existing,
-            ..FakeEngine::new()
-        };
+        let mut engine = FakeEngine::new();
+        engine.existing = existing;
         let mut app = crate::build_app(Box::new(engine), &["/discs/a.iso".into()], ascii);
         app.model.set_out_dir("/music".into());
         app.tick(1000); // listed
