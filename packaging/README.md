@@ -73,26 +73,45 @@ Builds with dpkg-deb in a debian:13 container and writes `dist/deb/dsdbox_0.1.0~
 
     podman run --rm -v packaging/dist/deb:/d:Z docker.io/library/ubuntu:24.04 sh -c 'mkdir /tmp/i && cp /d/*.deb /tmp/i && chmod -R a+rX /tmp/i && apt-get update -qq && apt-get install -y /tmp/i/*.deb && dsdbox --version'
 
-## 5. macOS and Windows (untested)
+## 5. macOS and Windows (unsigned)
 
-`tauri.bundle.conf.json` overlays the app's `tauri.conf.json` and selects dmg and NSIS installers
-(NSIS only: WiX msi rejects the `-beta.1` suffix). `github/release.yml` builds both on hosted runners, unsigned, and
-uploads each installer with a SHA256SUMS file. Install it and lint it:
+`tauri.bundle.conf.json` overlays the app's `tauri.conf.json` and selects the app bundle, dmg and NSIS installers
+(NSIS only on Windows: WiX msi rejects the `-beta.1` suffix). One script per OS builds both apps, runs the smoke test
+(`dsdbox --version`, `--dump` on `testdata/test-stereo-dsd64-1khz.dsf`), runs `cargo test -p dsdbox-core --release`
+(real conversions) and packages into `out/`:
+
+- Windows: `ci/windows.ps1` (Windows PowerShell; needs rustup and the MSVC Build Tools; fetches its own CMake). Writes
+  `dsdbox-0.1.0-beta.1-x86_64-windows-unsigned-setup.exe` (NSIS), `dsdbox-0.1.0-beta.1-x86_64-windows-unsigned.zip`
+  (both binaries and LICENSE) and `SHA256SUMS`.
+- macOS: `ci/mac.sh` (needs the Xcode command line tools and CMake; installs rustup when missing). Writes
+  `dsdbox-0.1.0-beta.1-aarch64-macos-unsigned.dmg`, `...-unsigned-app.zip` and `SHA256SUMS`.
+
+Unsigned files carry `-unsigned` in the name, which the files of `github/release.yml` do not. Check them against
+`SHA256SUMS` first. Windows SmartScreen shows "unknown publisher" (More info, Run anyway). On macOS Gatekeeper blocks
+the first start: right-click the app, Open (or `xattr -dr com.apple.quarantine "dsdbox.app"`). Signing comes later:
+Windows with the Certum token, macOS with the Developer ID plus notarisation.
+
+The project's own CI builds Windows only, from `.forgejo/workflows/desktop.yml` (workflow_dispatch, tags `v*`, and pull
+requests that change the Windows packaging). It has no macOS job yet. `ci/mac-run.sh` is
+ready for one: it runs `ci/mac.sh` in a throw-away Mac VM when the caller sets `MAC_TRY_SSH`; `ci/mac-run-test.sh` tests
+it without a Mac. `github/release.yml` builds the released installers on GitHub hosted runners, macOS included, with its own steps
+(no scripts from `ci/`). Install and lint it:
 
     mkdir -p ../.github/workflows && cp github/release.yml ../.github/workflows/release.yml
     podman run --rm -v ..:/w:Z -w /w docker.io/rhysd/actionlint:latest
+
+Both scripts take the versions of Rust, `tauri-cli` and (Windows) CMake from `ci/tools.env` (exact versions; change them there). The CI job
+builds in a new, empty folder each time, but on one shared machine and account, so prefer the GitHub
+hosted runners for files that users install.
+
+By hand on a Mac or Windows machine, from the repository root: `sh packaging/ci/mac.sh`, or
+`powershell -File packaging\ci\windows.ps1`.
 
 `github/release.yml` also builds the Linux packages on GitHub's runner, creates the release, signs and publishes the apt
 repository (`apt-repo.sh`, key fingerprint in `apt-signing-key.fpr`, secret `APT_SIGNING_KEY` of the environment `release`)
 and COPR builds the release from source (`rpm/dsdbox-src.spec`, vendored crates, offline) through `.copr/Makefile` and `rpm/make-srpm.sh`.
 `.copr/Makefile` stops unless the tag `v` + `VERSION` points at the checked-out commit; `rpm/make-srpm.sh REF OUTDIR` takes any
 commit, for a dry run. User commands: `docs/install.md`.
-
-Local equivalent on a Mac or Windows machine, from `apps/tauri/src-tauri`:
-
-    cargo install tauri-cli --version "=2.13.1" --locked
-    cargo tauri icon icons/icon.png
-    cargo tauri build --config ../../../packaging/tauri.bundle.conf.json
 
 ## Size budget
 
