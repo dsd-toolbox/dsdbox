@@ -7,7 +7,7 @@ use dsdbox_sacd::extract::FetchHandle;
 use dsdbox_sacd::id3;
 use dsdbox_sacd::musicbrainz::{self as mb, Replay};
 use dsdbox_sacd::source::{open_disc, Ctx, DiscSource};
-use dsdbox_sacd::{copy, CancelToken, Container, IsoSource, Options, Want};
+use dsdbox_sacd::{copy, lookup_areas, CancelToken, Container, IsoSource, Options, Want};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -277,6 +277,46 @@ fn no_match_or_no_service_gives_the_plain_copy() {
         .any(|e| matches!(e, Event::Warning { message } if message.contains("lookup failed"))));
     assert_eq!(rep.exit_code(), 0);
     assert_eq!(tree(plain.path()), tree(down.path()));
+}
+
+#[test]
+fn an_earlier_lookup_is_used_for_its_own_disc_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = Arc::new(service());
+    let found = lookup_areas(&IsoSource(iso()), &opts(dir.path(), &r), &CancelToken::new(), &mut |_| {}).unwrap();
+    assert!(found.areas[0].matched.is_some());
+    // the same disc with other catalogue numbers
+    let mut data = std::fs::read(iso()).unwrap();
+    let from = b"-CAT-0042";
+    let at: Vec<usize> = (0..=data.len() - from.len()).filter(|&i| data[i..].starts_with(from)).collect();
+    assert!(!at.is_empty());
+    for i in at {
+        data[i..i + from.len()].copy_from_slice(b"-CAT-0043");
+    }
+    let other = dir.path().join("other.iso");
+    std::fs::write(&other, data).unwrap();
+
+    let quiet = Arc::new(Replay::default());
+    let copy_of = |disc: PathBuf, out: &str, musicbrainz: bool| {
+        let o = Options {
+            musicbrainz,
+            prefetched: Some(Arc::new(found.clone())),
+            ..opts(&dir.path().join(out), &quiet)
+        };
+        copy(&IsoSource(disc), &o, &CancelToken::new(), &mut |_| {}).unwrap().files[0]
+            .display()
+            .to_string()
+    };
+    let own = copy_of(iso(), "own", true);
+    assert!(own.ends_with("MB Album [SACD]/01 - MB Title 1.dsf"), "{own}");
+    assert!(quiet.asked.lock().unwrap().is_empty(), "its own lookup is enough");
+    let off = copy_of(other.clone(), "off", false);
+    assert!(off.ends_with("Album artist/Album title [SACD]/01 - Title 1.dsf"), "{off}");
+    assert!(quiet.asked.lock().unwrap().is_empty());
+    let on = copy_of(other, "on", true);
+    assert!(on.ends_with("Album artist/Album title [SACD]/01 - Title 1.dsf"), "{on}");
+    let asked = quiet.asked.lock().unwrap();
+    assert!(asked.iter().any(|u| u.contains("CAT-0043")), "{asked:?}");
 }
 
 #[test]
