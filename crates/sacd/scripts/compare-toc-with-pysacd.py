@@ -67,9 +67,7 @@ class Comparison:
         same_time = want.total_frames == got["total_frames"]
         for part in ("minutes", "seconds", "frames"):
             self.eq("Timecode", f"{where} {name}", part, getattr(want, part), got[part],
-                    "warnings": "the wording and number of messages depend on the scarletbook version and are informative only; pysacd "
-                "keeps an area's messages with the area, disc.warnings has all of them",
-    "track-time-parts" if derived and same_time else None)
+                    "track-time-parts" if derived and same_time else None)
         self.eq("Timecode", f"{where} {name}", "total_frames", want.total_frames, got["total_frames"])
         self.eq("Timecode", f"{where} {name}", "seconds_float", want.seconds_float, got["total_frames"] / 75)
 
