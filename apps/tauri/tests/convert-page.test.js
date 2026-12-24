@@ -72,13 +72,16 @@ async function start(core = {}) {
     openFiles: async exts => { calls.push(['openFiles', plain(exts)]); return ['/in/picked.dsf']; },
     openFolder: async () => '/other', defaultOutput: async () => '/out', fileSize: async () => 1000,
     snapshot: async () => ({ jobs: [], results: [] }), measureStatus: async () => ({}),
+    findConverters: async () => ({ note: '', help: [], converters: [] }),
     takeOpenFile: async () => null, demoFiles: async () => [], notify: async () => {},
     onStopped() {}, onLookup() {}, onOpenFile() {}, onMenu() {}, onRemoved() {},
     onJob(f) { on.job = f; }, onResult(f) { on.result = f; }, onDrop(f) { on.drop = f; },
     ...core,
   };
   const window = { shell, openFolderUi: { createOpenFolderHandler: () => ({ open() {} }) } };
-  vm.runInNewContext(read('app.js') + '\nwindow.go = go;', { window, document: root, console, setTimeout: () => 0 });
+  const context = vm.createContext({ window, document: root, console, setTimeout: () => 0 });
+  vm.runInContext(read('converters.js'), context); // the Measure page draws its card
+  vm.runInContext(read('app.js') + '\nwindow.go = go;', context);
   await settle();
   window.go('Convert');
   const $ = sel => root.querySelector(sel);
