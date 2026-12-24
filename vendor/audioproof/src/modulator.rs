@@ -1,15 +1,16 @@
-// DEDUP: delta-sigma modulator and interpolation chain: also in dsd-upsample (dsd-upsample-rs); to be merged into one shared library after the audit.
+// DEDUP: delta-sigma modulator and interpolation chain: our upsampler has them too; to be merged into one shared library.
 //! The reference PCM -> DSD modulator (port of `encode.py` and `csrc/dsm.c`).
 //!
 //! * [`dsm_run`] is the C loop, operation for operation, without fused multiply-add: given the
 //!   same input, coefficients and state it writes the same bits and counters (bit-identical).
-//! * [`design_ntf`] reproduces the noise transfer function design (Legendre zeros, Butterworth
-//!   poles bisected to a gain): within a few ulp of numpy/scipy, see `tests/m2.rs`.
+//! * [`design_ntf`] takes the stored coefficients of the Python tool; [`compute_ntf`] reproduces their design
+//!   (Legendre zeros, Butterworth poles bisected to a gain) within a few ulp of numpy/scipy, see `tests/m2.rs`.
 //! * The interpolation chain runs in pieces ([`Upsampler`]); memory is a few pieces whatever the
 //!   signal length. The FFT convolutions differ from scipy's in the last bits, so a whole
 //!   [`encode`] agrees with the Python stream in distribution but not bit for bit (the loop is
 //!   chaotic: one part in 1e14 at its input writes another stream).
 
+use crate::control::{Control, NoControl};
 use crate::error::{Error, Result};
 use dsd_signal::conv::oaconvolve;
 use dsd_signal::fft::{leggauss_nodes, poly_real};
@@ -17,7 +18,9 @@ use dsd_signal::fir::firwin_lowpass;
 use dsd_signal::iir::{butter_zpk, freqz, Btype};
 use dsd_signal::window::Window;
 use dsd_signal::Complex64;
+use std::collections::HashMap;
 use std::f64::consts::PI;
+use std::sync::OnceLock;
 
 pub const DSD_BASE: u32 = 44100 * 64;
 /// Overload limit on the quantiser input.
@@ -40,8 +43,62 @@ fn legendre_zeros(order: usize, fs: f64, band: f64) -> Vec<Complex64> {
     zeros
 }
 
+/// `(b, a)` of one design.
+type Ntf = (Vec<f64>, Vec<f64>);
+
+/// The stored designs, the same file as the Python version's: exact numbers as
+/// C hexadecimal floats, keyed by (order, bits of the gain, rate).
+fn stored_ntfs() -> &'static HashMap<(usize, u64, u64), Ntf> {
+    static SET: OnceLock<HashMap<(usize, u64, u64), Ntf>> = OnceLock::new();
+    SET.get_or_init(|| {
+        let v: serde_json::Value = serde_json::from_str(include_str!("../data/ntf.json")).expect("ntf.json");
+        let poly = |e: &serde_json::Value, k: &str| -> Vec<f64> {
+            let c = e[k].as_array().expect("coefficients");
+            c.iter().map(|h| hex_f64(h.as_str().expect("hex"))).collect()
+        };
+        v["designs"]
+            .as_array()
+            .expect("designs")
+            .iter()
+            .map(|e| {
+                let key = (
+                    e["order"].as_u64().unwrap() as usize,
+                    e["hinf"].as_f64().unwrap().to_bits(),
+                    e["fs"].as_u64().unwrap(),
+                );
+                (key, (poly(e, "b"), poly(e, "a")))
+            })
+            .collect()
+    })
+}
+
+/// A C hexadecimal float as Python writes a normal number: `-0x1.ffc3613330f37p+2`.
+fn hex_f64(s: &str) -> f64 {
+    let (neg, s) = s.strip_prefix('-').map_or((false, s), |r| (true, r));
+    let (mant, exp) = s
+        .strip_prefix("0x1.")
+        .and_then(|r| r.split_once('p'))
+        .expect("a normal hexadecimal float");
+    let frac = u64::from_str_radix(&format!("{mant:0<13}"), 16).expect("mantissa");
+    let exp: i64 = exp.parse().expect("exponent");
+    f64::from_bits((u64::from(neg) << 63) | (((exp + 1023) as u64) << 52) | frac)
+}
+
 /// The monic NTF polynomials `(b, a)` in z^-1 with maximum out-of-band gain `hinf`.
+///
+/// The designs the modulator uses are stored, so that every machine and the Python tool modulate with the same
+/// numbers: the chain's distortion moves by several dB with the last bits of `b`. Any other design is computed.
 pub fn design_ntf(order: usize, hinf: f64, fs: f64, band: f64) -> (Vec<f64>, Vec<f64>) {
+    if band == 20000.0 && fs.fract() == 0.0 {
+        if let Some(d) = stored_ntfs().get(&(order, hinf.to_bits(), fs as u64)) {
+            return d.clone();
+        }
+    }
+    compute_ntf(order, hinf, fs, band)
+}
+
+/// The arithmetic behind [`design_ntf`].
+pub fn compute_ntf(order: usize, hinf: f64, fs: f64, band: f64) -> (Vec<f64>, Vec<f64>) {
     let b = poly_real(&legendre_zeros(order, fs, band));
     let make = |wn: f64| poly_real(&butter_zpk(order, wn, Btype::High).p);
     let gain = |wn: f64| {
@@ -150,8 +207,9 @@ pub fn stage_filters(stages: &[usize], atten_db: f64) -> Vec<(usize, Vec<f64>)> 
 }
 
 /// One interpolation stage as a stream: takes the input in any chunks, yields the output a piece at a time.
-pub struct Upsampler<I: Iterator<Item = Vec<f64>>> {
+pub struct Upsampler<'c, I: Iterator<Item = Vec<f64>>> {
     chunks: I,
+    ctl: &'c dyn Control,
     n: usize,
     l: usize,
     branches: Vec<(usize, Vec<f64>)>,
@@ -161,9 +219,10 @@ pub struct Upsampler<I: Iterator<Item = Vec<f64>>> {
     s: usize,
 }
 
-impl<I: Iterator<Item = Vec<f64>>> Upsampler<I> {
-    /// `n` is the total input length; `h` the stage's taps.
-    pub fn new(chunks: I, n: usize, l: usize, h: &[f64]) -> Self {
+impl<'c, I: Iterator<Item = Vec<f64>>> Upsampler<'c, I> {
+    /// `n` is the total input length; `h` the stage's taps. Once `ctl` is cancelled the stream ends: the caller has
+    /// to ask `ctl` itself whether the end is the real one.
+    pub fn new(chunks: I, n: usize, l: usize, h: &[f64], ctl: &'c dyn Control) -> Self {
         let half = (h.len() - 1) / 2;
         let hs: Vec<f64> = h.iter().map(|v| v * l as f64).collect();
         let branches: Vec<(usize, Vec<f64>)> = (0..l)
@@ -175,6 +234,7 @@ impl<I: Iterator<Item = Vec<f64>>> Upsampler<I> {
         let ahead = branches.iter().map(|b| b.0).max().unwrap();
         Upsampler {
             chunks,
+            ctl,
             n,
             l,
             branches,
@@ -186,7 +246,7 @@ impl<I: Iterator<Item = Vec<f64>>> Upsampler<I> {
     }
 }
 
-impl<I: Iterator<Item = Vec<f64>>> Iterator for Upsampler<I> {
+impl<I: Iterator<Item = Vec<f64>>> Iterator for Upsampler<'_, I> {
     type Item = Vec<f64>;
     fn next(&mut self) -> Option<Vec<f64>> {
         if self.s >= self.n {
@@ -202,6 +262,11 @@ impl<I: Iterator<Item = Vec<f64>>> Iterator for Upsampler<I> {
         }
         let mut y = vec![0.0; (e - s) * l];
         for (p, (off, hp)) in self.branches.iter().enumerate() {
+            // a stage above may have stopped in the pull, and one branch is one long convolution
+            if self.ctl.cancelled() {
+                self.s = self.n;
+                return None;
+            }
             let lo = (s + off).saturating_sub(hp.len() - 1);
             let hi = n.min(e + off);
             let c = if hi > lo {
@@ -234,7 +299,7 @@ pub fn interpolate_pieces<'a>(x: &'a [f64], ratio: usize, atten_db: f64) -> Resu
     let mut n = x.len();
     let mut it: Box<dyn Iterator<Item = Vec<f64>> + 'a> = Box::new(std::iter::once(x.to_vec()));
     for (l, h) in stage_filters(&stages(ratio)?, atten_db) {
-        it = Box::new(Upsampler::new(it, n, l, &h));
+        it = Box::new(Upsampler::new(it, n, l, &h, &NoControl));
         n *= l;
     }
     Ok(it)
@@ -291,13 +356,15 @@ pub type ChunkSource<'a> = &'a dyn Fn() -> Box<dyn Iterator<Item = Vec<f64>> + '
 pub fn encode(x: &[f64], fs: u32, dsd_rate: u32, design: Option<(usize, f64)>, headroom: f64) -> Result<(Vec<i8>, EncodeInfo)> {
     let mut bits = Vec::with_capacity(x.len() * (dsd_rate / fs) as usize);
     let src = || -> Box<dyn Iterator<Item = Vec<f64>> + '_> { Box::new(std::iter::once(x.to_vec())) };
-    let info = encode_stream(&src, x.len(), fs, dsd_rate, design, headroom, &mut bits)?;
+    let info = encode_stream(&src, x.len(), fs, dsd_rate, design, headroom, &mut bits, &NoControl)?;
     Ok((bits, info))
 }
 
 /// The streaming encoder: PCM comes from `source` in chunks (`n` samples in all), bits go to `sink`
 /// a piece at a time. Memory is a few pieces of 2^20 input samples whatever `n` is; the bits are
-/// only as large as the sink makes them.
+/// only as large as the sink makes them. `ctl` is asked for a cancel before every convolution and every
+/// 2^16 bits of the modulator loop, not only between pieces.
+#[allow(clippy::too_many_arguments)] // mirrors the reference signature
 pub fn encode_stream(
     source: ChunkSource,
     n: usize,
@@ -306,6 +373,7 @@ pub fn encode_stream(
     design: Option<(usize, f64)>,
     headroom: f64,
     sink: &mut dyn BitSink,
+    ctl: &dyn Control,
 ) -> Result<EncodeInfo> {
     let ratio = (dsd_rate / fs) as usize;
     if ratio as u32 * fs != dsd_rate {
@@ -316,29 +384,28 @@ pub fn encode_stream(
         Some(d) => vec![d],
         None => ladder(mult),
     };
-    let mut tries = 0;
     for (i, &(o, h)) in lad.iter().enumerate() {
         let last = i == lad.len() - 1;
         let (b, a) = design_ntf(o, h, dsd_rate as f64, 20000.0);
         sink.reset()?;
-        let (over, wmax, peak) = run_design(source(), n, ratio, &b, &a, headroom, last, sink)?;
+        let (over, wmax, peak) = run_design(source(), n, ratio, &b, &a, headroom, last, sink, ctl)?;
         if over == 0 || last {
             return Ok(EncodeInfo {
                 order: o,
                 hinf: h,
                 ntf: format!("order {o}, max gain {h}"),
                 overload_samples: over,
-                fallbacks: tries,
+                fallbacks: i,
                 max_w: (wmax * 1000.0).round() / 1000.0,
                 dsd_rate,
                 peak_input: peak,
             });
         }
-        tries += 1;
     }
     unreachable!()
 }
 
+#[allow(clippy::too_many_arguments)] // mirrors the reference signature
 fn run_design<'a>(
     chunks: Box<dyn Iterator<Item = Vec<f64>> + 'a>,
     n: usize,
@@ -348,13 +415,14 @@ fn run_design<'a>(
     headroom: f64,
     run_on: bool,
     sink: &mut dyn BitSink,
+    ctl: &'a dyn Control,
 ) -> Result<(u64, f64, f64)> {
     let mut st = DsmState::new(a.len() - 1);
     let (mut over, mut wmax, mut peak) = (0u64, 0.0f64, 0.0f64);
     let mut it: Box<dyn Iterator<Item = Vec<f64>> + 'a> = chunks;
     let mut len = n;
     for (l, h) in stage_filters(&stages(ratio)?, 160.0) {
-        it = Box::new(Upsampler::new(it, len, l, &h));
+        it = Box::new(Upsampler::new(it, len, l, &h, ctl));
         len *= l;
     }
     let mut blk = vec![];
@@ -364,11 +432,19 @@ fn run_design<'a>(
         }
         peak = up.iter().fold(peak, |m, v| m.max(v.abs()));
         blk.resize(up.len(), 0i8);
-        over += dsm_run(&up, &mut blk, b, a, &mut st, OVERLOAD_LIMIT, &mut wmax);
+        for (u, v) in up.chunks(1 << 16).zip(blk.chunks_mut(1 << 16)) {
+            if ctl.cancelled() {
+                return Err(Error::Cancelled);
+            }
+            over += dsm_run(u, v, b, a, &mut st, OVERLOAD_LIMIT, &mut wmax);
+        }
         sink.push(&blk)?;
         if over > 0 && !run_on {
             break;
         }
+    }
+    if ctl.cancelled() {
+        return Err(Error::Cancelled); // the interpolation ends early then, so the loop above may look finished
     }
     Ok((over, wmax, peak))
 }

@@ -139,7 +139,7 @@ fn look(m: &dyn Machine, path: &Path) -> Option<Seen> {
         return None;
     }
     let size = std::fs::metadata(path).ok()?.len();
-    let sha256 = dsd_measure::dsd::sha256_path(path).ok()?;
+    let sha256 = audioproof::dsd::sha256_path(path).ok()?;
     Some(Seen { size, sha256 })
 }
 

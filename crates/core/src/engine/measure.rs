@@ -1,5 +1,5 @@
 //! Measure. Not in this beta: the app ships no Python, so it does not call the
-//! `dsd-measure` command line, and nothing is faked.
+//! `audioproof` command line, and nothing is faked.
 
 use super::{Ctx, EngineError, EngineOutput};
 use crate::model::{ConverterInfo, MeasureSpec, MeasureStatus, ToolStatus};

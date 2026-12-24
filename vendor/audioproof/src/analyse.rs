@@ -70,6 +70,9 @@ pub enum Win {
 }
 
 /// Single-segment one-sided power spectrum of the first `nfft` samples.
+///
+/// # Panics
+/// When `x` has fewer than `nfft` samples. The same goes for every analysis here that takes an `nfft`.
 pub fn power_spectrum(x: &[f64], nfft: usize, window: Win) -> Vec<f64> {
     assert!(x.len() >= nfft, "need {nfft} samples, got {}", x.len());
     let w = if window == Win::Bh7 { bh7(nfft) } else { vec![1.0; nfft] };
@@ -122,8 +125,9 @@ pub fn tone_bin(f: f64, nfft: usize, fs: f64) -> usize {
 }
 
 pub fn lobe_power(p: &[f64], k: usize, half: usize) -> f64 {
-    let (lo, hi) = (k.saturating_sub(half), p.len().min(k + half + 1));
-    p[lo..hi].iter().sum()
+    let hi = p.len().min(k + half + 1);
+    // a tone above the Nyquist frequency has no lobe
+    p[k.saturating_sub(half).min(hi)..hi].iter().sum()
 }
 
 pub fn band_mask(nfft: usize, fs: f64, lo: f64, hi: f64) -> Vec<bool> {
@@ -194,7 +198,7 @@ pub fn tone_metrics(x: &[f64], fs: f64, f0: f64, nfft: usize, band: (f64, f64), 
         }
     }
     let mut res = Map::new();
-    res.insert("fundamental_dbfs".into(), jf(db(fund)));
+    res.insert("fundamental_dbfs".into(), jf(db(fund) + SINE_REF_DB));
     res.insert("thd_db".into(), if harm.is_empty() { Value::Null } else { jf(db(hp / fund)) });
     res.insert("thdn_db".into(), jf(db(noise_total / fund)));
     res.insert("thdn_a_db".into(), jf(db(noise_w / fund_w)));
@@ -237,11 +241,9 @@ pub fn tone_metrics(x: &[f64], fs: f64, f0: f64, nfft: usize, band: (f64, f64), 
         for (kh, sel) in &lobes {
             let lp: f64 = p.iter().zip(sel).filter(|(_, &s)| s).map(|(v, _)| v).sum();
             let mut rf = vec![false; p.len()];
-            for i in kh.saturating_sub(60)..kh.saturating_sub(30) {
-                rf[i] = true;
-            }
-            for i in (kh + 30)..p.len().min(kh + 60) {
-                rf[i] = true;
+            rf[kh.saturating_sub(60)..kh.saturating_sub(30)].fill(true);
+            if kh + 30 < p.len().min(kh + 60) {
+                rf[(kh + 30)..p.len().min(kh + 60)].fill(true);
             }
             let mut cnt = 0;
             let mut sum = 0.0;
@@ -270,7 +272,14 @@ pub fn tone_metrics(x: &[f64], fs: f64, f0: f64, nfft: usize, band: (f64, f64), 
     Value::Object(res)
 }
 
+/// How far the tone of the -60 dB method may be from its level. Beyond it the converter lost the tone or works at another level,
+/// and its noise says nothing about a dynamic range.
+const DR_TONE_WITHIN_DB: f64 = 12.0;
+
 /// -60 dB method: tone at -60 dB SACD; DR = 60 + (-noise relative to 0 dB SACD level).
+///
+/// Without that tone nothing is measured: a silent output has no noise and would read as an endless dynamic range. Both figures
+/// are null then, and `not_measured` says why.
 pub fn dynamic_range(x: &[f64], fs: f64, f0: f64, nfft: usize, band: (f64, f64)) -> Value {
     let p = power_spectrum(x, nfft, Win::Bh7);
     let k0 = tone_bin(f0, nfft, fs);
@@ -278,7 +287,17 @@ pub fn dynamic_range(x: &[f64], fs: f64, f0: f64, nfft: usize, band: (f64, f64))
     let n_un = notch_noise(&p, k0, &mask, LOBE);
     let n_a = notch_noise(&mul(&p, &aw_lin(nfft, fs)), k0, &mask, LOBE);
     let ref_rms = ref_dbfs() - 3.0103;
-    json!({"dr_db": ref_rms - db(n_un), "dr_a_db": ref_rms - db(n_a), "noise_dbfs": db(n_un) + SINE_REF_DB, "noise_a_dbfs": db(n_a) + SINE_REF_DB})
+    let tone = db(lobe_power(&p, k0, LOBE)) + SINE_REF_DB;
+    let want = ref_dbfs() - 60.0;
+    let mut res = json!({"dr_db": ref_rms - db(n_un), "dr_a_db": ref_rms - db(n_a), "noise_dbfs": db(n_un) + SINE_REF_DB, "noise_a_dbfs": db(n_a) + SINE_REF_DB});
+    if tone.is_nan() || (tone - want).abs() > DR_TONE_WITHIN_DB {
+        res["dr_db"] = Value::Null;
+        res["dr_a_db"] = Value::Null;
+        res["not_measured"] = json!(format!(
+            "the tone at -60 dB SACD is not in the output: {tone:.1} dBFS instead of {want:.1} dBFS"
+        ));
+    }
+    res
 }
 
 /// The -60 dB method over several non-overlapping windows of one stretch.
@@ -290,8 +309,10 @@ pub fn dynamic_range_windows(x: &[f64], fs: f64, f0: f64, nfft: usize, max_windo
         vec![x]
     };
     let rs: Vec<Value> = wins.iter().map(|w| dynamic_range(w, fs, f0, nfft, band)).collect();
-    let mut out = rs[0].as_object().unwrap().clone();
-    let vals: Vec<f64> = rs.iter().rev().map(|r| r["dr_a_db"].as_f64().unwrap()).collect();
+    // the headline is the last window; a window that lost the tone makes it no headline
+    let lost = rs.iter().find(|r| r["not_measured"].is_string());
+    let mut out = lost.unwrap_or(&rs[0]).as_object().unwrap().clone();
+    let vals: Vec<f64> = rs.iter().rev().filter_map(|r| r["dr_a_db"].as_f64()).collect();
     let spread = if vals.len() > 1 {
         Some(vals.iter().cloned().fold(f64::MIN, f64::max) - vals.iter().cloned().fold(f64::MAX, f64::min))
     } else {
@@ -326,14 +347,17 @@ pub fn noise_floor(x: &[f64], fs: f64, nfft: usize, nseg: usize, bands: &[(f64, 
     let f = freqs(nfft, fs);
     let mut b = Map::new();
     for &(lo, mut hi) in bands {
-        if hi > fs / 2.0 {
+        let cut = hi > fs / 2.0;
+        if cut {
             hi = fs / 2.0;
         }
         if lo >= hi {
             continue;
         }
         let s: f64 = f.iter().zip(&p).filter(|(f, _)| **f >= lo && **f < hi).map(|(_, v)| v).sum();
-        b.insert(pyfmt_band(lo, hi), jf(db(s) + SINE_REF_DB));
+        // half the rate is a float in Python ("22050.0"), the bands' own ends are integers
+        let name = if cut { format!("{lo}-{hi:?}") } else { pyfmt_band(lo, hi) };
+        b.insert(name, jf(db(s) + SINE_REF_DB));
     }
     let aw = aw_lin(nfft, fs);
     let pw = mul(&p, &aw);
@@ -350,6 +374,9 @@ pub fn noise_floor(x: &[f64], fs: f64, nfft: usize, nseg: usize, bands: &[(f64, 
 }
 
 /// Ultrasonic noise: density at fixed frequencies, band levels and the 1/3-octave peak.
+///
+/// `density_dbfs_hz` is the mean of the third octave around each frequency. Where the noise climbs steeply, as at 50 kHz in
+/// DSD64, that lies above the density at the frequency itself, which is `density_narrow_dbfs_hz` (1 kHz to either side).
 pub fn ultrasonic_peak(x: &[f64], fs: f64, nfft: usize, nseg: usize, f_lo: f64, f_hi: Option<f64>, bands: &[(f64, f64)]) -> Value {
     let p = welch(x, nfft, nseg);
     let f = freqs(nfft, fs);
@@ -360,10 +387,11 @@ pub fn ultrasonic_peak(x: &[f64], fs: f64, nfft: usize, nseg: usize, f_lo: f64, 
         let m: Vec<f64> = (0..p.len()).filter(|&i| f[i] >= lo && f[i] < up).map(|i| p[i]).collect();
         db(mean(&m) / df) + SINE_REF_DB
     };
-    let mut dens = Map::new();
+    let (mut dens, mut narrow) = (Map::new(), Map::new());
     for fc in [50e3, 100e3, 200e3] {
         if fc * third < hi {
             dens.insert(format!("{}", fc as i64), jf(dens_of(fc / third, fc * third)));
+            narrow.insert(format!("{}", fc as i64), jf(dens_of(fc - 1000.0, fc + 1000.0)));
         }
     }
     let mut centres = vec![];
@@ -388,7 +416,7 @@ pub fn ultrasonic_peak(x: &[f64], fs: f64, nfft: usize, nseg: usize, f_lo: f64, 
             integ.insert(pyfmt_band(lo, up), jf(db(s) + SINE_REF_DB));
         }
     }
-    json!({"peak_hz": best, "peak_density_dbfs_hz": bd, "peak_at_band_edge": edge, "density_dbfs_hz": dens, "bin_hz": df,
+    json!({"peak_hz": best, "peak_density_dbfs_hz": bd, "peak_at_band_edge": edge, "density_dbfs_hz": dens, "density_narrow_dbfs_hz": narrow, "bin_hz": df,
            "averages": welch_segments(x.len(), nfft, nseg, 0.5), "integrated_dbfs": integ})
 }
 
@@ -458,7 +486,7 @@ pub fn multitone_metrics(x: &[f64], fs: f64, nfft: usize, tone_bins: &[usize], n
         let bins: Vec<usize> = tone_bins
             .iter()
             .cloned()
-            .filter(|&b| b as f64 * fs / nfft as f64 <= f_max)
+            .filter(|&b| b < p.len() && b as f64 * fs / nfft as f64 <= f_max)
             .collect();
         let tone_p: Vec<f64> = bins.iter().map(|&b| p[b]).collect();
         let f = freqs(nfft, fs);
@@ -473,7 +501,7 @@ pub fn multitone_metrics(x: &[f64], fs: f64, nfft: usize, tone_bins: &[usize], n
         let rmax = resid.iter().cloned().fold(f64::MIN, f64::max);
         let rmean = mean(&resid);
         res.insert(label.into(), json!({
-            "tone_min_dbfs": db(tmin), "tone_mean_dbfs": db(mean(&tone_p)), "residual_max_dbfs": db(rmax), "residual_mean_dbfs": db(rmean),
+            "tone_min_dbfs": db(tmin) + SINE_REF_DB, "tone_mean_dbfs": db(mean(&tone_p)) + SINE_REF_DB, "residual_max_dbfs": db(rmax) + SINE_REF_DB, "residual_mean_dbfs": db(rmean) + SINE_REF_DB,
             "distortion_free_range_db": db(tmin) - db(rmax), "per_tone_snr_db": tone_p.iter().map(|&v| db(v) - db(rmean)).collect::<Vec<_>>()}));
     }
     res.insert("headline".into(), res["averaged"].clone());
@@ -491,7 +519,11 @@ fn median(v: &[f64]) -> f64 {
     }
 }
 
+/// A sideband (offset index, power).
+type Tone = (i32, f64);
+
 /// Jitter-like sidebands around fs/4 (file-level J-Test arithmetic).
+#[allow(clippy::too_many_arguments)] // mirrors the reference signature
 pub fn jtest_metrics(
     x: &[f64],
     fs: f64,
@@ -509,7 +541,7 @@ pub fn jtest_metrics(
     let nominal = 10f64.powf(level_dbfs / 20.0).powi(2) / 2.0;
     let lsb = 2f64.powi(1 - bits as i32);
     let spacing = fnom / 192.0;
-    let (mut side, mut even, mut expect): (Vec<(i32, f64)>, Vec<(i32, f64)>, Vec<(i32, f64)>) = (vec![], vec![], vec![]);
+    let (mut side, mut even, mut expect): (Vec<Tone>, Vec<Tone>, Vec<Tone>) = (vec![], vec![], vec![]);
     let mut noise = vec![];
     for n in 1..=40i32 {
         for s in [-1i32, 1] {
@@ -543,7 +575,7 @@ pub fn jtest_metrics(
         .filter(|&(o, v)| v > local_noise(o) * gain && v > get(&expect, o).unwrap() * gain)
         .collect();
     let count = side.iter().filter(|e| db(e.1) > -130.0).count();
-    let mut res = json!({"carrier_dbfs": db(carrier), "noise_floor_db": db(floor / carrier), "bin_hz": fs / nfft as f64,
+    let mut res = json!({"carrier_dbfs": db(carrier) + SINE_REF_DB, "noise_floor_db": db(floor / carrier), "bin_hz": fs / nfft as f64,
         "sidebands_detected": found.len(), "sidebands_above_minus130": count, "note": "file-level jitter test (arithmetic only)"});
     if found.is_empty() {
         res["largest_sideband_db"] = Value::Null;
@@ -563,7 +595,7 @@ pub fn jtest_metrics(
 
 /// RMS level of a coherent tone in dBFS.
 pub fn tone_level_db(x: &[f64], fs: f64, f0: f64, nfft: usize) -> f64 {
-    db(lobe_power(&power_spectrum(x, nfft, Win::Bh7), tone_bin(f0, nfft, fs), LOBE))
+    db(lobe_power(&power_spectrum(x, nfft, Win::Bh7), tone_bin(f0, nfft, fs), LOBE)) + SINE_REF_DB
 }
 
 /// Level error per step: measured tone level minus its nominal level.
@@ -573,8 +605,8 @@ pub fn linearity(x: &[f64], marks: &[(f64, usize, usize)], fs: f64, f0: f64, nff
         .map(|&(lv, a, b)| {
             let seg = &x[a + (lead * fs) as usize..b];
             let n = nfft.min(1usize << (seg.len() as f64).log2().floor() as u32);
-            let meas = db(lobe_power(&power_spectrum(seg, n, Win::Bh7), tone_bin(f0, n, fs), LOBE));
-            json!({"level_dbfs": lv, "measured_dbfs": meas, "error_db": meas - (lv - 3.0103)})
+            let meas = db(lobe_power(&power_spectrum(seg, n, Win::Bh7), tone_bin(f0, n, fs), LOBE)) + SINE_REF_DB;
+            json!({"level_dbfs": lv, "measured_dbfs": meas, "error_db": meas - lv})
         })
         .collect();
     Value::Array(out)
@@ -601,7 +633,8 @@ pub fn dc_offset(x: &[f64]) -> Value {
     json!({"dc": m, "dc_dbfs": 20.0 * m.abs().max(1e-300).log10()})
 }
 
-fn argmax_abs(x: &[f64]) -> usize {
+/// Where the largest magnitude is; 0 for an empty slice.
+pub(crate) fn argmax_abs(x: &[f64]) -> usize {
     let mut best = 0;
     for (i, v) in x.iter().enumerate() {
         if v.abs() > x[best].abs() {
@@ -842,18 +875,21 @@ pub fn longest_run(bits: &[i8]) -> usize {
 }
 
 /// The density and run figures of `stability_report`, taken from a record fed in pieces. Memory:
-/// the last `window - 1` bits and a few counters.
+/// the last `window - 1` bits, a few counters and one row of three numbers per `row` window positions.
 pub struct StabilityScan {
     w: usize,
     n: usize,
     ones: usize,
-    max_c: Option<usize>,
-    min_c: Option<usize>,
-    tail: std::collections::VecDeque<u8>,
-    sum: usize,
+    max_c: Option<i64>,
+    min_c: Option<i64>,
+    tail: Vec<u8>,
     last: Option<bool>,
     run: usize,
     longest: usize,
+    windows: usize,
+    row: usize,
+    /// per row: largest count, smallest count, sum of counts
+    rows: Vec<[i64; 3]>,
 }
 
 impl StabilityScan {
@@ -864,36 +900,83 @@ impl StabilityScan {
             ones: 0,
             max_c: None,
             min_c: None,
-            tail: Default::default(),
-            sum: 0,
+            tail: vec![],
             last: None,
             run: 0,
             longest: 0,
+            windows: 0,
+            row: 0,
+            rows: vec![],
         }
     }
 
+    /// Also keep the largest, smallest and mean density of every `row` window positions (the per-second plot).
+    pub fn with_rows(window: usize, row: usize) -> Self {
+        let mut s = Self::new(window);
+        s.row = row;
+        s
+    }
+
     pub fn feed(&mut self, bits: &[i8]) {
+        if bits.is_empty() {
+            return;
+        }
+        self.n += bits.len();
         for &b in bits {
-            let v = (b > 0) as u8;
-            self.n += 1;
+            let v = b > 0;
             self.ones += v as usize;
-            if Some(v == 1) == self.last {
+            if Some(v) == self.last {
                 self.run += 1;
             } else {
                 self.run = 1;
-                self.last = Some(v == 1);
+                self.last = Some(v);
             }
-            self.longest = self.longest.max(self.run);
-            self.tail.push_back(v);
-            self.sum += v as usize;
-            if self.tail.len() > self.w {
-                self.sum -= self.tail.pop_front().unwrap() as usize;
-            }
-            if self.tail.len() == self.w {
-                self.max_c = Some(self.max_c.map_or(self.sum, |m| m.max(self.sum)));
-                self.min_c = Some(self.min_c.map_or(self.sum, |m| m.min(self.sum)));
+            if self.run > self.longest {
+                self.longest = self.run;
             }
         }
+        let w = self.w;
+        let mut ext: Vec<u8> = Vec::with_capacity(self.tail.len() + bits.len());
+        ext.extend_from_slice(&self.tail);
+        ext.extend(bits.iter().map(|&b| (b > 0) as u8));
+        if ext.len() >= w {
+            let mut sum: i64 = ext[..w].iter().map(|&v| v as i64).sum();
+            let (mut hi, mut lo) = (sum, sum);
+            let count = ext.len() - w + 1;
+            let (mut r, mut pos) = (
+                self.windows.checked_div(self.row).unwrap_or(0),
+                self.windows.checked_rem(self.row).unwrap_or(0),
+            );
+            for i in 0..count {
+                if i > 0 {
+                    sum += ext[i + w - 1] as i64 - ext[i - 1] as i64;
+                    if sum > hi {
+                        hi = sum;
+                    } else if sum < lo {
+                        lo = sum;
+                    }
+                }
+                if self.row > 0 {
+                    if r == self.rows.len() {
+                        self.rows.push([sum, sum, 0]);
+                    }
+                    let e = &mut self.rows[r];
+                    e[0] = e[0].max(sum);
+                    e[1] = e[1].min(sum);
+                    e[2] += sum;
+                    pos += 1;
+                    if pos == self.row {
+                        pos = 0;
+                        r += 1;
+                    }
+                }
+            }
+            self.max_c = Some(self.max_c.map_or(hi, |m| m.max(hi)));
+            self.min_c = Some(self.min_c.map_or(lo, |m| m.min(lo)));
+            self.windows += count;
+        }
+        let keep = w.saturating_sub(1).min(ext.len());
+        self.tail = ext[ext.len() - keep..].to_vec();
     }
 
     pub fn report(&self) -> Result<Value, crate::Error> {
@@ -904,6 +987,19 @@ impl StabilityScan {
         Ok(
             json!({"max_density": hi, "min_density": lo, "max_modulation_pct": 100.0 * (2.0 * hi - 1.0), "min_modulation_pct": 100.0 * (2.0 * lo - 1.0),
                   "saturated": hi >= 1.0 || lo <= 0.0, "longest_run": self.longest, "mean_density": self.ones as f64 / self.n as f64}),
+        )
+    }
+
+    /// Largest, smallest and mean modulation (percent) of each complete row: three vectors.
+    pub fn rows(&self) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+        let done = self.windows.checked_div(self.row).unwrap_or(0);
+        let w = self.w as f64;
+        let m = |c: f64| 100.0 * (2.0 * c - 1.0);
+        let r = &self.rows[..done.min(self.rows.len())];
+        (
+            r.iter().map(|e| m(e[0] as f64 / w)).collect(),
+            r.iter().map(|e| m(e[1] as f64 / w)).collect(),
+            r.iter().map(|e| m(e[2] as f64 / w / self.row as f64)).collect(),
         )
     }
 }

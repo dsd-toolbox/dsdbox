@@ -14,6 +14,8 @@ struct FileSink<'a> {
     w: Option<DsdWriter>,
     ctl: &'a dyn Control,
     done: usize,
+    /// Highest fraction reported: a stability-ladder restart must not move progress back.
+    reported: f64,
 }
 
 impl BitSink for FileSink<'_> {
@@ -24,7 +26,8 @@ impl BitSink for FileSink<'_> {
         // pieces are whole multiples of 8 except the last, as DsdWriter needs
         self.w.as_mut().unwrap().write(&[bits])?;
         self.done += bits.len();
-        self.ctl.progress(self.done as f64 / self.total as f64, "Modulating");
+        self.reported = self.reported.max(self.done as f64 / self.total as f64);
+        self.ctl.progress(self.reported, "Modulating");
         Ok(())
     }
     fn reset(&mut self) -> Result<()> {
@@ -69,8 +72,9 @@ pub fn encode_to_file_with(
         w: None,
         ctl,
         done: 0,
+        reported: 0.0,
     };
-    let info = encode_stream(source, n, fs, dsd_rate, design, headroom, &mut sink)?;
+    let info = encode_stream(source, n, fs, dsd_rate, design, headroom, &mut sink, ctl)?;
     sink.w.take().unwrap().finish()?;
     Ok(info)
 }

@@ -22,6 +22,37 @@ pub const REF_FS: u32 = 352800;
 pub const NFFT: usize = 1 << 18;
 pub const TARGET_DB: f64 = -140.0;
 pub const MARGIN_DB: f64 = 6.0;
+/// Default number of input-scaled realisations for [`design_floor`].
+///
+/// The modulator's peak-level loop is chaotic: last-bit differences in input or NTF coefficients
+/// shift a single run by roughly ±1 dB in THD (and ±0.3..±0.7 dB in THD+N). Reporting the median
+/// and min-max range over 8 realisations exposes that variation instead of hiding it behind one run.
+pub const DESIGN_FLOOR_RUNS: usize = 8;
+
+/// Median of a non-empty slice (sorts the slice in place).
+pub fn median(vals: &mut [f64]) -> f64 {
+    vals.sort_by(|a, b| a.total_cmp(b));
+    let n = vals.len();
+    if n % 2 == 1 {
+        vals[n / 2]
+    } else {
+        0.5 * (vals[n / 2 - 1] + vals[n / 2])
+    }
+}
+
+/// Format a [`design_floor`] JSON summary, e.g.
+/// `THD -137.9 dB (range -138.1..-137.8, 8 runs); THD+N -128.8 dB (range -128.9..-128.7, 8 runs)`.
+pub fn format_design_floor(v: &Value) -> String {
+    let runs = v["runs"].as_u64().unwrap_or(1);
+    let r = &v["ranges"];
+    let fmt = |label: &str, key: &str| {
+        let med = v[key].as_f64().unwrap_or(f64::NAN);
+        let lo = r[key][0].as_f64().unwrap_or(med);
+        let hi = r[key][1].as_f64().unwrap_or(med);
+        format!("{label} {med:.1} dB (range {lo:.1}..{hi:.1}, {runs} runs)")
+    };
+    format!("{}; {}", fmt("THD", "thd_db"), fmt("THD+N", "thdn_db"))
+}
 
 /// Python's `round(x, nd)` (correctly rounded decimal).
 pub fn pyround(x: f64, nd: usize) -> f64 {
@@ -69,11 +100,26 @@ pub fn encode_decode(
     passband: f64,
     ctl: &dyn Control,
 ) -> Result<(Vec<f64>, EncodeInfo)> {
+    encode_decode_h(x, fs, dsd_rate, design, 1.0, out_rate, passband, ctl)
+}
+
+/// [`encode_decode`] with the modulator's input scaled by `headroom`.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_decode_h(
+    x: &[f64],
+    fs: u32,
+    dsd_rate: u32,
+    design: Option<(usize, f64)>,
+    headroom: f64,
+    out_rate: u32,
+    passband: f64,
+    ctl: &dyn Control,
+) -> Result<(Vec<f64>, EncodeInfo)> {
     let mut work = Work::new(None)?;
     let path = work.path("floor.dsf");
     let n = x.len();
     let src = || -> Box<dyn Iterator<Item = Vec<f64>> + '_> { Box::new(x.chunks(1 << 16).map(|c| c.to_vec())) };
-    let info = encode_to_file_with(&src, n, fs, dsd_rate, design, 1.0, Kind::Dsf, &path, ctl)?;
+    let info = encode_to_file_with(&src, n, fs, dsd_rate, design, headroom, Kind::Dsf, &path, ctl)?;
     let out = DsdOut::from_one(DsdFile::open(&path)?);
     let y = out.decode(0, out_rate, passband, ctl)?;
     drop(out);
@@ -164,17 +210,76 @@ fn cache() -> &'static Mutex<HashMap<(u32, u32), Value>> {
     C.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// The floor of the reference chain with one modulator design at the peak level.
+/// The floor of the reference chain with one modulator design at the peak level, as the median
+/// and min-max range over [`DESIGN_FLOOR_RUNS`] (8) input-scaled realisations.
+///
+/// A single design-floor figure carries about ±1 dB of modulator variation (sensitivity of the
+/// chaotic loop to last-bit NTF coefficient rounding and input scaling). Use [`design_floor_n`] to
+/// vary the number of realisations (e.g. 4 for a quick CI check).
 pub fn design_floor(dsd_rate: u32, order: usize, hinf: f64, in_rate: u32, ctl: &dyn Control) -> Result<Value> {
+    design_floor_n(dsd_rate, order, hinf, in_rate, DESIGN_FLOOR_RUNS, ctl)
+}
+
+/// [`design_floor`] over `runs` realisations (input scaled by `1 + k * 1e-12` for `k = 0..runs`).
+/// Runs sequentially to keep peak RSS flat.
+pub fn design_floor_n(dsd_rate: u32, order: usize, hinf: f64, in_rate: u32, runs: usize, ctl: &dyn Control) -> Result<Value> {
+    let runs = runs.max(1);
+    let mut thdns = Vec::with_capacity(runs);
+    let mut thds = Vec::with_capacity(runs);
+    let mut sinads = Vec::with_capacity(runs);
+    let mut lobes = Vec::with_capacity(runs);
+    let mut stable = true;
+    for k in 0..runs {
+        let g = design_floor_h(dsd_rate, order, hinf, in_rate, 1.0 + k as f64 * 1e-12, ctl)?;
+        thdns.push(g["thdn_db"].as_f64().unwrap());
+        thds.push(g["thd_db"].as_f64().unwrap());
+        sinads.push(g["sinad_db"].as_f64().unwrap());
+        lobes.push(g["lobe_noise_db"].as_f64().unwrap());
+        stable &= g["stable"].as_bool().unwrap_or(false);
+    }
+    let stats = |v: &mut [f64], nd: usize| {
+        let med = pyround(median(v), nd);
+        (med, [v[0], v[v.len() - 1]])
+    };
+    let (thdn_db, thdn_r) = stats(&mut thdns, 2);
+    let (thd_db, thd_r) = stats(&mut thds, 2);
+    let (sinad_db, sinad_r) = stats(&mut sinads, 2);
+    let (lobe_noise_db, lobe_r) = stats(&mut lobes, 1);
+    let mut out = json!({
+        "order": order,
+        "hinf": hinf,
+        "ntf": format!("order {order}, max gain {hinf}"),
+        "stable": stable,
+        "level_dbfs": peak_dbfs(),
+        "runs": runs,
+        "thdn_db": thdn_db,
+        "thd_db": thd_db,
+        "sinad_db": sinad_db,
+        "lobe_noise_db": lobe_noise_db,
+        "ranges": {
+            "thdn_db": thdn_r,
+            "thd_db": thd_r,
+            "sinad_db": sinad_r,
+            "lobe_noise_db": lobe_r,
+        }
+    });
+    let text = format_design_floor(&out);
+    out.as_object_mut().unwrap().insert("text".into(), json!(text));
+    Ok(out)
+}
+
+/// [`design_floor`] with the modulator's input scaled by `headroom` (another realisation of the chaotic loop).
+pub fn design_floor_h(dsd_rate: u32, order: usize, hinf: f64, in_rate: u32, headroom: f64, ctl: &dyn Control) -> Result<Value> {
     let f0 = sg::coherent_freq(1000.0, REF_FS as f64, NFFT);
     let x = sg::sine(f0, peak_dbfs(), in_rate as f64, (2.2 * in_rate as f64) as usize, 0.0);
-    let (y, info) = encode_decode(&x, in_rate, dsd_rate, Some((order, hinf)), REF_FS, 20000.0, ctl)?;
+    let (y, info) = encode_decode_h(&x, in_rate, dsd_rate, Some((order, hinf)), headroom, REF_FS, 20000.0, ctl)?;
     let row = tone_row(&y, f0);
-    let (yn, _) = encode_decode(
+    let (yn, _) = encode_decode_h(
         &silence_dither(in_rate, 4.2),
         in_rate,
         dsd_rate,
         Some((order, hinf)),
+        headroom,
         REF_FS,
         20000.0,
         ctl,
@@ -270,31 +375,20 @@ fn compute_floor(dsd_rate: u32, in_rate: u32, ctl: &dyn Control) -> Result<Value
     alone.insert("noise_a_dbfs".into(), json!(pyround(g(&d60, "noise_a_dbfs"), 2)));
     alone.insert("dr_db".into(), json!(pyround(g(&d60, "dr_db"), 2)));
     alone.insert("dr_a_db".into(), json!(pyround(g(&d60, "dr_a_db"), 2)));
-    // decoder alias rejection: loud tones just above multiples of the output rate must not fold in band
-    let mut terms = vec![];
-    for k in [1.0, 2.0, 3.0] {
-        for d in [-5000.0, 5000.0] {
-            terms.push(2.0 * PI * (k * rf + d));
-        }
-    }
+    // decoder alias rejection: loud tones around the multiples of the output rate must not fold into the audio band
     let fs = dsd_rate as f64;
     let ups = move |k: usize| {
         let t = k as f64 / fs;
-        let mut s = 0.0;
-        for c in &terms {
-            s += 0.1 * (c * t).sin();
-        }
-        s
+        ALIAS_TONES
+            .iter()
+            .map(|(m, d)| ALIAS_AMP * (2.0 * PI * (m * REF_FS as f64 + d) * t).sin())
+            .sum()
     };
     let yu = decode_ideal(nd, dsd_rate, REF_FS, ups)?;
-    let pu = an::power_spectrum(slice(&yu, -(NFFT as isize) - 3000, -3000), NFFT, an::Win::Bh7);
-    drop(yu);
     let inband = an::band_mask(NFFT, rf, 20.0, 20000.0);
-    let rms_in: f64 = pu.iter().zip(&inband).filter(|(_, &b)| b).map(|(v, _)| v).sum();
-    alone.insert(
-        "alias_rejection_db".into(),
-        json!(pyround(an::db(rms_in / (0.1f64.powi(2) / 2.0)), 1)),
-    );
+    let worst = alias_rejection_db(slice(&yu, -(NFFT as isize) - 3000, -3000));
+    drop(yu);
+    alone.insert("alias_rejection_db".into(), json!(pyround(worst, 1)));
     let nbins = inband.iter().filter(|&&b| b).count() as f64;
     let lobe = g(&d60, "noise_dbfs") - an::SINE_REF_DB + an::db((2 * an::LOBE + 1) as f64 / nbins) - (ref_dbfs() - 3.0103);
     let mut amf = Map::new();
@@ -309,14 +403,104 @@ fn compute_floor(dsd_rate: u32, in_rate: u32, ctl: &dyn Control) -> Result<Value
     alone.insert("metric_floors".into(), Value::Object(amf));
     out.insert("decoder_alone".into(), Value::Object(alone));
     out.insert("meets_target".into(), json!(g(&Value::Object(ch), "thdn_db") <= TARGET_DB));
+    out.insert("chain_range".into(), chain_range(dsd_rate));
     Ok(Value::Object(out))
 }
 
+/// `{figure: [lowest, highest]}` of the chain when only the last bits of the modulator's coefficients change, as the
+/// Python tool measured it (`data/chain_range.json`); null at a rate that was not measured.
+pub fn chain_range(dsd_rate: u32) -> Value {
+    let all: Value = serde_json::from_str(include_str!("../data/chain_range.json")).expect("chain_range.json");
+    all["rates"][dsd_rate.to_string()].clone()
+}
+
 /// The floor that limits a device of this class.
-pub fn limit_for<'a>(klass: char, floor: &'a Value) -> &'a Value {
+pub fn limit_for(klass: char, floor: &Value) -> &Value {
     if klass == 'A' || klass == 'C' {
         &floor["chain"]
     } else {
         &floor["decoder_alone"]
+    }
+}
+
+/// The test tones of the alias rejection: a multiple of the output rate, and the distance from it in Hz. Every tone folds to a
+/// frequency of its own. They once came in pairs at +5 and -5 kHz, which fold to the same frequency with opposite signs and
+/// cancelled each other for the most part.
+const ALIAS_TONES: [(f64, f64); 6] = [
+    (1.0, -5000.0),
+    (1.0, 7000.0),
+    (2.0, -9000.0),
+    (2.0, 11000.0),
+    (3.0, -13000.0),
+    (3.0, 15000.0),
+];
+const ALIAS_AMP: f64 = 0.1;
+
+/// The worst of [`ALIAS_TONES`] in a decoded record, in dB against the tone that went in.
+fn alias_rejection_db(y: &[f64]) -> f64 {
+    let p = an::power_spectrum(y, NFFT, an::Win::Bh7);
+    ALIAS_TONES
+        .iter()
+        .map(|(_, d)| {
+            let k = an::tone_bin(d.abs(), NFFT, REF_FS as f64);
+            an::db(an::lobe_power(&p, k, an::LOBE) / (ALIAS_AMP * ALIAS_AMP / 2.0))
+        })
+        .fold(f64::MIN, f64::max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Known answer: folded tones of known size, with the sign folding gives them. The worst one is the answer, whatever the
+    /// others do.
+    #[test]
+    fn the_alias_rejection_is_that_of_the_worst_tone() {
+        let sizes = [-90.0, -101.0, -97.0, -120.0, -99.0, -105.0];
+        let y: Vec<f64> = (0..NFFT)
+            .map(|k| {
+                let t = k as f64 / REF_FS as f64;
+                ALIAS_TONES
+                    .iter()
+                    .zip(sizes)
+                    .map(|((_, d), db)| ALIAS_AMP * 10f64.powf(db / 20.0) * (2.0 * PI * d * t).sin())
+                    .sum()
+            })
+            .collect();
+        let got = alias_rejection_db(&y);
+        assert!((got + 90.0).abs() < 0.01, "{got}");
+    }
+
+    /// The measured rejection of the built-in decoder against the one calculated from its filters: the size of every stage's
+    /// response at the tone, which folds from stage to stage.
+    #[test]
+    fn the_alias_rejection_is_what_the_taps_give() {
+        for rate in [2_822_400u32, 5_644_800] {
+            let keep = crate::decode::keep_edge(REF_FS, 20_000.0);
+            let calculated = ALIAS_TONES
+                .iter()
+                .map(|(m, d)| {
+                    let mut f = m * REF_FS as f64 + d;
+                    let (mut fs, mut size) = (rate, 1.0f64);
+                    for q in crate::decode::stage_plan(rate, REF_FS).unwrap() {
+                        let (taps, next) = crate::decode::decimator(fs, q, keep, crate::decode::ATTEN_DB).unwrap();
+                        let (mut re, mut im) = (0.0, 0.0);
+                        for (n, h) in taps.iter().enumerate() {
+                            let w = 2.0 * PI * f * n as f64 / fs as f64;
+                            re += h * w.cos();
+                            im += h * w.sin();
+                        }
+                        size *= re.hypot(im);
+                        fs = next;
+                        f -= (f / fs as f64).round() * fs as f64;
+                    }
+                    20.0 * size.log10()
+                })
+                .fold(f64::MIN, f64::max);
+            let r = reference_floor(rate, &crate::control::NoControl).unwrap();
+            let got = r["decoder_alone"]["alias_rejection_db"].as_f64().unwrap();
+            println!("{rate}: measured {got:.1} dB, calculated {calculated:.2} dB");
+            assert!((got - calculated).abs() < 0.5, "{rate}: {got}, calculated {calculated}");
+        }
     }
 }

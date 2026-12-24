@@ -106,3 +106,41 @@ pub fn decode(bits: &[i8], dsd_rate: u32, out_rate: u32, passband: f64) -> Resul
     let chunks = bits.chunks(step).map(|c| c.to_vec());
     Ok(decode_stream(chunks, bits.len(), dsd_rate, out_rate, passband)?.flatten().collect())
 }
+
+fn gcd_u32(a: u32, b: u32) -> u32 {
+    if b == 0 {
+        a
+    } else {
+        gcd_u32(b, a % b)
+    }
+}
+
+/// Decimate or resample PCM from `fs_in` to `fs_out` with a 160 dB Kaiser low-pass filter
+/// (used by class A `multitone` and class C `rate_null` to bring any output rate to 44.1 kHz).
+pub fn to_rate(x: &[f64], fs_in: u32, fs_out: u32, passband: f64) -> Result<Vec<f64>> {
+    if fs_in == fs_out {
+        return Ok(x.to_vec());
+    }
+    if fs_in % fs_out == 0 {
+        let mut y = x.to_vec();
+        let mut fs = fs_in;
+        let keep = keep_edge(fs_out, passband);
+        for q in stage_plan(fs_in, fs_out)? {
+            let (taps, next_fs) = decimator(fs, q, keep, ATTEN_DB)?;
+            y = dsd_signal::resample::resample_poly(&y, 1, q as usize, &taps);
+            fs = next_fs;
+        }
+        return Ok(y);
+    }
+    let g = gcd_u32(fs_in, fs_out);
+    let (up, down) = ((fs_out / g) as usize, (fs_in / g) as usize);
+    let lo_rate = fs_in.min(fs_out) as f64;
+    let keep = keep_edge(fs_out, passband).min(0.45 * lo_rate);
+    let stop = 0.5 * lo_rate;
+    let fs_design = fs_in as f64 * up as f64;
+    let width = (stop - keep).max(500.0);
+    let n = ((ATTEN_DB - 8.0) / (2.285 * 2.0 * std::f64::consts::PI * width / fs_design)).ceil() as usize | 1;
+    let beta = 0.1102 * (ATTEN_DB - 8.7);
+    let taps = firwin_lowpass(n, 0.5 * (keep + stop) / (fs_design / 2.0), Window::Kaiser(beta));
+    Ok(dsd_signal::resample::resample_poly(x, up, down, &taps))
+}
