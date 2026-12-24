@@ -3,6 +3,7 @@
 use crate::fsbrowse::{self, Entry, Filter};
 use crate::lineedit::LineEdit;
 use crate::model::*;
+use crate::upsample::KEYS;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -306,9 +307,13 @@ impl App {
                 Purpose::Files
             }),
             KeyCode::Char('o') => self.open_browser(Purpose::OutDir),
-            KeyCode::Char('p') | KeyCode::Right | KeyCode::Char('l') => self.model.queue_mut(page).unwrap().cycle_preset(1),
-            KeyCode::Char('P') => self.model.queue_mut(page).unwrap().cycle_preset(-1),
-            KeyCode::Char('s') | KeyCode::Enter => self.model.queue_mut(page).unwrap().start(),
+            KeyCode::Char('p') | KeyCode::Right | KeyCode::Char('l') => self.model.cycle_preset(page, 1),
+            KeyCode::Char('P') => self.model.cycle_preset(page, -1),
+            KeyCode::Char('s') | KeyCode::Enter => self.model.start_queue(page),
+            KeyCode::Char(ch) if page == Page::Upsample && KEYS.iter().any(|k| k.letter() == ch.to_ascii_lowercase()) => {
+                let key = KEYS.into_iter().find(|k| k.letter() == ch.to_ascii_lowercase()).unwrap();
+                self.model.cycle_setting(key, if ch.is_ascii_uppercase() { -1 } else { 1 });
+            }
             KeyCode::Char('c') => self.model.cancel_queue(page),
             KeyCode::Char('r') => self.model.queue_mut(page).unwrap().retry(),
             KeyCode::Char('x') => {

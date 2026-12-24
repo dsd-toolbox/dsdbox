@@ -1,6 +1,8 @@
 //! The narrow adapter between the UI and whatever does the work. The UI and `model` only know this trait;
 //! `FakeEngine` (timers, used by `--dump` and UI tests) and `CoreEngine` (dsdbox_core) implement it.
 
+use crate::upsample::{self, Settings, Target};
+use dsdbox_core::{Estimate, FileEstimate};
 use std::collections::HashMap;
 
 pub type JobId = u64;
@@ -57,7 +59,9 @@ pub enum Job {
     Upsample {
         input: String,
         out_dir: String,
+        /// A place in `upsample::PRESETS`.
         preset: usize,
+        set: Settings,
     },
     DiscProbe(DiscSource),
     DiscCopy {
@@ -74,8 +78,12 @@ pub enum Job {
 
 #[derive(Clone, Debug)]
 pub enum Outcome {
-    /// Path of the file written.
-    File(String),
+    File {
+        /// The file written.
+        path: String,
+        /// Samples that were limited or clipped, in words, when the engine counted them.
+        counts: Option<String>,
+    },
     Disc(DiscInfo),
     Copied(String),
     Measured(MeasureResult),
@@ -90,15 +98,18 @@ pub enum Ev {
     Note(JobId, String),
     /// How the MusicBrainz lookup of the loaded disc goes, in words.
     Lookup(String),
+    /// The answer to `Engine::estimate`; `None` when there is none.
+    Estimate(Option<Estimate>),
 }
 
 pub trait Engine {
     fn submit(&mut self, job: Job) -> JobId;
+    /// Asks what these `Job::Upsample`s will write and take. Never waits: the answer is one `Ev::Estimate`.
+    fn estimate(&mut self, jobs: Vec<Job>);
     fn cancel(&mut self, id: JobId);
     /// Collect events. `dt_ms` is the time since the last call (only the fake engine uses it).
     fn poll(&mut self, dt_ms: u64) -> Vec<Ev>;
     fn convert_presets(&self) -> Vec<String>;
-    fn upsample_presets(&self) -> Vec<String>;
     fn disc_formats(&self, ps3: bool) -> Vec<String>;
     fn profiles(&self) -> Vec<String>;
     /// Converters Measure can compare (empty when Measure cannot run).
@@ -121,6 +132,7 @@ struct FakeJob {
 pub struct FakeEngine {
     next: JobId,
     jobs: HashMap<JobId, FakeJob>,
+    estimates: Vec<Estimate>,
 }
 
 impl FakeEngine {
@@ -168,11 +180,40 @@ impl Engine for FakeEngine {
         self.jobs.insert(self.next, FakeJob { job, ms: 0, total });
         self.next
     }
+    fn estimate(&mut self, jobs: Vec<Job>) {
+        let files: Vec<FileEstimate> = jobs
+            .iter()
+            .map(|j| {
+                let (rate, bits) = match j {
+                    Job::Upsample { preset, .. } => match upsample::target(*preset) {
+                        Target::Dsd(mult) => (44_100 * u64::from(mult), 1),
+                        Target::Pcm(hz) => (u64::from(hz), 24),
+                    },
+                    _ => (0, 0),
+                };
+                // four minutes of stereo
+                FileEstimate {
+                    known: true,
+                    bytes: 240 * rate * bits * 2 / 8,
+                    seconds: 90.0,
+                    ..Default::default()
+                }
+            })
+            .collect();
+        self.estimates.push(Estimate {
+            bytes: files.iter().map(|f| f.bytes).sum(),
+            seconds: files.iter().map(|f| f.seconds).sum(),
+            free: Some(500_000_000_000),
+            fits: true,
+            large: false,
+            files,
+        });
+    }
     fn cancel(&mut self, id: JobId) {
         self.jobs.remove(&id);
     }
     fn poll(&mut self, dt: u64) -> Vec<Ev> {
-        let mut out = vec![];
+        let mut out: Vec<Ev> = self.estimates.drain(..).map(|e| Ev::Estimate(Some(e))).collect();
         let mut done = vec![];
         let mut ids: Vec<JobId> = self.jobs.keys().copied().collect();
         ids.sort();
@@ -188,7 +229,10 @@ impl Engine for FakeEngine {
                             .file_stem()
                             .map(|s| s.to_string_lossy().into_owned())
                             .unwrap_or_default();
-                        Outcome::File(format!("{}/{}.out", out_dir, n))
+                        Outcome::File {
+                            path: format!("{}/{}.out", out_dir, n),
+                            counts: Some("0 limited, 0 clipped".into()),
+                        }
                     }
                     Job::DiscProbe(_) => Outcome::Disc(fake_disc()),
                     Job::DiscCopy { out_dir, .. } => Outcome::Copied(out_dir.clone()),
@@ -218,9 +262,6 @@ impl Engine for FakeEngine {
             "FLAC 24-bit / 176.4 kHz".into(),
             "WAV 24-bit / 44.1 kHz".into(),
         ]
-    }
-    fn upsample_presets(&self) -> Vec<String> {
-        vec!["DSD128".into(), "DSD256".into()]
     }
     fn disc_formats(&self, _ps3: bool) -> Vec<String> {
         vec!["DSF".into(), "DFF".into(), "FLAC".into()]

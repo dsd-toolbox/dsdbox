@@ -1,6 +1,7 @@
 //! The scriptable side of `dsdbox`: the subcommands, on the same engine and the same settings as the terminal app.
 
 pub mod args;
+mod converters;
 mod disc;
 mod jobs;
 mod prompt;
@@ -16,6 +17,7 @@ pub fn run(cmd: Cmd) -> i32 {
         Cmd::Upsample(a) => jobs::upsample(a),
         Cmd::Convert(a) => jobs::convert(a),
         Cmd::Measure(a) => jobs::measure(a),
+        Cmd::Converters(a) => converters::list(&a),
         Cmd::IsrcSubmit(a) => disc::isrc_submit(&a),
         Cmd::Settings(a) => settings(a.action),
     }
@@ -77,6 +79,18 @@ mod tests {
             .filter(|c| !c.is_hide_set())
             .map(|c| c.get_name().to_string())
             .collect();
-        assert_eq!(names, ["copy", "upsample", "convert", "measure", "info", "isrc-submit", "settings"]);
+        assert_eq!(
+            names,
+            [
+                "copy",
+                "upsample",
+                "convert",
+                "measure",
+                "converters",
+                "info",
+                "isrc-submit",
+                "settings"
+            ]
+        );
     }
 }

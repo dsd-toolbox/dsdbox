@@ -51,6 +51,11 @@ fn uri_path(rest: &str, windows: bool) -> Option<String> {
         return None;
     }
     let path = percent_decode(path)?;
+    // Windows reads two separators at the start, of either kind, as the name of another machine.
+    let is_sep = |i: usize| matches!(path.as_bytes().get(i), Some(b'/' | b'\\'));
+    if windows && is_sep(0) && is_sep(1) {
+        return None;
+    }
     let drive = path.as_bytes().get(2) == Some(&b':');
     Some(if windows && drive { path[1..].to_string() } else { path })
 }
@@ -127,5 +132,16 @@ mod tests {
         assert_eq!(unix(&["app", "file:///a%00.iso"]), None);
         assert_eq!(unix(&["app", "file:///a%FF.iso"]), None);
         assert_eq!(unix(&["app", "file://"]), None);
+        for uri in [
+            "file:////server/share/a.iso",
+            "file://localhost//server/share/a.iso",
+            "file:///%2Fserver/share/a.iso",
+            "file:///%5Cserver/share/a.iso",
+            r"file:///\server\share\a.iso",
+        ] {
+            assert_eq!(win(&["app.exe", uri]), None, "{uri}");
+        }
+        // elsewhere that is a local path
+        assert_eq!(unix(&["app", "file:////m/a.iso"]).unwrap(), "//m/a.iso");
     }
 }

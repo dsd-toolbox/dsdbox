@@ -92,6 +92,18 @@ pub(crate) fn check_list(needs: &[Option<Need>], free: Option<u64>, time: Option
     }
 }
 
+/// Says how many files the check left out because their output is there already.
+pub(crate) fn add_skipped(text: &mut String, skipped: usize) {
+    if skipped == 0 {
+        return;
+    }
+    if !text.is_empty() {
+        text.push(' ');
+    }
+    let files = if skipped == 1 { "file is" } else { "files are" };
+    text.push_str(&format!("{skipped} {files} already there and not counted."));
+}
+
 /// `850 MB`, `1.2 GB` (powers of ten, as file managers show them).
 pub fn size_words(bytes: u64) -> String {
     let b = bytes as f64;

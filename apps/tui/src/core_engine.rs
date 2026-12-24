@@ -2,6 +2,7 @@
 //! or a PS3 connection) run on a short thread of their own so the screen never waits.
 
 use crate::engine::*;
+use crate::upsample;
 use dsdbox_core as c;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -28,13 +29,14 @@ pub const CONVERT: [(c::PcmFormat, u32, u32); 15] = [
     (c::PcmFormat::OggFlac, 16, 88_200),
     (c::PcmFormat::Alac, 16, 88_200),
 ];
-pub const MULTS: [u32; 4] = [128, 256, 512, 1024];
 
 pub struct CoreEngine {
     core: c::Core,
     rx: Receiver<c::Event>,
     probe_tx: Sender<(JobId, Result<DiscInfo, String>)>,
     probe_rx: Receiver<(JobId, Result<DiscInfo, String>)>,
+    est_tx: Sender<Option<c::Estimate>>,
+    est_rx: Receiver<Option<c::Estimate>>,
     probes: HashSet<JobId>,
     next_probe: JobId,
     /// False in the tests: a disc copy must not depend on MusicBrainz being up.
@@ -45,11 +47,14 @@ impl CoreEngine {
     pub fn new() -> Self {
         let (core, rx) = c::Core::new();
         let (probe_tx, probe_rx) = channel();
+        let (est_tx, est_rx) = channel();
         CoreEngine {
             core,
             rx,
             probe_tx,
             probe_rx,
+            est_tx,
+            est_rx,
             probes: HashSet::new(),
             next_probe: PROBE_BASE,
             lookup: true,
@@ -105,6 +110,28 @@ pub fn map_disc(d: c::DiscInfo) -> DiscInfo {
     }
 }
 
+fn upsample_spec(job: Job) -> Option<c::JobSpec> {
+    match job {
+        Job::Upsample {
+            input,
+            out_dir,
+            preset,
+            set,
+        } => Some(set.spec(upsample::target(preset), input, out_dir)),
+        _ => None,
+    }
+}
+
+/// What the limiter did, from a finished job's data; nothing for a file that was skipped.
+fn counts_text(data: &serde_json::Value) -> Option<String> {
+    let n = |k: &str| data.get(k).and_then(|v| v.as_u64());
+    let clipped = n("clipped")?;
+    Some(match n("limited") {
+        Some(limited) => format!("{limited} limited, {clipped} clipped"),
+        None => format!("{clipped} clipped"),
+    })
+}
+
 impl Engine for CoreEngine {
     fn submit(&mut self, job: Job) -> JobId {
         let spec = match job {
@@ -118,24 +145,12 @@ impl Engine for CoreEngine {
                 low_pass: Default::default(),
                 gain_db: 0,
             }),
-            Job::Upsample { input, out_dir, preset } => {
-                let mult = MULTS[(preset % MULTS.len()).min(MULTS.len() - 1)];
-                let container = if preset >= MULTS.len() {
-                    c::DsdContainer::Dff
-                } else {
-                    c::DsdContainer::Dsf
-                };
-                c::JobSpec::Upsample(c::UpsampleSpec {
-                    existing: c::Existing::default(),
-                    input: input.into(),
-                    out_dir: out_dir.into(),
-                    mult,
-                    container,
-                    low_pass: Default::default(),
-                    gain_db: c::UPSAMPLE_GAIN_DB,
-                    order: c::UPSAMPLE_ORDER,
-                })
-            }
+            Job::Upsample {
+                input,
+                out_dir,
+                preset,
+                set,
+            } => set.spec(upsample::target(preset), input, out_dir),
             Job::DiscProbe(src) => {
                 self.next_probe += 1;
                 let id = self.next_probe;
@@ -222,6 +237,16 @@ impl Engine for CoreEngine {
         self.core.submit(spec)
     }
 
+    fn estimate(&mut self, jobs: Vec<Job>) {
+        let specs: Vec<c::JobSpec> = jobs.into_iter().filter_map(upsample_spec).collect();
+        let (tx, core) = (self.est_tx.clone(), self.core.clone());
+        // it reads the files' headers: a parser that panics costs the figures, not the page
+        std::thread::spawn(move || {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.estimate(&specs)));
+            let _ = tx.send(r.ok());
+        });
+    }
+
     fn cancel(&mut self, id: JobId) {
         if self.probes.remove(&id) {
             return;
@@ -235,6 +260,9 @@ impl Engine for CoreEngine {
             if self.probes.remove(&id) {
                 out.push(Ev::Finished(id, r.map(Outcome::Disc)));
             }
+        }
+        while let Ok(e) = self.est_rx.try_recv() {
+            out.push(Ev::Estimate(e));
         }
         while let Ok(ev) = self.rx.try_recv() {
             match ev {
@@ -250,7 +278,10 @@ impl Engine for CoreEngine {
                     let res = match r.outcome {
                         c::Outcome::Done => match r.kind {
                             c::JobKind::DiscIso | c::JobKind::DiscPs3 => Ok(Outcome::Copied(r.out_dir.clone())),
-                            _ => Ok(Outcome::File(r.output.clone())),
+                            _ => Ok(Outcome::File {
+                                path: r.output.clone(),
+                                counts: r.data.as_ref().and_then(counts_text),
+                            }),
                         },
                         c::Outcome::Failed(m) => Err(m),
                         c::Outcome::Cancelled => Err("cancelled".to_string()),
@@ -270,11 +301,6 @@ impl Engine for CoreEngine {
             .iter()
             .map(|(f, b, r)| format!("{} {}-bit / {} kHz", f.label(), b, *r as f64 / 1000.0))
             .collect()
-    }
-    fn upsample_presets(&self) -> Vec<String> {
-        let mut v: Vec<String> = MULTS.iter().map(|m| format!("DSD{} (DSF)", m)).collect();
-        v.extend(MULTS.iter().map(|m| format!("DSD{} (DFF)", m)));
-        v
     }
     fn disc_formats(&self, ps3: bool) -> Vec<String> {
         let _ = ps3;

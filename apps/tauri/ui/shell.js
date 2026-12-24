@@ -2,7 +2,7 @@
 // window.shell object (via preload) and leave index.html, style.css and app.js unchanged.
 // Browser preview only: pretends to run jobs so the layout can be checked. Not used in the app.
 function previewCore() {
-  const L = { job: [], result: [], removed: [] }; let next = 1; const jobs = {}; let results = [];
+  const L = { job: [], result: [], removed: [] }; let next = 1; const jobs = {}; let results = []; let added = []; let addedId = 0;
   const emit = (t, d) => L[t].forEach(f => f(d));
   const base = p => p.split(/[\\/]/).pop();
   return {
@@ -28,6 +28,15 @@ function previewCore() {
     checkStart: async specs => ({ need_bytes: 0, free_bytes: null, seconds: null, enough: true, text: `${specs.length} files (preview).` }),
     probePs3: async () => ({ title: 'Example Quartet: Test Album', areas: [{ area: 'stereo', channels: 2, tracks: [{ number: 1, title: 'One', seconds: 200 }] }] }),
     measureStatus: async () => ({ tool: { installed: false, problem: '' }, converters: [] }),
+    findConverters: async () => ({ note: '', help: [{ text: 'FFmpeg (preview)', command: 'brew install ffmpeg' }], converters: [
+      { name: 'FFmpeg', installed: true, path: '/usr/bin/ffmpeg', version: '7.1', reads_dsf: 'yes', problem: '' },
+      { name: 'SoX', installed: true, path: '/usr/bin/sox', version: '14.4.2', reads_dsf: 'no', problem: 'This build cannot read DSF files' },
+      { name: 'dsd2pcm', installed: false, path: '', version: '', reads_dsf: 'unknown', problem: 'Not found' }] }),
+    addedConverters: async () => ({ note: '', kinds: [{ kind: 'ffmpeg', text: 'FFmpeg' }, { kind: 'in_out', text: 'dsd2pcm, or: program INPUT OUTPUT' }], converters: added.map(c => ({ ...c })) }),
+    addConverter: async kind => { added.push({ id: ++addedId, name: 'my-converter', kind, state: 'new', size: 1500000, sha256: '0123456789abcdef'.repeat(4) }); return addedId; },
+    allowConverter: async id => { added.find(c => c.id === id).state = 'ready'; },
+    checkConverter: async () => ({ reads_dsf: 'yes', problem: '' }),
+    removeConverter: async id => { added = added.filter(c => c.id !== id); },
     onJob: f => L.job.push(f), onLookup() {}, onResult: f => L.result.push(f), onRemoved: f => L.removed.push(f),
   };
 }
@@ -95,6 +104,12 @@ function previewCore() {
     ps3Status: (host, port) => invoke('ps3_status', { host, port }),
     probePs3: (host, port) => invoke('probe_ps3', { host, port }),
     measureStatus: () => invoke('measure_status'),
+    findConverters: () => invoke('find_converters'),
+    addedConverters: () => invoke('added_converters'),
+    addConverter: kind => invoke('add_converter', { kind }),
+    allowConverter: (id, sha256) => invoke('allow_converter', { id, sha256 }),
+    checkConverter: id => invoke('check_converter', { id }),
+    removeConverter: id => invoke('remove_converter', { id }),
     lookupIso: path => invoke('lookup_iso', { path }),
     lookupPs3: (host, port) => invoke('lookup_ps3', { host, port }),
     lookupCancel: key => invoke('lookup_cancel', { key }),

@@ -39,6 +39,8 @@ pub enum Cmd {
     Convert(ConvertArgs),
     /// Measure a DSD file: levels, dynamic range, bands
     Measure(MeasureArgs),
+    /// List the DSD converters installed on this computer (FFmpeg, SoX, SoX_ng, dsd2pcm)
+    Converters(ConvertersArgs),
     /// Print the contents of SACD ISO images, or of a disc in a PS3
     Info(InfoArgs),
     /// Submit a disc's ISRCs to MusicBrainz (the recordings of the matching release)
@@ -228,6 +230,13 @@ pub struct MeasureArgs {
     /// A DSF or DFF file
     #[arg(value_name = "FILE")]
     pub file: PathBuf,
+}
+
+#[derive(Args)]
+pub struct ConvertersArgs {
+    /// Print the list as JSON
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Args)]

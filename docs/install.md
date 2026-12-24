@@ -83,7 +83,8 @@ Files are opened through the desktop portal (KDE and GNOME); the app also reads 
 
 ## Any Linux: archive and installer
 
-Installs into `~/.local` and checks the archive against `SHA256SUMS` first; it installs nothing when they differ.
+Installs into `~/.local`. It prints what it will do, then checks the archive against `SHA256SUMS` and installs nothing when they
+differ. The desktop app needs WebKitGTK 4.1 and GTK 3 from your distribution; the installer says so when they are missing.
 
 ```sh
 curl -fsSL https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/install.sh | sh
@@ -131,6 +132,7 @@ dsdbox convert track.dsf --to flac --bits 24
 dsdbox convert track.dsf --to oga --bits 24   # Ogg FLAC
 dsdbox upsample track.dsf --rate 256
 dsdbox measure track.dsf
+dsdbox converters
 dsdbox settings path
 ```
 

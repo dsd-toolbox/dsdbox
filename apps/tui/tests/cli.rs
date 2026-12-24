@@ -26,7 +26,16 @@ fn help_lists_the_subcommands() {
     let o = run(&mut dsdbox(&["--help"]));
     assert!(o.status.success());
     let t = text(&o.stdout);
-    for s in ["copy", "upsample", "convert", "measure", "info", "isrc-submit", "settings"] {
+    for s in [
+        "copy",
+        "upsample",
+        "convert",
+        "measure",
+        "converters",
+        "info",
+        "isrc-submit",
+        "settings",
+    ] {
         assert!(t.contains(s), "--help lacks {s}: {t}");
     }
     assert!(!t.contains("ps3sim"), "the developer command is hidden");
@@ -194,4 +203,22 @@ fn file_names_are_escaped_on_the_terminal() {
         }
         assert!(text(&o.stderr).contains("a\\x1b]0;x\\x07.dsf"), "{cmd}: {}", text(&o.stderr));
     }
+}
+
+#[test]
+fn converters_are_listed_as_text_and_json() {
+    let empty = tempfile::tempdir().unwrap();
+    let list = |args: &[&str]| run(dsdbox(args).env("PATH", empty.path()).env("HOME", empty.path()));
+    let o = list(&["converters"]);
+    assert!(o.status.success());
+    let t = text(&o.stdout);
+    for name in ["FFmpeg", "SoX", "SoX_ng", "dsd2pcm"] {
+        assert!(t.contains(name), "{t}");
+    }
+    let o = list(&["converters", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["converters"].as_array().unwrap().len(), 4);
+    assert!(!v["help"].as_array().unwrap().is_empty());
+    #[cfg(target_os = "linux")] // no other place than PATH is searched there
+    assert!(t.contains("Not found") && v["converters"][0]["installed"] == false, "{t}");
 }

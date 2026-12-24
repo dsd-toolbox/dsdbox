@@ -2,6 +2,7 @@
 //! No UI types. A shell calls [`Core::submit`] and friends, and reads [`Event`]s from the
 //! receiver that [`Core::new`] returns (or polls [`Core::jobs`]).
 
+use crate::converters::{self, ConverterSearch};
 use crate::engine::estimate::{self, Speed};
 use crate::engine::ps3::{self, Ps3Backend, SacdPs3};
 use crate::engine::{self, Ctx, EngineError, EngineOutput};
@@ -426,12 +427,17 @@ impl Core {
 
     /// Disk space and time for jobs that are about to be submitted, in words. Reads only the headers. Conversions
     /// are checked; other kinds of job are not, and give an empty text. Each conversion checks the disk again when
-    /// its turn comes, since the ones before it have used some.
+    /// its turn comes, since the ones before it have used some. A job that would skip its file (`Existing::Skip`)
+    /// needs nothing and cannot fail for its size: it is left out, and the text says how many there are.
     pub fn check_start(&self, specs: &[JobSpec]) -> StartCheck {
-        let mut needs = Vec::new();
+        let (mut needs, mut skipped) = (Vec::new(), 0);
         let (mut time, mut free) = (Some(0.0), None);
         for s in specs {
             let JobSpec::Convert(c) = s else { continue };
+            if c.existing == Existing::Skip && engine::convert::output_path(c).exists() {
+                skipped += 1;
+                continue;
+            }
             let need = engine::space::convert_need(c);
             if let Some(n) = &need {
                 let speed = lock(&self.inner.st).speed.get(&speed_key(c)).copied();
@@ -442,7 +448,9 @@ impl Core {
             }
             needs.push(need);
         }
-        engine::space::check_list(&needs, free, time)
+        let mut check = engine::space::check_list(&needs, free, time);
+        engine::space::add_skipped(&mut check.text, skipped);
+        check
     }
 
     /// Whether the PS3 backend is usable and whether `host:port` answers.
@@ -470,6 +478,12 @@ impl Core {
 
     pub fn ps3_tool(&self) -> ToolStatus {
         self.inner.ps3.status()
+    }
+
+    /// The DSD converters installed on this computer. It starts each one and waits a few seconds at most: call it off
+    /// the UI thread.
+    pub fn find_converters(&self) -> ConverterSearch {
+        converters::search(&converters::ThisMachine, converters::Limits::default())
     }
 
     pub fn measure_status(&self) -> MeasureStatus {

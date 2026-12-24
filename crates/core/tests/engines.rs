@@ -1169,12 +1169,49 @@ fn space_and_time_are_known_before_the_start() {
         "{} for {written}",
         c.need_bytes
     );
-    let c = core.check_start(&[spec]);
+    // written again, now that the speed is known
+    let mut again = spec;
+    if let JobSpec::Convert(c) = &mut again {
+        c.existing = dsdbox_core::Existing::Replace;
+    }
+    let c = core.check_start(&[again]);
     assert!(c.seconds.unwrap() > 0.0);
     assert!(c.text.contains("Time: about "), "{}", c.text);
     // another preset has no estimate yet
     let flac = convert_spec(testdata("test-stereo-dsd64-1khz.dsf"), &out, PcmFormat::Flac, 24);
     assert!(core.check_start(&[flac]).seconds.is_none());
+}
+
+#[test]
+fn the_check_before_the_start_leaves_out_files_that_will_be_skipped() {
+    use dsdbox_core::Existing;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, _rx) = Core::new();
+    let spec = |name: &str, existing| {
+        let mut s = convert_spec(testdata(name), dir.path(), PcmFormat::Wav, 24);
+        if let JobSpec::Convert(c) = &mut s {
+            c.existing = existing;
+        }
+        s
+    };
+    let (there, new) = ("test-stereo-dsd64-1khz.dsf", "test-stereo-dsd64-440hz.dsf");
+    let id = core.submit(spec(there, Existing::Skip));
+    assert_eq!(core.wait(id, T).unwrap().state, JobState::Done);
+    // nothing to write: no size, no time, no warning
+    let c = core.check_start(&[spec(there, Existing::Skip)]);
+    assert!(c.enough && c.need_bytes == 0 && c.seconds.is_none(), "{c:?}");
+    assert_eq!(c.text, "1 file is already there and not counted.");
+    // next to a new file only the new one counts
+    let alone = core.check_start(&[spec(new, Existing::Skip)]);
+    let both = core.check_start(&[spec(there, Existing::Skip), spec(new, Existing::Skip)]);
+    assert!(alone.need_bytes > 0);
+    assert_eq!(both.need_bytes, alone.need_bytes);
+    assert!(both.text.ends_with(" 1 file is already there and not counted."), "{}", both.text);
+    // a file that is written again, or next to the old one, counts
+    for existing in [Existing::Replace, Existing::KeepBoth] {
+        let c = core.check_start(&[spec(there, existing)]);
+        assert!(c.need_bytes > 0 && !c.text.contains("not counted"), "{c:?}");
+    }
 }
 
 fn dff_chunk(id: &[u8; 4], size: u64, body: &[u8]) -> Vec<u8> {

@@ -3,9 +3,14 @@
 
 mod open_folder;
 
+use dsdbox_core::added_converters::CHECK_LIMIT;
 use dsdbox_core::launch::file_arg;
+use dsdbox_core::settings::added_converters_path;
 use dsdbox_core::support_log::{log_panics, SupportLog};
-use dsdbox_core::{Core, DiscInfo, Estimate, Event, ExistingCheck, Job, JobId, JobResult, JobSpec, MeasureStatus, Ps3Status, StartCheck};
+use dsdbox_core::{
+    AddedCheck, AddedConverters, AddedList, ConverterSearch, Core, DiscInfo, Estimate, Event, ExistingCheck, Job, JobId, JobResult,
+    JobSpec, MeasureStatus, Ps3Status, StartCheck, ToolKind,
+};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -19,6 +24,7 @@ mod window_size;
 
 struct App {
     core: Core,
+    added: Arc<AddedConverters>,
     /// A file named on the command line, until the web view has asked for it.
     open: Mutex<Option<String>>,
 }
@@ -178,6 +184,65 @@ async fn probe_ps3(app: State<'_, App>, host: String, port: u16) -> Result<DiscI
     tauri::async_runtime::spawn_blocking(move || core.probe_ps3(&host, port))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn find_converters(app: State<'_, App>) -> Result<ConverterSearch, String> {
+    let core = app.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.find_converters())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+// The converters the user added. The page sends a kind, an id or a hash, never a path, and gets none back.
+
+/// Runs `f` off the UI thread: it reads or starts whole programs.
+async fn with_added<T: Send + 'static>(
+    app: State<'_, App>,
+    f: impl FnOnce(&AddedConverters) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let added = app.added.clone();
+    tauri::async_runtime::spawn_blocking(move || f(&added))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn added_converters(app: State<'_, App>) -> Result<AddedList, String> {
+    with_added(app, |a| a.list()).await
+}
+
+/// Opens the system's file window here, not in the page, so that the page never holds the path.
+#[tauri::command]
+async fn add_converter(window: tauri::Window, app: State<'_, App>, kind: ToolKind) -> Result<Option<u32>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    with_added(app, move |a| {
+        a.add(kind, || {
+            let d = window.dialog().file().set_title("Choose a converter program");
+            // As the plugin's own open command does: on Linux the portal gets no parent window.
+            #[cfg(any(windows, target_os = "macos"))]
+            let d = d.set_parent(&window);
+            #[cfg(windows)]
+            let d = d.add_filter("Programs", &["exe"]);
+            d.blocking_pick_file().and_then(|p| p.into_path().ok())
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn allow_converter(app: State<'_, App>, id: u32, sha256: String) -> Result<(), String> {
+    with_added(app, move |a| a.allow(id, &sha256)).await
+}
+
+#[tauri::command]
+async fn check_converter(app: State<'_, App>, id: u32) -> Result<AddedCheck, String> {
+    with_added(app, move |a| a.check(id, CHECK_LIMIT)).await
+}
+
+#[tauri::command]
+async fn remove_converter(app: State<'_, App>, id: u32) -> Result<(), String> {
+    with_added(app, move |a| a.remove(id)).await
 }
 
 #[tauri::command]
@@ -355,6 +420,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(App {
             core,
+            added: Arc::new(AddedConverters::new(added_converters_path())),
             open: Mutex::new(open),
         })
         .invoke_handler(tauri::generate_handler![
@@ -380,7 +446,13 @@ fn main() {
             estimate,
             check_start,
             ps3_status,
-            measure_status
+            measure_status,
+            find_converters,
+            added_converters,
+            add_converter,
+            allow_converter,
+            check_converter,
+            remove_converter
         ])
         .setup(move |app| {
             let l = app.path().app_log_dir().ok().and_then(|d| SupportLog::open(&d).ok()).map(Arc::new);

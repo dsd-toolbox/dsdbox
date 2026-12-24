@@ -12,7 +12,12 @@ container and the GitHub runners have. They are bundled on purpose: one binary s
 system library's soname differs between them (libFLAC.so.12 on Ubuntu 24.04, .14 on Debian 13 and Fedora 45). A package
 that a distribution builds from source (`rpm/dsdbox-src.spec`, the COPR package) uses `--no-default-features` and links
 the system libFLAC (`BuildRequires: pkgconfig(flac)`, the library is found by the ELF dependency). libFLAC 1.3.3 (RHEL 9,
-Ubuntu 22.04) is enough: dsdbox writes 16 and 24 bit only (32-bit PCM needs 1.4). Licences: `docs/third-party-notices.md`.
+Ubuntu 22.04) is enough: dsdbox writes 16 and 24 bit only (32-bit PCM needs 1.4).
+
+Their licence asks for its text in every binary package. `stage.sh` copies `docs/third-party-notices.md` into the stage, and
+each package carries it: the tarball and `install.sh` in `share/doc/dsdbox/`, each `.deb` in `/usr/share/doc/<package>/` (and in
+its `copyright` file), each `.rpm` in `/usr/share/licenses/<package>/`, the Flatpak in `share/licenses/<app id>/`, the macOS app
+in `Contents/Resources/` and the Windows installer beside the program. The COPR package bundles neither library.
 
 ## 0. Build and stage the binaries
 
@@ -45,13 +50,15 @@ to the GitHub release of dsd-toolbox/dsdbox. Users then run:
     curl -fsSL https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/install.sh | sh -s -- --system
     curl -fsSL https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/install.sh | sh -s -- --uninstall
 
-The default installs to `~/.local`; `--system` installs to `/usr/local` with sudo. The installer verifies the tarball against
-`SHA256SUMS` and installs nothing on a mismatch. Test against a local server:
+The default installs to `~/.local`; `--system` installs to `/usr/local` with sudo. The installer says what it will do, verifies
+the tarball against `SHA256SUMS` and installs nothing on a mismatch. `test-install.sh ../target/release` packs a build and
+tests the installer with it (install, start, one measurement, uninstall, every refusal); CI runs it on every pull request with
+a stand-in for the desktop app. By hand, against a local server:
 
     cd dist && python3 -m http.server 8765 --bind 127.0.0.1
     DSDTB_BASE_URL=http://127.0.0.1:8765 ./install.sh
 
-Check the scripts with `shellcheck install.sh stage.sh tarball.sh rpm/build.sh deb/build.sh flatpak/build.sh`.
+Check the scripts with `shellcheck install.sh test-install.sh stage.sh tarball.sh rpm/build.sh deb/build.sh flatpak/build.sh`.
 
 ## 3. RPM (Fedora 45)
 
@@ -82,11 +89,13 @@ uploads each installer with a SHA256SUMS file. Install it and lint it:
 
 `github/release.yml` also builds the Linux packages on GitHub's runner, creates the release, signs and publishes the apt
 repository (`apt-repo.sh`, key fingerprint in `apt-signing-key.fpr`, secret `APT_SIGNING_KEY` of the environment `release`)
-and COPR builds the release from source (`rpm/dsdbox-src.spec`, vendored crates, offline) through `.copr/Makefile` and `rpm/make-srpm.sh`. User commands: `docs/install.md`.
+and COPR builds the release from source (`rpm/dsdbox-src.spec`, vendored crates, offline) through `.copr/Makefile` and `rpm/make-srpm.sh`.
+`.copr/Makefile` stops unless the tag `v` + `VERSION` points at the checked-out commit; `rpm/make-srpm.sh REF OUTDIR` takes any
+commit, for a dry run. User commands: `docs/install.md`.
 
 Local equivalent on a Mac or Windows machine, from `apps/tauri/src-tauri`:
 
-    cargo install tauri-cli --version "^2" --locked
+    cargo install tauri-cli --version "=2.13.1" --locked
     cargo tauri icon icons/icon.png
     cargo tauri build --config ../../../packaging/tauri.bundle.conf.json
 
