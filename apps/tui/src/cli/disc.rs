@@ -43,13 +43,20 @@ pub fn info(a: InfoArgs) -> i32 {
                     workdir: &dir,
                 },
             )
-            .and_then(|o| read_info(&o.image));
-        match r {
-            Ok(info) => {
+            .and_then(|o| {
                 if json {
-                    out.push(serde_json::json!({"path": spec, "disc": info}));
+                    dsdbox_sacd::info_json::read_document(spec, &o.image).map(|d| serde_json::to_value(d).unwrap_or_default())
                 } else {
-                    print_info(spec, &info);
+                    read_info(&o.image).map(|i| {
+                        print_info(spec, &i);
+                        serde_json::Value::Null
+                    })
+                }
+            });
+        match r {
+            Ok(v) => {
+                if json {
+                    out.push(v);
                 }
             }
             Err(e) => {
