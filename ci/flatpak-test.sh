@@ -4,7 +4,7 @@
 # message of the functions that need the network, and that the desktop app draws its window.
 # The job's user is not root and the image has no flatpak: the tools are downloaded, their signatures checked, unpacked in a
 # temporary folder and mounted as /usr in a namespace of their own. The container may not mount proc or devpts, so
-# bwrap-shim.py binds the container's. On a desktop with flatpak follow packaging/README.md instead.
+# bwrap-shim.py binds the container's (its other changes are listed there). On a desktop with flatpak follow packaging/README.md instead.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app=io.github.dsd_toolbox.dsdbox
@@ -36,6 +36,7 @@ if [[ ${1:-} != --inside ]]; then
   install -m755 ci/bwrap-shim.py "$usr/bin/bwrap"
   cp -r "$work/root/etc/." "$work/etc/" 2>/dev/null || true
   cp -r /etc/{passwd,group,hosts,resolv.conf,nsswitch.conf,pki,ssl} "$work/etc/" 2>/dev/null || true
+  rm -rf "$work/etc/dconf" # names databases that are not there
   tools() {  # MODE COMMAND...: run a command with the unpacked tools as /usr
     local mode=$1; shift
     LD_LIBRARY_PATH="$usr/lib64" "$usr/libexec/bwrap-real" --bind / / --dev-bind /dev /dev "$mode" "$usr" /usr \
@@ -55,7 +56,7 @@ rc=0
 ok() { echo "ok: $1"; }
 bad() { echo "NOT OK: $1"; [[ ! -s $work/out ]] || tail -n 30 "$work/out" | sed 's/^/    /'; rc=1; }
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
-in_app() { timeout 120 flatpak run --command="$1" "${opts[@]}" "$app" "${@:2}" > "$work/out" 2>&1; }  # PROGRAM ARG...
+in_app() { timeout 60 flatpak run --command="$1" "${opts[@]}" "$app" "${@:2}" > "$work/out" 2>&1; }  # PROGRAM ARG...
 opts=()
 
 # The icon check starts a sandbox inside its sandbox, which hangs in this container: leave the outer one out.
@@ -99,11 +100,15 @@ sees yes org.freedesktop.Notifications
 sees no org.freedesktop.FileManager1
 
 music=$HOME/Music
-mkdir -p "$music" "$HOME/private"
+mkdir -p "$music" "$HOME/private" "$HOME/.config"
+# shellcheck disable=SC2016 # the file holds the variable
+echo 'XDG_MUSIC_DIR="$HOME/Music"' > "$HOME/.config/user-dirs.dirs" # as a desktop session writes it
 cp testdata/test-stereo-dsd64-1khz.dsf testdata/full-text.iso "$music/"
 # shellcheck disable=SC2016 # expanded in the sandbox
 if in_app sh -c 'test -d "$1" && ! test -e "$2"' sh "$music" "$HOME/private"; then ok "sees the Music folder, not the rest of the home folder"
 else bad "home folder"; fi
+if in_app cat /proc/net/dev && [[ $(grep -c : "$work/out") == 1 ]] && grep -q '^ *lo:' "$work/out"; then ok "has no network but loopback"
+else bad "network"; fi
 
 if in_app dsdbox --version && grep -q '^dsdbox ' "$work/out"; then ok "the command starts: $(cat "$work/out")"; else bad "--version"; fi
 if in_app dsdbox measure -o "$music/report" "$music/test-stereo-dsd64-1khz.dsf" &&
