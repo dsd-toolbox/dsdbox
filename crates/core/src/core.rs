@@ -107,9 +107,16 @@ impl Core {
         (Core { inner: Arc::new(inner) }, rx)
     }
 
-    /// Keeps every job that finishes from now on in `history`. Only the first call counts.
+    /// Keeps every job that finishes from now on in `history`, and learns from the runs in it which input owns
+    /// which output file. Only the first call counts.
     pub fn keep_runs(&self, history: Arc<RunHistory>) {
-        let _ = self.inner.history.set(history);
+        let files = history.files();
+        if self.inner.history.set(history).is_ok() {
+            let mut st = lock(&self.inner.st);
+            for (spec, output) in &files {
+                st.names.learn(spec, output);
+            }
+        }
     }
 
     /// How many jobs run at once (default 1: each engine already uses every core).
