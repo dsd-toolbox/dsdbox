@@ -18,11 +18,10 @@ install -Dm644 $APP.xml "$OUT/build/files/share/mime/packages/$APP.xml"
 install -Dm644 $APP.servicemenu.desktop "$OUT/build/files/share/kio/servicemenus/$APP.desktop"
 # Files are chosen through the portal file chooser; the default output folder is ~/Music/dsdbox
 # (xdg-music), which the app needs to write to.
-flatpak build-finish "$OUT/build" --command=dsdbox-gui \
-  --socket=wayland --socket=fallback-x11 --share=ipc --device=dri \
-  --filesystem=xdg-music \
-  --talk-name=org.freedesktop.Notifications \
-  --talk-name=org.freedesktop.portal.Desktop
+# The permissions are those of the release Flatpak.
+finish_args=$(../../../packaging/flatpak/finish-args.sh)
+# shellcheck disable=SC2086 # one option per word
+flatpak build-finish "$OUT/build" --command=dsdbox-gui $finish_args
 flatpak build-export "$OUT/repo" "$OUT/build"
 flatpak build-bundle "$OUT/repo" "$OUT/$APP.flatpak" $APP
 ls -l "$OUT/$APP.flatpak"

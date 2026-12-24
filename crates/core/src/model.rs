@@ -553,6 +553,8 @@ pub enum LookupStatus {
     NoMatch,
     /// The service could not be reached or was busy.
     Failed,
+    /// The app runs in a Flatpak without network access: nothing was asked.
+    NoNetwork,
 }
 
 /// The MusicBrainz lookup started when a disc was loaded, as the listing shows it.
