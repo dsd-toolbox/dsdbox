@@ -1,7 +1,7 @@
 //! The `dsdbox` command line, run as a process: subcommands, the settings folder, the disc commands.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 fn dsdbox(args: &[&str]) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_dsdbox"));
@@ -221,4 +221,46 @@ fn converters_are_listed_as_text_and_json() {
     assert!(!v["help"].as_array().unwrap().is_empty());
     #[cfg(target_os = "linux")] // no other place than PATH is searched there
     assert!(t.contains("Not found") && v["converters"][0]["installed"] == false, "{t}");
+}
+
+/// A usage error of the terminal app: exit status 2 and one line on standard error, no panic.
+fn usage_error(c: &mut Command) -> String {
+    let o = run(c.stdin(Stdio::null()).stdout(Stdio::null()));
+    let e = text(&o.stderr);
+    assert_eq!(o.status.code(), Some(2), "{e}");
+    assert_eq!(e.lines().count(), 1, "{e}");
+    e
+}
+
+#[test]
+fn an_unknown_command_is_a_usage_error_that_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("disc.iso"), b"").unwrap();
+    for args in [&["extract", "disc.iso"][..], &["mb-login"], &["disc.iso", "gone.dsf"]] {
+        let e = usage_error(dsdbox(args).current_dir(dir.path()));
+        let bad = args.iter().find(|a| **a != "disc.iso").unwrap();
+        assert!(e.contains(&format!("'{bad}' is neither a command nor an existing file")), "{e}");
+    }
+    let e = usage_error(dsdbox(&["a\u{1b}]0;x\u{7}"]).current_dir(dir.path()));
+    assert!(e.contains("a\\x1b]0;x\\x07"), "{e}");
+}
+
+#[test]
+fn the_terminal_app_without_a_terminal_says_so() {
+    let iso = testdata("full-text.iso");
+    for args in [vec![], vec![iso.to_str().unwrap()]] {
+        let e = usage_error(&mut dsdbox(&args));
+        assert!(e.contains("needs a terminal on standard output"), "{e}");
+    }
+}
+
+/// The same with the descriptors closed, not only sent to the null device.
+#[cfg(unix)]
+#[test]
+fn closed_standard_streams_do_not_panic() {
+    for (args, want) in [("", "needs a terminal"), ("mb-login", "'mb-login' is neither")] {
+        let script = format!("exec \"$0\" {args} <&- >&-");
+        let e = usage_error(Command::new("sh").args(["-c", &script, env!("CARGO_BIN_EXE_dsdbox")]));
+        assert!(e.contains(want), "{e}");
+    }
 }

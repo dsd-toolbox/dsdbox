@@ -147,6 +147,9 @@ dsdbox converters
 dsdbox settings path
 ```
 
+An argument that is neither a command nor an existing file is an error (exit status 2), and so is starting the terminal app
+without a terminal, for example from a script.
+
 `dsdbox --help` lists everything. The packages install the man pages (`man dsdbox`) and the completions for bash, zsh and fish;
 the PowerShell completion is `share/dsdbox/completions/_dsdbox.ps1`.
 
