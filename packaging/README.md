@@ -76,14 +76,15 @@ Builds with dpkg-deb in a debian:13 container and writes `dist/deb/dsdbox_0.1.0~
 ## 5. macOS and Windows (unsigned)
 
 `tauri.bundle.conf.json` overlays the app's `tauri.conf.json` and selects the app bundle, dmg and NSIS installers
-(NSIS only on Windows: WiX msi rejects the `-beta.1` suffix). One script per OS builds both apps, runs the smoke test
-(`dsdbox --version`, `--dump` on `testdata/test-stereo-dsd64-1khz.dsf`), runs `cargo test -p dsdbox-core --release`
+(NSIS only on Windows: WiX msi rejects the `-beta.1` suffix). It also sets the identifier to
+`io.github.dsd-toolbox.dsdbox`, with a hyphen: the Tauri bundler refuses the underscore of the Linux app id.
+One script per OS builds both apps, runs the smoke test (`dsdbox --version`, `--dump` on `testdata/test-stereo-dsd64-1khz.dsf`), runs `cargo test -p dsdbox-core --release`
 (real conversions) and packages into `out/`:
 
 - Windows: `ci/windows.ps1` (Windows PowerShell; needs rustup and the MSVC Build Tools; fetches its own CMake). Writes
   `dsdbox-0.1.0-beta.1-x86_64-windows-unsigned-setup.exe` (NSIS), `dsdbox-0.1.0-beta.1-x86_64-windows-unsigned.zip`
-  (both binaries and LICENSE) and `SHA256SUMS`.
-- macOS: `ci/mac.sh` (needs the Xcode command line tools and CMake; installs rustup when missing). Writes
+  (both binaries, LICENSE and the third-party notices) and `SHA256SUMS`.
+- macOS: `ci/mac.sh` (needs the Xcode command line tools and CMake; installs rustup when missing). Not yet run on a Mac. Writes
   `dsdbox-0.1.0-beta.1-aarch64-macos-unsigned.dmg`, `...-unsigned-app.zip` and `SHA256SUMS`.
 
 Unsigned files carry `-unsigned` in the name, which the files of `github/release.yml` do not. Check them against

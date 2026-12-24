@@ -75,7 +75,7 @@ Write-Output "installer: $($exe[0].Name), $($exe[0].Length) bytes"
 Copy-Item $exe[0].FullName "out\$tag-setup.exe"
 $stage = "stage\$tag"
 New-Item -ItemType Directory $stage -Force | Out-Null
-Copy-Item target\release\dsdbox-gui.exe, target\release\dsdbox.exe, LICENSE $stage
+Copy-Item target\release\dsdbox-gui.exe, target\release\dsdbox.exe, LICENSE, docs\third-party-notices.md $stage
 Compress-Archive -Path $stage -DestinationPath "out\$tag.zip"
 Get-ChildItem out -File | Where-Object Name -ne SHA256SUMS | ForEach-Object {
   "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"

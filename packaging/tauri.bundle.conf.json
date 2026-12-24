@@ -1,4 +1,5 @@
 {
+  "identifier": "io.github.dsd-toolbox.dsdbox",
   "bundle": {
     "active": true,
     "targets": ["app", "dmg", "nsis"],
