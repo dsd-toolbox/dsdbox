@@ -39,7 +39,7 @@
     const row = r => `<tr><td class="run"><button class="linkbtn" id="run${esc(r.id)}" data-run="${esc(r.id)}" title="${esc(r.result.input)}">${esc(title(r))}</button>${r.name ? `<br><span class="muted">${esc(r.result.name)}</span>` : ''}</td>
       <td>${esc(KIND[r.result.kind] || r.result.kind)}</td><td>${esc(r.result.preset)}</td><td>${esc(when(r))}</td><td>${took(r.result.duration_ms)}</td>
       <td><span class="state ${esc(r.result.outcome)}" title="${esc(why(r))}">${OUTCOME[r.result.outcome] || ''}</span></td>
-      <td class="acts"><button class="btn small" id="ropen${esc(r.id)}" data-openrun="${esc(r.id)}" aria-label="Open folder for ${esc(title(r))}">Open folder</button> <button class="btn small" id="ragain${esc(r.id)}" data-again="${esc(r.id)}" ${busy ? 'disabled' : ''} aria-label="Run ${esc(title(r))} again">Run again</button></td></tr>`;
+      <td class="acts"><button class="btn small" id="ropen${esc(r.id)}" data-openrun="${esc(r.id)}" aria-label="Open folder for ${esc(title(r))}">Open folder</button> <button class="btn small" id="ragain${esc(r.id)}" data-again="${esc(r.id)}" ${busy ? 'disabled' : ''} aria-label="Run again: ${esc(title(r))}">Run again</button></td></tr>`;
     const choice = n => `<option value="${n}" ${n === list.keep ? 'selected' : ''}>${n ? `The last ${n}` : 'All of them'}</option>`;
     const over = list.over ? `<div class="row" id="over" role="status"><span class="warn">${esc(list.over_text)} Name a run to keep it for good.</span><button class="btn small" id="trim">Remove the ${list.over === 1 ? 'oldest run' : `${list.over} oldest runs`}…</button></div>` : '';
     return `${head}

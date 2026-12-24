@@ -18,6 +18,11 @@ Shared versions live in the root `[workspace.dependencies]` table; `cargo deny` 
   - **What reaches the library:** PCM from our own converter, and the title, artist, album and cover of the input file.
     dsdbox does not use its decoder, its cue sheet functions or the `flac` command.
 
+## Tests only
+
+- **playwright-core** (Apache-2.0) and **axe-core** (MPL-2.0) drive the browser suite in `apps/tauri/e2e`. They are pinned in
+  its `package-lock.json`, have no dependencies of their own, and are not part of any build or package.
+
 ## Risks we accept
 
 - **alac-encoder 0.3** (crates/core): a niche crate, about 42 k downloads, three dependants, last release in 2022, one

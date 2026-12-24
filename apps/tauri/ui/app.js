@@ -367,7 +367,7 @@ function queueCard(q, kind, presets) {
     const e = up && q.est && !f.jobId && q.est.files[freshOf(q).indexOf(f)];
     return e && e.known ? `${q.preset}: ${fmtSize(e.bytes)}, ${fmtLong(e.seconds)}` : q.preset;
   };
-  const rows = q.files.map((f, i) => `<li class="q" id="row${i}" title="${esc((jobOf(f) && jobOf(f).message) || '')}"><span class="name" title="${esc(f.path)}">${esc(f.name)}</span><span class="muted">${fmtSize(f.size)}</span><span class="muted">${esc(plan(f))}</span>${madeBy(f) ? `<span class="after">${up ? limiterCounts(f) : ''}<button class="btn small" data-measure="${i}" aria-label="Measure the result of ${esc(f.name)}">Measure this result</button></span>` : `<progress max="100" value="${fpct(f)}" aria-label="Progress ${Math.round(fpct(f))}%"></progress>`}<span class="state ${fstate(f)}">${stateText(f)}</span></li>`).join('');
+  const rows = q.files.map((f, i) => `<li class="q" id="row${i}" title="${esc((jobOf(f) && jobOf(f).message) || '')}"><span class="name" title="${esc(f.path)}">${esc(f.name)}</span><span class="muted">${fmtSize(f.size)}</span><span class="muted">${esc(plan(f))}</span>${madeBy(f) ? `<span class="after">${up ? limiterCounts(f) : ''}<button class="btn small" data-measure="${i}" aria-label="Measure this result: ${esc(f.name)}">Measure this result</button></span>` : `<progress max="100" value="${fpct(f)}" aria-label="Progress ${Math.round(fpct(f))}%"></progress>`}<span class="state ${fstate(f)}">${stateText(f)}</span></li>`).join('');
   const has = s => q.files.some(f => f.jobId && fstate(f) === s);
   const fresh = q.files.some(f => !f.jobId);
   const note = kind === 'Convert' ? `${convertWords(presetVal(presets, q.preset))} Input must be DSD64.` : (upsampleTo(q).to === 'pcm' ? 'PCM output is 24-bit and needs a DSD64 input (DSF or DFF).' : 'DSD input goes to DSD128 and up; DSD64 output needs a PCM input (WAV, FLAC, AIFF, ALAC, MP3, AAC or Ogg Vorbis).');
@@ -387,7 +387,7 @@ function queueCard(q, kind, presets) {
     ${q.files.length ? '<button class="btn" id="add">Add more…</button>' : ''}
   </div>
   <div class="card grow">
-    <div class="list ${q.files.length ? '' : 'drop'}" id="drop" aria-label="Files to ${kind === 'Convert' ? 'convert' : 'upsample'}; drop files here">${q.files.length ? `<ul class="queue" aria-label="Queue">${rows}</ul>` : empty}</div>
+    <div class="list ${q.files.length ? '' : 'drop'}" id="drop" role="group" ${q.files.length ? 'tabindex="0"' : ''} aria-label="Files to ${kind === 'Convert' ? 'convert' : 'upsample'}; drop files here">${q.files.length ? `<ul class="queue" aria-label="Queue">${rows}</ul>` : empty}</div>
     <p class="muted" style="margin:8px 0 0">${note}</p>
     ${up ? estimateLine(q) : `<p class="muted${q.check && !q.check.enough ? ' warn' : ''}" id="space" role="status">${esc(q.check ? q.check.text : '')}</p>`}
   </div>
@@ -560,7 +560,7 @@ const pages = {
     const per = a => (a || []).map(db).join(' / ');
     let out = '';
     if (job && running) out = `<div class="card"><progress max="100" value="${job.pct}" aria-label="Analysis progress"></progress> <span class="state running">${Math.round(job.pct)}%</span><p class="muted" style="margin:6px 0 0">${esc(job.state === 'queued' ? 'Waiting for another job to finish…' : job.message)}</p></div>`;
-    else if (job && job.state === 'failed') out = `<div class="card"><p style="color:var(--bad,#c33)">${esc(job.message)}</p></div>`;
+    else if (job && job.state === 'failed') out = `<div class="card"><p style="color:var(--err)">${esc(job.message)}</p></div>`;
     else if (job && job.state === 'cancelled') out = '<div class="card"><p class="muted">Cancelled.</p></div>';
     else if (d) out = `<div class="card"><h2 style="margin-top:0;font-size:16px">${esc(d.name || res.name)}</h2>
       <dl class="kv"><dt>Format</dt><dd>${esc(d.file.format)}, ${pcm ? d.file.rate / 1000 + ' kHz' : (d.file.rate / 1e6).toFixed(4) + ' MHz'}, ${d.file.channels} ch, ${d.file.seconds} s</dd>
@@ -600,7 +600,7 @@ const pages = {
     const listing = d ? `<div class="card grow" style="background:var(--bg)">
           <div class="disc-head" id="dischead">${discHead(d)}</div>
           <div class="muted" style="margin:6px 0">${esc(d.areas)}${d.area_choices.length ? `<label class="f" style="display:inline-flex;margin-left:14px">Area <select id="area">${options(d.area_choices)}</select></label>` : ''}</div>
-          ${d.shown.length ? `<div class="list">${d.shown.map(area).join('')}</div>` : ''}</div>`
+          ${d.shown.length ? `<div class="list" id="tracks" role="group" tabindex="0" aria-label="Tracks">${d.shown.map(area).join('')}</div>` : ''}</div>`
       : iso ? '<div class="card grow"><div class="list drop" id="drop"><div class="cta"><button class="btn primary big" id="isopick">Choose ISO…</button><p class="muted">or drop an SACD ISO here</p></div></div></div>'
         : v.failed ? '' : `<div class="card grow"><div class="empty">${esc(v.hint)}</div></div>`;
     // An error stands beside what was chosen; other hints of the PS3 side stand in place of the disc.

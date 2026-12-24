@@ -1,0 +1,12 @@
+{
+  "name": "dsdbox-ui-suite",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Browser tests of the desktop app's pages. Not shipped.",
+  "license": "GPL-3.0-or-later",
+  "scripts": { "test": "node --test ui.test.js" },
+  "devDependencies": {
+    "axe-core": "4.14.1",
+    "playwright-core": "1.66.1"
+  }
+}
