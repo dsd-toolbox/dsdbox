@@ -34,7 +34,11 @@ fn job(n: u64) -> (Job, JobResult) {
         outputs: vec!["/out/x".into()],
         out_dir: "/out".into(),
         duration_ms: 5,
-        outcome: if n.is_multiple_of(2) { Outcome::Failed("bad".into()) } else { Outcome::Done },
+        outcome: if n.is_multiple_of(2) {
+            Outcome::Failed("bad".into())
+        } else {
+            Outcome::Done
+        },
         detail: String::new(),
         data: Some(serde_json::json!({"peak": -1.5, "n": n})),
     };

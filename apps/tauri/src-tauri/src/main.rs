@@ -442,8 +442,8 @@ fn main() {
     #[cfg(target_os = "linux")]
     nvidia_dmabuf_guard();
     let (core, rx) = Core::new();
-    let runs = Arc::new(RunHistory::open(runs_path()));
-    core.keep_runs(runs.clone());
+    let history = Arc::new(RunHistory::open(runs_path()));
+    core.keep_runs(history.clone());
     // args_os: a file name that is not Unicode must not end the app before it has a window
     let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -477,7 +477,7 @@ fn main() {
         .manage(App {
             core,
             added: Arc::new(AddedConverters::new(added_converters_path())),
-            runs,
+            runs: history,
             open: Mutex::new(open),
         })
         .invoke_handler(tauri::generate_handler![
