@@ -739,7 +739,7 @@ function firstSteps() {
   const dlg = $('#first');
   $('#first-dir').textContent = shortPath(st.outDir);
   document.querySelectorAll('[data-first]').forEach(b => b.onclick = () => { dlg.close(); go(b.dataset.first); });
-  dlg.showModal();
+  if (!dlg.open) dlg.showModal();
 }
 
 function render() {
@@ -800,5 +800,6 @@ function render() {
   // not in front of a file the user has just opened
   if (first || demo.length) return;
   const kept = await shell.runs().catch(() => null);
-  if (kept && !kept.welcomed) { firstSteps(); shell.setWelcomed().catch(e => console.warn(e)); }
+  // when the list cannot be saved, neither can it be noted that the window was shown: it would come up at every start
+  if (kept && !kept.welcomed && !kept.problem) { firstSteps(); shell.setWelcomed().catch(e => console.warn(e)); }
 })().catch(e => stopped(String(e)));

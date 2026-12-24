@@ -41,7 +41,7 @@ impl Page {
             Page::Disc => "Read a disc image, or a disc in a PS3 over the network.",
             Page::Convert => "Turn DSF and DFF files into PCM.",
             Page::Upsample => "Raise DSD files to a higher DSD rate.",
-            Page::Results => "Jobs finished in this session.",
+            Page::Results => "Every finished job, kept until you remove it.",
             Page::Measure => "Check what a converter does to your files.",
             Page::Library => "Show your disc images as folders of tracks, with sacdfs.",
         }

@@ -2,11 +2,15 @@
 //! disc, looking for existing files) runs on a short thread of its own so the screen never waits.
 
 use crate::engine::*;
+use crate::runs::RunsCall;
 use crate::upsample;
 use dsdbox_app::copy::{Effect, Reply, Source};
 use dsdbox_core as c;
+use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::thread::JoinHandle;
 
 /// Convert presets: (format, bits, rate in Hz).
 pub const CONVERT: [(c::PcmFormat, u32, u32); 15] = [
@@ -35,11 +39,40 @@ pub struct CoreEngine {
     copy_rx: Receiver<Reply>,
     est_tx: Sender<Option<c::Estimate>>,
     est_rx: Receiver<Option<c::Estimate>>,
+    /// The kept runs: one thread carries out the calls, in their order. `None` once the engine ends.
+    runs_calls: Option<Sender<RunsCall>>,
+    runs_thread: Option<JoinHandle<()>>,
+    /// Its answers, and those of `check_again`.
+    runs_tx: Sender<Ev>,
+    runs_rx: Receiver<Ev>,
+    /// The jobs of `run_again`: a disc among them is not the Copy a disc page's.
+    again: HashSet<JobId>,
+}
+
+/// A name or a removal that was asked for just before the app ends is still saved.
+impl Drop for CoreEngine {
+    fn drop(&mut self) {
+        self.runs_calls = None;
+        if let Some(t) = self.runs_thread.take() {
+            let _ = t.join();
+        }
+    }
 }
 
 impl CoreEngine {
-    pub fn new() -> Self {
+    /// Every job that finishes is kept in `runs`.
+    pub fn new(runs: c::RunHistory) -> Self {
         let (core, rx) = c::Core::new();
+        let runs = Arc::new(runs);
+        core.keep_runs(runs.clone());
+        let (runs_calls, calls) = channel::<RunsCall>();
+        let (runs_tx, runs_rx) = channel();
+        let answers = runs_tx.clone();
+        let runs_thread = std::thread::spawn(move || {
+            for call in calls {
+                let _ = answers.send(call.apply(&runs));
+            }
+        });
         let (copy_tx, copy_rx) = channel();
         let (est_tx, est_rx) = channel();
         CoreEngine {
@@ -49,6 +82,11 @@ impl CoreEngine {
             copy_rx,
             est_tx,
             est_rx,
+            runs_calls: Some(runs_calls),
+            runs_thread: Some(runs_thread),
+            runs_tx,
+            runs_rx,
+            again: HashSet::new(),
         }
     }
 
@@ -174,6 +212,25 @@ impl Engine for CoreEngine {
         });
     }
 
+    fn runs(&mut self, call: RunsCall) {
+        if let Some(calls) = &self.runs_calls {
+            let _ = calls.send(call);
+        }
+    }
+
+    fn check_again(&mut self, spec: c::JobSpec) {
+        let (tx, core) = (self.runs_tx.clone(), self.core.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Ev::Checked(guarded(|| core.check_existing(&[spec]))));
+        });
+    }
+
+    fn run_again(&mut self, spec: c::JobSpec) -> JobId {
+        let id = self.core.submit(spec);
+        self.again.insert(id);
+        id
+    }
+
     fn cancel(&mut self, id: JobId) {
         self.core.cancel(id);
     }
@@ -185,15 +242,16 @@ impl Engine for CoreEngine {
         while let Ok(e) = self.est_rx.try_recv() {
             out.push(Ev::Estimate(e));
         }
+        out.extend(self.runs_rx.try_iter());
         while let Ok(ev) = self.rx.try_recv() {
             match ev {
-                c::Event::Job(j) if is_copy(j.kind) => out.push(Ev::Copy(Reply::Job(j))),
+                c::Event::Job(j) if is_copy(j.kind) && !self.again.contains(&j.id) => out.push(Ev::Copy(Reply::Job(j))),
                 c::Event::Job(j) => {
                     if j.state == c::JobState::Running {
                         out.push(Ev::Progress(j.id, j.pct));
                     }
                 }
-                c::Event::Result(r) if is_copy(r.kind) => {
+                c::Event::Result(r) if is_copy(r.kind) && !self.again.contains(&r.id) => {
                     self.core.remove(r.id);
                     out.push(Ev::Copy(Reply::Finished(r)));
                 }
@@ -207,6 +265,7 @@ impl Engine for CoreEngine {
                         c::Outcome::Cancelled => Err("cancelled".to_string()),
                     };
                     out.push(Ev::Finished(r.id, res));
+                    self.again.remove(&r.id);
                     self.core.remove(r.id);
                 }
                 c::Event::Lookup(i) => out.push(Ev::Copy(Reply::Lookup(i))),

@@ -147,17 +147,88 @@ fn half_a_line_and_lines_of_a_newer_version_do_no_harm() {
 fn a_list_that_cannot_be_read_or_saved_says_so_and_is_left_alone() {
     let dir = tempfile::tempdir().unwrap();
     // a folder in place of the file cannot be read as one
-    let h = filled(dir.path(), 1);
-    assert_eq!(h.list().runs.len(), 1);
-    assert!(h.list().problem.contains("only until you quit"), "{}", h.list().problem);
-    h.rename(1, "still works").unwrap();
+    let file = dir.path().join("runs.jsonl");
+    std::fs::create_dir(&file).unwrap();
+    let h = filled(&file, 2);
+    let l = h.list();
+    assert_eq!(l.runs.len(), 2);
+    assert!(l.problem.contains("only until you quit"), "{}", l.problem);
+    h.rename(l.runs[1].id, "still works").unwrap();
+    h.remove(l.runs[0].id).unwrap();
     assert!(h.list().problem.contains("only until you quit"));
+
+    // once it can be read again, the next run takes the unsaved one along
+    std::fs::remove_dir(&file).unwrap();
+    let (j, r) = job(3);
+    h.add(&j, &r);
+    assert_eq!(h.list().problem, "");
+    let l = RunHistory::open(file).list();
+    assert_eq!(l.runs.iter().map(|r| r.id).collect::<Vec<_>>(), [2, 1]);
+    assert_eq!(l.runs[1].name, "still works");
 
     let blocked = dir.path().join("a file");
     std::fs::write(&blocked, "x").unwrap();
     let h = filled(&blocked.join("runs.jsonl"), 1);
     assert_eq!(h.list().runs.len(), 1);
     assert!(!h.list().problem.is_empty());
+}
+
+#[test]
+fn two_programs_at_once_lose_no_run_and_give_no_number_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("runs.jsonl");
+    let (a, b) = (RunHistory::open(file.clone()), RunHistory::open(file.clone()));
+    let add = |h: &RunHistory, n| {
+        let (j, r) = job(n);
+        h.add(&j, &r);
+    };
+    add(&a, 1);
+    add(&b, 2);
+    add(&a, 3);
+    assert_eq!((ids(&a), ids(&b)), (vec![3, 2, 1], vec![3, 2, 1]));
+    // each one changes a run the other has added
+    a.rename(2, "from a").unwrap();
+    b.remove(3).unwrap();
+    b.set_keep(200).unwrap();
+    assert_eq!(a.list().keep, 200);
+    assert_eq!(a.get(2).unwrap().name, "from a");
+    assert!(a.rename(3, "x").unwrap_err().contains("not in the list any more"));
+    // a program that starts now has never seen run 3, and does not use its number
+    let c = RunHistory::open(file.clone());
+    add(&c, 4);
+    assert_eq!(ids(&a), [4, 2, 1]);
+
+    // both at the same moment
+    std::thread::scope(|s| {
+        for h in [&a, &b] {
+            s.spawn(move || {
+                for n in 0..25 {
+                    let (j, r) = job(n);
+                    h.add(&j, &r);
+                    let newest = h.list().runs[0].id;
+                    h.rename(newest, "seen").unwrap();
+                }
+            });
+        }
+    });
+    let mut all = ids(&RunHistory::open(file));
+    assert_eq!(all.len(), 53);
+    all.dedup();
+    assert_eq!(all.len(), 53);
+    assert_eq!(a.list().problem, "");
+}
+
+#[test]
+fn a_list_in_memory_works_the_same() {
+    let h = RunHistory::in_memory();
+    for n in 1..=3 {
+        let (j, r) = job(n);
+        h.add(&j, &r);
+    }
+    h.rename(2, "two").unwrap();
+    h.remove(3).unwrap();
+    assert_eq!((ids(&h), h.list().problem), (vec![2, 1], String::new()));
+    assert_eq!(h.get(2).unwrap().name, "two");
 }
 
 #[test]

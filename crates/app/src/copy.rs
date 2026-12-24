@@ -703,7 +703,8 @@ pub fn view(s: &State) -> ViewModel {
     }
 }
 
-fn existing_prompt(c: &ExistingCheck) -> PromptView {
+/// The question that is asked before a job runs whose files are there already.
+pub fn existing_prompt(c: &ExistingCheck) -> PromptView {
     let files = if c.total == 1 { "file" } else { "files" };
     let exist = if c.existing == 1 { "exists" } else { "exist" };
     let place = if c.folder.is_empty() {
