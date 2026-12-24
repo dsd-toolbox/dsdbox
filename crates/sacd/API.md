@@ -150,3 +150,4 @@ tree whose engine is built (and `DSDTB_TESTDATA` when the test binary runs elsew
 three more tests compare (a MusicBrainz release with a cover included; pysacd is given the same responses) the output byte for byte with pysacd's (`pysacd convert` for DSF,
 `pysacd-extract -p` for DSDIFF; the time in the DSDIFF comment is the only difference allowed).
 `scripts/compare-with-pysacd.sh ISO` does the same for a real disc.
+`scripts/compare-toc-with-pysacd.py ISO_OR_DIRECTORY...` compares `dsdbox info --json` with pysacd's `read_toc`, field by field.

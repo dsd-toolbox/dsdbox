@@ -111,3 +111,17 @@ Disc text items: `album_title`, `album_artist`, `album_publisher`, `album_copyri
 `read_toc` corresponds to `disc`; `Disc.areas` to `areas`; `Area.tracks` to `tracks`; `Timecode`, `Genre` and
 `Locale` to the objects above; `Disc.text` and `Track.text` to `text`; `Area.kind`, `track_start`, `track_end`,
 `total_playtime` to `kind`, `audio_start_lsn`, `audio_end_lsn`, `playtime`.
+
+### Differences from pysacd
+
+These are intended. `crates/sacd/scripts/compare-toc-with-pysacd.py` compares every field of pysacd's `read_toc` with
+this document for the images it is given, and reports any other difference as an error.
+
+| pysacd | This document | Reason |
+|---|---|---|
+| `Area.speaker_config` is `5ch` or `5.1ch` | `layout` is `5.0` or `5.1` | The names the rest of dsdbox uses. |
+| `Genre.name` always has a value: the general table's name for any category, `Unknown(n)` for an unknown index | `name` is null when `category` is not 1 or the index is unknown | The table is for the general category only; `category` and `index` are always given. |
+| `Track.start` and `Track.duration` keep the stored minutes, seconds and frames, even out of range (such as 255:255:255) | The parts come from the frame count | `total_frames` is the same. |
+| `Disc.manufacturer_info` is empty when there is none | `manufacturer_info` is null | Null means absent in the whole document. |
+| `Area.warnings` holds an area's messages | All messages are in `disc.warnings` | The wording and number of messages depend on the scarletbook version and are informative only. |
+| `Track.isrc_stored`, `Locale.codec` | Not present | `read_toc` never fills the first; the second is a Python codec name that follows from `charset`. |
