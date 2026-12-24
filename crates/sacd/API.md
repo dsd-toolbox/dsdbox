@@ -61,7 +61,8 @@ duration_frames, seconds). Frames are 75 per second.
 | `disc` | `None` | `Some((n, m))`: disc n of m |
 | `pauses` | false | include the pauses between tracks |
 | `allow_silence`, `salvage` | false | see below |
-| `overwrite` | false | else existing files are skipped |
+| `overwrite` | false | replace existing files; else they are skipped, or kept with `keep_both` |
+| `keep_both` | false | keep an existing file and write the new one as `name (2)`; `overwrite` wins over it |
 | `portable_names` | false | also replace `<>:"\|?*` |
 | `id3_version` | 3 | DSF tag: 3 or 4 |
 | `dry_run` | false | fill `Report::planned`, write nothing |
@@ -70,6 +71,7 @@ duration_frames, seconds). Frames are 75 per second.
 | `musicbrainz` | false (the CLI turns it on, as pysacd) | look the disc up by barcode, then catalogue number, and take names and tags from the matching release (`mb_release`: a named release; `mb_text_search`: title search as a last resort) |
 | `cover`, `cover_size`, `cover_file` | true, `1200`, `cover.jpg` | embed the front cover (DSF ID3 and the DSDIFF ID3 chunk), its size (250, 500, 1200, full), and the file saved next to the tracks (empty: none) |
 | `fetch` | live service | `FetchHandle` around a `musicbrainz::Fetch`: recorded answers for tests |
+| `prefetched` | `None` | `Arc<Prefetched>`, the result of an earlier `lookup_areas(source, &options, &cancel, on_event)`: the copy uses it and asks the service nothing |
 
 Template fields: albumartist album artist title composer date year originalyear label catalognumber barcode
 tracknumber tracktotal discnumber disctotal disc disc_prefix edition layout channels format. Python
@@ -137,7 +139,7 @@ dsdbox copy [-f dsf|dff|dff-dst] [-o DIR] [-a stereo|multichannel|multi|both] [-
 dsdbox ps3sim ISO [--listen ADDR:PORT] [--rate B/S] [--latency S]   (hidden, for developers)
 ```
 
-Exit status: 0, 1 (a failure), 2 (usage), 3 (damaged but converted), 130 (cancelled). The MusicBrainz lookup is on unless `--no-musicbrainz`. `-o` defaults to `~/Music/dsdbox`. Not in the CLI: `submit-isrcs`, `mb-login`, FLAC/WAV.
+Exit status: 0, 1 (a failure), 2 (usage), 3 (damaged but converted), 130 (cancelled). The MusicBrainz lookup is on unless `--no-musicbrainz`. `-o` defaults to `~/Music/dsdbox`. `dsdbox isrc-submit` sends a disc's ISRCs to MusicBrainz (`docs/isrc-submit.md`). Not in the CLI: `mb-login`, FLAC/WAV.
 The hidden `--mb-replay DIR` and `--mb-record DIR` answer from, or record into, a folder of responses (one file
 per URL), for comparing with pysacd without the live service.
 
