@@ -89,7 +89,10 @@ pub fn run(spec: &UpsampleSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> 
             let tmp_out = output_path(&inner);
             let mut o = run_native(&inner, &tmp_out, &opts, tags, ctx, 30.0)?;
             // the output is named after the original file
-            std::fs::rename(&tmp_out, &want).map_err(EngineError::failed)?;
+            std::fs::rename(&tmp_out, &want).map_err(|e| {
+                let _ = std::fs::remove_file(&tmp_out);
+                EngineError::failed(e)
+            })?;
             o.outputs[0] = want.clone();
             Ok(o)
         });

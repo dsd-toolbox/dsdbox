@@ -206,6 +206,74 @@ fn cancel_removes_partial_files() {
     assert!(files(dir.path()).is_empty(), "{:?}", files(dir.path()));
 }
 
+/// Copies the disc, then puts `mine` in the place of every track. Returns the tracks and what they held.
+fn copied_then_changed(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let first = run(&opts(dir)).1.unwrap();
+    let good: Vec<_> = first.files.into_iter().map(|f| (f.clone(), std::fs::read(f).unwrap())).collect();
+    for (f, _) in &good {
+        std::fs::write(f, b"mine").unwrap();
+    }
+    good
+}
+
+#[test]
+fn a_cancelled_overwrite_keeps_the_files_it_has_not_finished() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = copied_then_changed(dir.path());
+    let mut o = opts(dir.path());
+    o.overwrite = true;
+    let cancel = CancelToken::new();
+    let c2 = cancel.clone();
+    let r = copy(&IsoSource(iso()), &o, &cancel, &mut |e| {
+        if matches!(e, Event::TrackStart { index: 2, .. }) {
+            c2.cancel();
+        }
+    });
+    assert!(matches!(r, Err(Error::Cancelled)), "{r:?}");
+    assert!(std::fs::read(&good[0].0).unwrap() == good[0].1, "track 1 was finished");
+    for (f, _) in &good[1..] {
+        assert_eq!(std::fs::read(f).unwrap(), b"mine", "{f:?}");
+    }
+    assert_eq!(files(dir.path()).len(), 3, "{:?}", files(dir.path()));
+}
+
+#[test]
+fn an_overwrite_from_a_damaged_disc_keeps_the_files_of_the_tracks_that_fail() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = copied_then_changed(dir.path());
+    let mut o = opts(dir.path());
+    o.overwrite = true;
+    let r = copy(&Damaged { bad: (555, 558) }, &o, &CancelToken::new(), &mut |_| {});
+    assert!(r.is_err() || r.as_ref().is_ok_and(|r| r.failed > 0), "{r:?}");
+    let mut kept = 0;
+    for (f, whole) in &good {
+        let now = std::fs::read(f).unwrap();
+        assert!(now == b"mine" || now == *whole, "{f:?} is neither the old file nor a whole new one");
+        kept += usize::from(now == b"mine");
+    }
+    assert!(kept > 0);
+    assert_eq!(files(dir.path()).len(), 3, "{:?}", files(dir.path()));
+}
+
+/// A folder stands in for a file that cannot be replaced; on Windows a file that is open in a player is one.
+#[test]
+fn a_track_that_cannot_be_replaced_leaves_no_partial_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = copied_then_changed(dir.path());
+    let blocked = &good[1].0;
+    std::fs::remove_file(blocked).unwrap();
+    std::fs::create_dir(blocked).unwrap();
+    std::fs::write(blocked.join("inside"), b"mine").unwrap();
+    let mut o = opts(dir.path());
+    o.overwrite = true;
+    let r = run(&o).1;
+    assert!(matches!(r, Err(Error::Io(_))), "{r:?}");
+    let mut want = vec![good[0].0.clone(), blocked.join("inside"), good[2].0.clone()];
+    want.sort();
+    assert_eq!(files(dir.path()), want);
+    assert_eq!(std::fs::read(blocked.join("inside")).unwrap(), b"mine");
+}
+
 #[test]
 fn another_disc_in_the_folder_gets_its_own_folder() {
     let dir = tempfile::tempdir().unwrap();
