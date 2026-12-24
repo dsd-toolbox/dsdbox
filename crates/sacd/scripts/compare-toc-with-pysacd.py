@@ -3,7 +3,7 @@
 
     compare-toc-with-pysacd.py [--dsdbox PROGRAM] [--expect N] ISO_OR_DIRECTORY...
 
-Needs pysacd (`pip install pysacd==0.6.0`) and a built dsdbox. A directory is searched for *.iso files. Images are
+Needs pysacd (`pip install --no-deps pysacd==0.6.0`) and a built dsdbox. A directory is searched for *.iso files. Images are
 only read. Prints one row per difference, then a summary. A difference listed in docs/info-json.md ("Differences from
 pysacd") is counted there with its reason; any other one is UNEXPLAINED. Exit status: 0 when every image was compared
 and every difference is explained, 1 otherwise, 2 when there was nothing to compare or the number of images is not the
@@ -15,6 +15,7 @@ not know ends it with an error.
 
 import argparse
 import collections
+import concurrent.futures
 import dataclasses
 import json
 import subprocess
@@ -214,6 +215,7 @@ def shown(value):
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     p.add_argument("--dsdbox", default="target/release/dsdbox")
+    p.add_argument("--jobs", type=int, default=4, help="images read at the same time (default 4)")
     p.add_argument("--expect", type=int, help="the number of images there must be")
     p.add_argument("paths", nargs="+", type=Path)
     args = p.parse_args()
@@ -230,8 +232,9 @@ def main():
     explained_images = collections.defaultdict(set)
     values = compared = neither = unexplained = failed = 0
     print("image | where | field | pysacd | dsdbox | reason")
-    for n, iso in enumerate(images, 1):
-        c, message = compare(iso, args.dsdbox)
+    with concurrent.futures.ThreadPoolExecutor(max(1, args.jobs)) as pool:
+        results = list(pool.map(lambda iso: compare(iso, args.dsdbox), images))
+    for n, (iso, (c, message)) in enumerate(zip(images, results), 1):
         if c == "both":
             neither += 1
             print(f"{n} {ascii(iso.name)} | neither program reads it: {ascii(message)}")
