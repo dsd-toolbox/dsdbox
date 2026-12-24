@@ -84,10 +84,14 @@ changes the packaging, every week, and by hand. Check the scripts with
 
     deb/build.sh
 
-Builds with dpkg-deb in a debian:13 container and writes `dist/deb/dsdbox_0.1.0~beta.1-1_amd64.deb` and
-`dist/deb/dsdbox-cli_0.1.0~beta.1-1_amd64.deb`. Install test. The `.deb` is copied into the container before `apt install` because apt cannot read the mount:
+Runs `deb/make-debs.sh` (dpkg-deb) in a debian:13 container and writes `dist/deb/dsdbox_0.1.0~beta.1-1_amd64.deb` and
+`dist/deb/dsdbox-cli_0.1.0~beta.1-1_amd64.deb`. Install test, in a clean container because it installs and removes packages:
 
-    podman run --rm -v packaging/dist/deb:/d:Z docker.io/library/ubuntu:24.04 sh -c 'mkdir /tmp/i && cp /d/*.deb /tmp/i && chmod -R a+rX /tmp/i && apt-get update -qq && apt-get install -y /tmp/i/*.deb && dsdbox --version'
+    podman run --rm -v ..:/src:ro,z docker.io/library/ubuntu:24.04 /src/packaging/deb/test-install.sh /src/packaging/dist/deb
+
+It installs `dsdbox-cli`, measures a file up to the report, installs `dsdbox`, starts it on a virtual screen until its page is
+drawn, and removes both. CI (`.forgejo/workflows/deb.yml`) builds both files and runs this test on Debian 13 and Ubuntu 24.04:
+on a pull request that changes the packaging, every week, and by hand.
 
 ## 5. macOS and Windows (untested)
 
