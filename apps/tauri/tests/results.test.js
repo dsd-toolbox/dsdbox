@@ -114,8 +114,7 @@ test('the first steps come up once, and not in front of a file that was opened',
   await p.click('[data-first]');
   assert.ok(!p.$('#first').open);
   assert.equal(p.$('h1').textContent, 'Convert');
-  const probeIso = async () => ({ title: '', areas: [] });
-  assert.ok(!(await results(null, { ...fresh, takeOpenFile: async () => '/in/a.iso', probeIso, lookupIso: async () => {} })).$('#first').open);
+  assert.ok(!(await results(null, { ...fresh, takeOpenFile: async () => '/in/a.iso' })).$('#first').open);
   assert.ok(!(await results(listOf([]))).$('#first').open);
 });
 

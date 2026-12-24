@@ -1,18 +1,20 @@
 // dsdbox desktop app. GPL-3.0-or-later. A thin shell over dsdbox-core.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod copy_page;
 mod open_folder;
 
+use copy_page::CopyPage;
+use dsdbox_app::copy::{Intent, ViewModel};
 use dsdbox_core::added_converters::CHECK_LIMIT;
 use dsdbox_core::launch::file_arg;
 use dsdbox_core::settings::{added_converters_path, runs_path};
 use dsdbox_core::support_log::{log_panics, SupportLog};
 use dsdbox_core::{
-    AddedCheck, AddedConverters, AddedList, ConverterSearch, Core, DiscInfo, Estimate, Event, ExistingCheck, Job, JobId, JobResult,
-    JobSpec, MeasureStatus, Ps3Status, Run, RunHistory, RunList, StartCheck, ToolKind,
+    AddedCheck, AddedConverters, AddedList, ConverterSearch, Core, Estimate, Event, ExistingCheck, Job, JobId, JobResult, JobSpec,
+    MeasureStatus, Run, RunHistory, RunList, StartCheck, ToolKind,
 };
 use serde::Serialize;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 #[cfg(target_os = "macos")]
@@ -24,6 +26,7 @@ mod window_size;
 
 struct App {
     core: Core,
+    copy: CopyPage,
     added: Arc<AddedConverters>,
     runs: Arc<RunHistory>,
     /// A file named on the command line, until the web view has asked for it.
@@ -130,24 +133,20 @@ fn retry(app: State<App>, id: JobId) -> Option<JobId> {
     app.core.retry(id)
 }
 
+// The Copy a disc page: the web view sends what the user did and draws the view it gets back (event `copy-view`).
+
 #[tauri::command]
-fn probe_iso(app: State<App>, path: String) -> Result<DiscInfo, String> {
-    app.core.probe_iso(&PathBuf::from(path))
+fn copy_view(app: State<App>) -> ViewModel {
+    app.copy.view()
 }
 
 #[tauri::command]
-fn lookup_iso(app: State<App>, path: String) {
-    app.core.lookup_iso(&PathBuf::from(path));
-}
-
-#[tauri::command]
-fn lookup_ps3(app: State<App>, host: String, port: u16) {
-    app.core.lookup_ps3(&host, port);
-}
-
-#[tauri::command]
-fn lookup_cancel(app: State<App>, key: String) {
-    app.core.lookup_cancel(&key);
+fn dispatch(handle: tauri::AppHandle, app: State<App>, intent: Intent) -> Result<(), String> {
+    if matches!(intent, Intent::Reply(_)) {
+        return Err("Only the engine answers.".into());
+    }
+    app.copy.send(&handle, intent);
+    Ok(())
 }
 
 #[tauri::command]
@@ -172,19 +171,6 @@ async fn check_start(app: State<'_, App>, specs: Vec<JobSpec>) -> Result<StartCh
     tauri::async_runtime::spawn_blocking(move || core.check_start(&specs))
         .await
         .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn ps3_status(app: State<App>, host: String, port: u16) -> Ps3Status {
-    app.core.ps3_status(&host, port)
-}
-
-#[tauri::command]
-async fn probe_ps3(app: State<'_, App>, host: String, port: u16) -> Result<DiscInfo, String> {
-    let core = app.core.clone();
-    tauri::async_runtime::spawn_blocking(move || core.probe_ps3(&host, port))
-        .await
-        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -476,6 +462,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(App {
             core,
+            copy: CopyPage::new(dsdbox_core::default_output_dir()),
             added: Arc::new(AddedConverters::new(added_converters_path())),
             runs: history,
             open: Mutex::new(open),
@@ -493,16 +480,12 @@ fn main() {
             cancel_all,
             remove_job,
             retry,
-            probe_iso,
-            probe_ps3,
+            copy_view,
+            dispatch,
             take_open_file,
-            lookup_iso,
-            lookup_ps3,
-            lookup_cancel,
             check_existing,
             estimate,
             check_start,
-            ps3_status,
             measure_status,
             find_converters,
             added_converters,
@@ -567,13 +550,19 @@ fn main() {
                         if let Some(l) = &l {
                             l.event(&ev);
                         }
+                        let copy_news = copy_page::reply(&ev);
                         let name = match &ev {
-                            Event::Job(_) => "job",
-                            Event::Result(_) => "result",
-                            Event::Removed(_) => "removed",
-                            Event::Lookup(_) => "lookup",
+                            Event::Job(_) => Some("job"),
+                            Event::Result(_) => Some("result"),
+                            Event::Removed(_) => Some("removed"),
+                            Event::Lookup(_) => None, // only the Copy a disc page asks for lookups
                         };
-                        let _ = handle.emit(name, ev);
+                        if let Some(name) = name {
+                            let _ = handle.emit(name, ev);
+                        }
+                        if let Some(news) = copy_news {
+                            handle.state::<App>().copy.send(&handle, Intent::Reply(news));
+                        }
                     }
                 });
                 let _ = std::panic::catch_unwind(forward);

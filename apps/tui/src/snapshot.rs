@@ -337,6 +337,25 @@ mod tests {
         }
     }
 
+    /// The desktop app runs the same script (`the_page_shows_what_the_terminal_app_shows` in apps/tauri/src-tauri).
+    #[test]
+    fn the_page_shows_what_the_desktop_app_shows() {
+        use serde_json::{to_value, Value};
+        let script: Value = serde_json::from_str(include_str!("../../../crates/app/tests/parity/copy.json")).unwrap();
+        let mut app = fake_app();
+        app.model.set_out_dir("/music".into());
+        let mut want = script["start"].clone();
+        assert_eq!(to_value(&app.model.disc.view).unwrap(), want);
+        // without a tick the simulation stays silent: the script has the answers
+        for step in script["steps"].as_array().unwrap() {
+            app.model.send(serde_json::from_value(step["intent"].clone()).unwrap());
+            for (key, value) in step["changes"].as_object().unwrap() {
+                want[key] = value.clone();
+            }
+            assert_eq!(to_value(&app.model.disc.view).unwrap(), want, "after {}", step["intent"]);
+        }
+    }
+
     /// The Copy page with the simulated disc listed; `existing` of its files are there already.
     fn listed_app(existing: usize, ascii: bool) -> App {
         let mut engine = FakeEngine::new();
