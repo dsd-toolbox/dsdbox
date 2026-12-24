@@ -32,7 +32,9 @@ libraries() {  # PROGRAM: every library is there with what the package asked for
 install "${cli[0]}" || bad "installs dsdbox-cli"
 libraries /usr/bin/dsdbox
 quiet dsdbox --version || bad "dsdbox --version"
-[[ $(head -n 1 "$t/out") == "dsdbox $(cat "$here/VERSION")"* ]] || bad "dsdbox --version is not $(cat "$here/VERSION")"
+# The program names the version of Cargo.toml, which has no beta suffix: 0.1.0 in the packages of 0.1.0-beta.1.
+version=$(cut -d - -f 1 "$here/VERSION")
+[[ $(head -n 1 "$t/out") == "dsdbox $version"* ]] || bad "dsdbox --version is not $version"
 ok "dsdbox-cli installs and starts: $(head -n 1 "$t/out")"
 mkdir "$t/report" "$t/home"
 quiet env HOME="$t/home" dsdbox measure -o "$t/report" "$here/../testdata/test-stereo-dsd64-1khz.dsf" || bad "measure"
