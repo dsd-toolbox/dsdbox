@@ -3,7 +3,10 @@
 //! The other names of the desktop app (commands, events) are checked in apps/tauri/tests/shell-contract.test.js.
 
 const MODEL: &str = include_str!("../src/copy.rs");
+const LIBRARY_MODEL: &str = include_str!("../src/library.rs");
 const DESKTOP: &str = include_str!("../../../apps/tauri/src-tauri/src/copy_page.rs");
+/// The Library page is in the desktop app only.
+const DESKTOP_LIBRARY: &str = include_str!("../../../apps/tauri/src-tauri/src/library_page.rs");
 const TERMINAL: &str = include_str!("../../../apps/tui/src/core_engine.rs");
 /// The terminal's screen, which shows the notices itself.
 const TERMINAL_SCREEN: &str = include_str!("../../../apps/tui/src/model.rs");
@@ -22,6 +25,7 @@ const ENGINE: [Wanted; 6] = [
 ];
 const DESKTOP_NOTICE: Wanted = ("Notice", &[".emit(\"notice\""]);
 const TERMINAL_NOTICE: Wanted = ("Notice", &["self.notice = Some("]);
+const LIBRARY: [Wanted; 1] = [("FindSacdfs", &[".find_sacdfs("])];
 
 /// The source without its tests and `//` comments.
 fn code(source: &str) -> String {
@@ -34,8 +38,8 @@ fn ident(text: &str) -> &str {
 }
 
 /// The variants of `Effect`, by the layout rustfmt gives them.
-fn effects() -> Vec<String> {
-    let model = code(MODEL);
+fn effects(model: &str) -> Vec<String> {
+    let model = code(model);
     let body = model.split("pub enum Effect {\n").nth(1).expect("enum Effect");
     let body = body.split("\n}").next().unwrap();
     let variants = body.lines().filter_map(|l| l.strip_prefix("    ")).map(ident);
@@ -67,11 +71,12 @@ fn missing(source: &str, wanted: &[Wanted]) -> Vec<String> {
 }
 
 /// Each front end's sources with what they have to handle.
-fn shells() -> [(&'static str, &'static str, Vec<Wanted>); 3] {
+fn shells() -> [(&'static str, &'static str, Vec<Wanted>); 4] {
     let mut desktop = ENGINE.to_vec();
     desktop.push(DESKTOP_NOTICE);
     [
         ("desktop", DESKTOP, desktop),
+        ("desktop Library page", DESKTOP_LIBRARY, LIBRARY.to_vec()),
         ("terminal", TERMINAL, ENGINE.to_vec()),
         ("terminal screen", TERMINAL_SCREEN, vec![TERMINAL_NOTICE]),
     ]
@@ -81,7 +86,13 @@ fn shells() -> [(&'static str, &'static str, Vec<Wanted>); 3] {
 fn every_effect_is_in_the_table() {
     let mut table: Vec<_> = ENGINE.iter().map(|(effect, _)| *effect).collect();
     table.push(DESKTOP_NOTICE.0);
-    assert_eq!(effects(), table, "the effects of copy.rs and the table of this test");
+    assert_eq!(effects(MODEL), table, "the effects of copy.rs and the table of this test");
+    let table = LIBRARY.map(|(effect, _)| effect);
+    assert_eq!(
+        effects(LIBRARY_MODEL),
+        table,
+        "the effects of library.rs and the table of this test"
+    );
 }
 
 #[test]

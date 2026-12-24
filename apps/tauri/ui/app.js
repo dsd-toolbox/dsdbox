@@ -10,9 +10,10 @@ const ICONS = {
   Convert: '<path d="M4 8h13l-3-3M20 16H7l3 3"/>',
   Upsample: '<path d="M4 20V10M10 20V4M16 20v-7M22 20V8"/>',
   'Copy a disc': '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
+  Library: '<path d="M4 4v16M8 4v16M12 4v16M16 5l4 15"/>',
   Results: '<path d="M5 4h14v16H5zM9 9h6M9 13h6M9 17h3"/>',
 };
-const PAGES = ['Copy a disc', 'Convert', 'Upsample', 'Measure'];
+const PAGES = ['Copy a disc', 'Convert', 'Upsample', 'Measure', 'Library'];
 // Results sits alone at the bottom of the sidebar, so it does not compete with the main functions.
 const BOTTOM = ['Results'];
 const CONVERT_PRESETS = [];
@@ -77,6 +78,7 @@ const st = {
   // The Copy a disc page as the app model (crates/app) shows it; the output folder in it is every page's.
   copy: null,
   get outDir() { return this.copy ? this.copy.out_dir : ''; },
+  library: null, // the Library page as the app model shows it
   addr: {}, // the PS3 address being typed: { host, port }
   runs: { list: null, error: '', busy: false, asked: 0 },
   convert: { files: [], preset: CONVERT_PRESETS[0][0] },
@@ -116,6 +118,7 @@ function go(p) {
   updateBadge();
   if (p === 'Measure' && !st.measure.found) findConverters();
   if (p === 'Measure') changeAdded();
+  if (p === 'Library') shell.libraryDispatch({ type: 'open' }).catch(e => toast(String(e)));
   document.querySelectorAll('#nav button, #navb button').forEach(b => b.dataset.p === p ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   render();
 }
@@ -520,6 +523,21 @@ function onAdded(what, id) {
 }
 
 const pages = {
+  Library() {
+    const v = st.library;
+    const step = (s, i) => `<dt>${esc(s.text)}</dt><dd class="row"><code class="cmd">${esc(s.command)}</code><button class="btn small" id="libcopy${i}" data-copy="${i}" aria-label="Copy: ${esc(s.text)}">Copy</button></dd>`;
+    return [`<h1>${esc(v.title)}</h1><p class="sub">${esc(v.subtitle)}</p>
+    <div class="card"><div class="row"><h2 id="libstatus" role="status" style="margin:0;font-size:16px">${esc(v.status)}</h2><span class="spacer"></span>
+      <button class="btn" id="libcheck" ${v.can_check ? '' : 'disabled'}>${esc(v.check_label)}</button></div>
+      ${v.note ? `<p id="libnote" style="margin:8px 0 0">${esc(v.note)}</p>` : ''}${v.path ? `<p class="muted" id="libpath" style="margin:8px 0 0;overflow-wrap:anywhere">${esc(v.path)}</p>` : ''}</div>
+    ${v.install.length ? `<div class="card" id="libinstall"><h2 style="margin:0 0 10px;font-size:16px">${esc(v.install_title)}</h2>
+      <dl class="kv">${v.install.map(step).join('')}</dl><p class="muted" style="margin:10px 0 0">${esc(v.install_note)}</p></div>` : ''}`, () => {
+      $('#libcheck').onclick = () => shell.libraryDispatch({ type: 'check_again' }).catch(e => toast(String(e)));
+      document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
+        try { await shell.copyText(v.install[+b.dataset.copy].command); toast('Copied'); } catch (e) { toast('Could not copy. Select the text instead.'); }
+      });
+    }];
+  },
   Convert() {
     const q = st.convert;
     return [`<h1>Convert</h1><p class="sub">Turn DSF and DFF files into PCM.</p>` + queueCard(q, 'Convert', CONVERT_PRESETS), () => wireQueue(q, 'Convert')];
@@ -729,7 +747,7 @@ function render() {
   const [html, wire] = pages[st.page]();
   const main = $('#main');
   const keep = document.activeElement && document.activeElement.id;
-  main.className = st.page === 'Measure' ? 'scrolls' : '';
+  main.className = ['Measure', 'Library'].includes(st.page) ? 'scrolls' : '';
   main.innerHTML = html; wire();
   if (keep && document.getElementById(keep) && !document.getElementById(keep).disabled) document.getElementById(keep).focus();
 }
@@ -745,6 +763,8 @@ function render() {
   await shell.onCopyProgress(showCopyProgress);
   await shell.onNotice(toast);
   st.copy = await shell.copyView();
+  await shell.onLibraryView(v => { st.library = v; if (st.page === 'Library') render(); });
+  st.library = await shell.libraryView();
   HOME = (await shell.defaultOutput()).replace(/[\\/]Music[\\/](?:dsdbox|DSD Toolbox)$/, '');
   const about = $('#aboutbtn'); if (about) about.onclick = () => $('#about').showModal();
   const snap = await shell.snapshot();

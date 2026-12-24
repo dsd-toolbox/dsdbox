@@ -13,6 +13,7 @@ a terminal UI with no arguments, and the subcommands `copy`, `convert`, `upsampl
 | Copy a disc | List and extract tracks of an SACD ISO to DSF or DFF (`scarletbook`) |
 | Results | Every finished job, kept until you remove it: name it, run it again, open its folder; guide: `docs/results.md` |
 | Measure | Quick check of a DSD or PCM file: levels and dynamic range, for DSD also the spectrum (`audioproof`). Measuring a converter comes in a later beta |
+| Library (desktop app) | Finds your installed `sacdfs` and says whether it is new enough, or how to install it. Mounting comes in a later beta; guide: `docs/library.md` |
 
 This is a beta. Windows and macOS builds are described in `packaging/README.md`.
 
@@ -52,7 +53,7 @@ The desktop app also needs the webkit2gtk-4.1 and gtk3 development packages; `ap
 container build and the Flatpak. Packages (Flatpak, RPM, DEB, tarball) are built from `packaging/`.
 
 `crates/core/API.md` describes the engine's API for anyone writing another shell. `crates/app` is the app model the shells
-are moving to (state, intents, effects and texts of a page; the Copy a disc page so far, which both apps draw from it).
+are moving to (state, intents, effects and texts of a page; the Copy a disc page, which both apps draw from it, and the desktop app's Library page so far).
 Test files and their origin: `testdata/README.md`.
 
 ## Licence

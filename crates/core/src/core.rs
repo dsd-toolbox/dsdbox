@@ -9,6 +9,7 @@ use crate::engine::ps3::{self, Ps3Backend, SacdPs3};
 use crate::engine::{self, Ctx, EngineError, EngineOutput};
 use crate::history::RunHistory;
 use crate::model::*;
+use crate::sacdfs::{self, SacdfsSearch};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -512,6 +513,12 @@ impl Core {
     /// the UI thread.
     pub fn find_converters(&self) -> ConverterSearch {
         converters::search(&converters::ThisMachine, converters::Limits::default())
+    }
+
+    /// The installed sacdfs and whether it is new enough. It starts it and waits some seconds at most: call it off the UI
+    /// thread.
+    pub fn find_sacdfs(&self) -> SacdfsSearch {
+        sacdfs::search(&converters::ThisMachine, sacdfs::VERSION_LIMIT)
     }
 
     pub fn measure_status(&self) -> MeasureStatus {

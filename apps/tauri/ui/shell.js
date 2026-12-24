@@ -16,6 +16,9 @@ function previewCore() {
     ps3_note: 'Preview.', loading: false, hint: 'Choose an ISO to see the disc.', failed: false, disc: null, formats: formats('dsf'), lookup: true, lookup_label: 'Look up names and cover art (MusicBrainz)',
     out_dir: '/path/to/Music/dsdbox', can_copy: false, can_cancel: false, prompt: null, progress: null, result: null };
   let showCopy = () => {};
+  const library = { title: 'Library', subtitle: 'Show your disc images as folders of tracks, with sacdfs.', check_label: 'Check again', can_check: true, ready: false,
+    status: 'sacdfs is not installed.', note: 'Preview.', path: '', install_title: 'Install sacdfs', install_note: 'Then press Check again.',
+    install: [{ text: 'Fedora (preview)', command: 'sudo dnf install sacdfs' }, { text: 'Guide (preview)', command: 'https://example.org/' }] };
   const does = {
     choose_source: s => ({ sources: sources(s), disc: null, can_copy: false, hint: s === 'iso' ? 'Choose an ISO to see the disc.' : 'Connect to the PS3 to list its disc.' }),
     load_iso: p => ({ sources: sources('iso'), iso_path: p, iso_name: base(p), hint: '', disc: disc('stereo'), can_copy: true, result: null }),
@@ -27,6 +30,7 @@ function previewCore() {
   return {
     copyView: async () => copy, dispatch: async i => { copy = { ...copy, ...does[i.type](i.data) }; showCopy(copy); },
     onCopyView: async f => { showCopy = f; }, onCopyProgress: async () => {}, onNotice: async () => {},
+    libraryView: async () => library, libraryDispatch: async () => {}, onLibraryView: async () => {},
     snapshot: async () => ({ jobs: Object.values(jobs), results }),
     submit: async spec => {
       const id = next++; const name = base(spec.input || spec.iso || 'job');
@@ -129,6 +133,10 @@ function previewCore() {
     onCopyView: cb => T.event.listen('copy-view', e => cb(e.payload)),
     onCopyProgress: cb => T.event.listen('copy-progress', e => cb(e.payload)),
     onNotice: cb => T.event.listen('notice', e => cb(e.payload)),
+    // The Library page, in the same way; the intents are in crates/app/src/library.rs.
+    libraryView: () => invoke('library_view'),
+    libraryDispatch: intent => invoke('library_dispatch', { intent }),
+    onLibraryView: cb => T.event.listen('library-view', e => cb(e.payload)),
     measureStatus: () => invoke('measure_status'),
     findConverters: () => invoke('find_converters'),
     addedConverters: () => invoke('added_converters'),

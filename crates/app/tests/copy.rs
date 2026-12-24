@@ -632,6 +632,7 @@ fn the_crate_does_no_io() {
     let sources = [
         ("lib.rs", include_str!("../src/lib.rs")),
         ("copy.rs", include_str!("../src/copy.rs")),
+        ("library.rs", include_str!("../src/library.rs")),
     ];
     let files = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap().count();
     assert_eq!(files, sources.len(), "add the new file to this list");

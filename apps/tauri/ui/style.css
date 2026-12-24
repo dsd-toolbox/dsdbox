@@ -85,6 +85,7 @@ select.set{min-width:120px;max-width:250px}
 .tab:focus-visible{outline:2px solid var(--accent)}
 .kv{display:grid;grid-template-columns:140px 1fr;gap:6px 14px;margin:0}
 .kv dt{color:var(--muted)}.kv dd{margin:0}
+.cmd{flex:1;min-width:0;user-select:text;overflow-wrap:anywhere}
 table{width:100%;border-collapse:collapse}
 th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line)}
 th{color:var(--muted);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
