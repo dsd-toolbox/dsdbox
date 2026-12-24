@@ -650,18 +650,22 @@ fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
         let blk = th.block(th.dim()).title(Span::styled(" Disc ", th.bold()));
         let inner = blk.inner(rows[1]);
         f.render_widget(blk, rows[1]);
+        let fact = |label: &str, text: &str| {
+            let text = trunc(th, text, (inner.width as usize).saturating_sub(9));
+            Line::from(vec![Span::styled(format!("{label:<9}"), th.dim()), Span::raw(text)])
+        };
         let mut lines = vec![Line::styled(info.title.clone(), th.bold())];
         if !info.artist.is_empty() {
-            lines.push(kv(th, "Artist", Span::raw(info.artist.clone())));
+            lines.push(fact("Artist", &info.artist));
         }
-        lines.push(kv(th, "Areas", Span::raw(info.areas.clone())));
+        lines.push(fact("Areas", &info.areas));
         if !info.shown.is_empty() {
             let areas: Vec<String> = info
                 .shown
                 .iter()
                 .map(|a| format!("{}: {}, {}", a.name, a.count, a.length))
                 .collect();
-            lines.push(kv(th, "To copy", Span::raw(areas.join("; "))));
+            lines.push(fact("To copy", &areas.join("; ")));
         }
         if !info.note.is_empty() {
             lines.push(Line::styled(th.words(&info.note), th.dim()));
@@ -729,7 +733,7 @@ fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
     ];
     if let Some(p) = &v.progress {
         // the gauge is always shown; what is going on follows it (the gauge has the percentage already)
-        let gw = w.saturating_sub(12).min(50);
+        let gw = if w >= 84 { 50 } else { w / 3 + 5 };
         let label = if p.pct.is_none() || !v.can_cancel { p.label.as_str() } else { "" };
         let words: Vec<&str> = [label, &p.message].into_iter().filter(|s| !s.is_empty()).collect();
         foot.insert(
