@@ -1,8 +1,9 @@
 {
+  "identifier": "io.github.dsd-toolbox.dsdbox",
   "bundle": {
     "active": true,
-    "targets": ["dmg", "nsis"],
-    "category": "AudioVideo",
+    "targets": ["app", "dmg", "nsis"],
+    "category": "Music",
     "shortDescription": "Measure, convert and upsample DSD audio",
     "longDescription": "dsdbox measures, converts and upsamples DSD audio and extracts SACD and PS3 images.",
     "copyright": "GPL-3.0-or-later",

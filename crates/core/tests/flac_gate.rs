@@ -164,13 +164,15 @@ fn two_false_headers() -> Vec<i32> {
 #[test]
 fn false_frame_headers_in_the_payload_round_trip() {
     let _serial = serial();
+    // Without `flac` only Symphonia judges, which cannot read every such stream (CI requires the tool).
+    if !have("flac") {
+        return;
+    }
     let dir = tmp();
     flac_roundtrip_common::from_bytes(&issue_110_input(), dir.path());
     // and the file itself is valid for the reference tool
-    if have("flac") {
-        let p = dir.path().join("f.flac");
-        assert!(Command::new("flac").args(["-t", "-s"]).arg(&p).status().unwrap().success());
-    }
+    let p = dir.path().join("f.flac");
+    assert!(Command::new("flac").args(["-t", "-s"]).arg(&p).status().unwrap().success());
 }
 
 /// Issue 130: libFLAC may overrule Symphonia on the samples, never on the stream parameters. The rate and channel
