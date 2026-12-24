@@ -12,6 +12,7 @@ mod upsample;
 
 use app::App;
 use cli::args::Cli;
+use dsdbox_app::copy::Intent;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind};
 use ratatui::crossterm::execute;
 use std::io::IsTerminal;
@@ -49,9 +50,7 @@ pub fn build_app(engine: Box<dyn engine::Engine>, files: &[String], ascii: bool)
     // A disc image opens Copy a disc, loaded.
     if let Some(p) = iso {
         m.page = model::Page::Disc;
-        m.disc.ps3 = false;
-        m.disc.iso = p.clone();
-        m.connect();
+        m.send(Intent::LoadIso(p.into()));
     }
     App::new(m, color, ascii)
 }
@@ -97,7 +96,7 @@ fn main() -> std::io::Result<()> {
     }
     let mut app = build_app(make_engine(demo), &args, ascii);
     if let Some(o) = out {
-        app.model.out_dir = o;
+        app.model.set_out_dir(o);
     }
     app.open_enabled = true;
     let mut term = match ratatui::try_init() {
@@ -140,10 +139,9 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Result<()
         let dt = now.duration_since(last).as_millis() as u64;
         if dt >= 40 {
             last = now;
-            if app.model.busy() || app.toast.is_some() {
-                app.tick(dt);
-                dirty = true;
-            }
+            // idle too: the MusicBrainz lookup of a listed disc brings news on its own
+            let active = app.model.busy() || app.toast.is_some();
+            dirty |= app.tick(dt) || active;
         }
     }
     Ok(())

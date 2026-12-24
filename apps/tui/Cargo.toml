@@ -16,6 +16,7 @@ bundled-flac = ["dsdbox-core/bundled-flac"]
 
 [dependencies]
 ratatui = "0.30"
+dsdbox-app = { path = "../../crates/app", default-features = false }
 dsdbox-core = { path = "../../crates/core", default-features = false }
 dsdbox-sacd = { path = "../../crates/sacd" }
 clap.workspace = true

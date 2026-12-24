@@ -1,0 +1,24 @@
+╭ dsdbox ──────────╮╭ Copy a disc ─────────────────────────────────────────────╮
+│ 1 Copy a disc    ││ Read a disc image, or a disc in a PS3 over the network.  │
+│ 2 Convert        ││                                                          │
+│ 3 Upsample       ││  ISO file   PS3 / SACD Ripper    (t)                     │
+│ 4 Measure        ││                                                          │
+│ 5 Results        ││  ISO     /discs/a.iso   (Enter or i) browse              │
+│                  ││ [c] Read again                                           │
+│                  ││ No MusicBrainz match; using the disc's own text          │
+│                  ││                                                          │
+│                  ││ ╭ Disc ────────────────────────────────────────────────╮ │
+│                  ││ │Test Album (demo disc)                                │ │
+│                  ││ │Artist   Example Quartet                              │ │
+│                  ││ │Areas    Stereo (2 ch, 4 tracks), Multichannel (5 ch,…│ │
+│                  ││ │To copy  Stereo: 4 tracks, 20:32                      │ │
+│                  ││ │#   Title              Area          Length           │ │
+│                  ││ │1   Opening            Stereo        4:12             │ │
+│                  ││ │2   Second Movement    Stereo        6:03             │ │
+│                  ││ │3   Interlude          Stereo        2:47             │ │
+│                  ││ ╰──────────────────────────────────────────────────────╯ │
+│                  ││  Output  /music   (o)                                    │
+│                  ││  Format  ◂ DSF ▸  (f)    Area ◂ Stereo ▸  (a)   ▸[y] Cop │
+│                  ││                                                          │
+╰──────────────────╯╰──────────────────────────────────────────────────────────╯
+↑↓ field  Enter choose  t source  i/e ISO/PS3  c connect  o output  f format  a

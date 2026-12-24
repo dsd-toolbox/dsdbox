@@ -4,6 +4,7 @@ use crate::fsbrowse::{self, Entry, Filter};
 use crate::lineedit::LineEdit;
 use crate::model::*;
 use crate::upsample::KEYS;
+use dsdbox_app::copy::{Intent, PromptView, SourceKind};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -70,6 +71,8 @@ pub struct App {
     pub focus: Focus,
     pub overlay: Overlay,
     pub sel: [usize; 3], // convert, upsample, results
+    /// The marked answer of the Copy page's question; `None` until a key moved the mark.
+    pub answer: Option<usize>,
     pub toast: Option<(String, u64)>,
     pub color: bool,
     pub ascii: bool,
@@ -85,6 +88,7 @@ impl App {
             focus: Focus::Main,
             overlay: Overlay::None,
             sel: [0; 3],
+            answer: None,
             toast: None,
             color,
             ascii,
@@ -98,9 +102,12 @@ impl App {
         self.toast = Some((s.into(), 4500));
     }
 
-    pub fn tick(&mut self, dt: u64) {
-        self.model.tick(dt);
-        if let Some(n) = self.model.notice.take() {
+    /// True when there was news to show.
+    pub fn tick(&mut self, dt: u64) -> bool {
+        let news = self.model.tick(dt);
+        let notice = self.model.notice.take();
+        let news = news || notice.is_some();
+        if let Some(n) = notice {
             self.say(n);
         }
         if let Some((_, ms)) = &mut self.toast {
@@ -110,6 +117,7 @@ impl App {
                 *ms -= dt;
             }
         }
+        news
     }
 
     fn goto(&mut self, i: usize) {
@@ -122,7 +130,7 @@ impl App {
     }
 
     pub fn mouse(&mut self, m: MouseEvent) {
-        if !matches!(self.overlay, Overlay::None) {
+        if !matches!(self.overlay, Overlay::None) || self.prompt().is_some() {
             return;
         }
         if let MouseEventKind::Down(MouseButton::Left) = m.kind {
@@ -148,6 +156,7 @@ impl App {
             }
             Overlay::Ps3(_) => return self.key_ps3(k),
             Overlay::Browser(_) => return self.key_browser(k),
+            Overlay::None if self.prompt().is_some() => return self.key_prompt(k),
             Overlay::None => {}
         }
         match k.code {
@@ -197,98 +206,85 @@ impl App {
     }
 
     fn key_disc(&mut self, k: KeyEvent) {
-        let ps3 = self.model.disc.ps3;
+        let ps3 = self.model.disc.ps3();
         match k.code {
             KeyCode::Char('t') => {
-                self.model.disc.ps3 = !ps3;
-                self.model.disc.fmt = 0;
-                self.model.disc.info = None;
-                self.model.disc.copied = None;
-                self.model.disc.err = None;
-                if ps3 && !self.model.disc.iso.is_empty() {
-                    self.model.connect();
-                }
+                let other = if ps3 { SourceKind::Iso } else { SourceKind::Ps3 };
+                self.model.send(Intent::ChooseSource(other));
             }
             KeyCode::Char('i') if !ps3 => self.open_browser(Purpose::Iso),
-            KeyCode::Char('e') if ps3 => {
-                let d = &self.model.disc;
-                self.overlay = Overlay::Ps3(Ps3Edit {
-                    host: LineEdit::new(d.host.clone()),
-                    port: LineEdit::new(d.port.clone()),
-                    field: 0,
-                });
-            }
+            KeyCode::Char('e') if ps3 => self.edit_ps3(),
             KeyCode::Char('o') => self.open_browser(Purpose::OutDir),
             KeyCode::Char('c') => self.model.connect(),
             // f cycles the format from anywhere; the arrows change a value only on the Format or Area row
             // (Right used to cycle the format from any row, which switched copies to DFF by accident)
-            KeyCode::Char('f') => {
-                let n = self.model.formats().len();
-                self.model.disc.fmt = (self.model.disc.fmt + 1) % n;
-            }
+            KeyCode::Char('f') => self.model.cycle_format(1),
             KeyCode::Right | KeyCode::Left | KeyCode::Char('l') | KeyCode::Char('h')
                 if matches!(self.model.disc.row, DiscRow::Format | DiscRow::Area) =>
             {
                 let back = matches!(k.code, KeyCode::Left | KeyCode::Char('h'));
-                let step = |v: usize, n: usize| if back { (v + n - 1) % n } else { (v + 1) % n };
+                let d = if back { -1 } else { 1 };
                 if self.model.disc.row == DiscRow::Format {
-                    let n = self.model.formats().len();
-                    if n > 0 {
-                        self.model.disc.fmt = step(self.model.disc.fmt, n);
-                    }
+                    self.model.cycle_format(d);
                 } else {
-                    let n = self.model.disc.area_choices();
-                    if n > 1 {
-                        self.model.disc.area = step(self.model.disc.area, n);
-                    }
+                    self.model.cycle_area(d);
                 }
             }
-            KeyCode::Char('a') => {
-                let n = self.model.disc.area_choices();
-                if n > 1 {
-                    self.model.disc.area = (self.model.disc.area + 1) % n;
-                }
-            }
+            KeyCode::Char('a') => self.model.cycle_area(1),
             KeyCode::Left | KeyCode::Char('h') | KeyCode::Esc => self.focus = Focus::Nav,
             KeyCode::Up | KeyCode::Char('k') => self.model.disc.move_row(-1),
             KeyCode::Down | KeyCode::Char('j') => self.model.disc.move_row(1),
             // Enter acts on the focused row: a file chooser on ISO and Output, the next choice on Format
             // and Area, the copy itself on Copy
             KeyCode::Enter => match self.model.disc.row {
-                DiscRow::Source if ps3 => {
-                    let d = &self.model.disc;
-                    self.overlay = Overlay::Ps3(Ps3Edit {
-                        host: LineEdit::new(d.host.clone()),
-                        port: LineEdit::new(d.port.clone()),
-                        field: 0,
-                    });
-                }
+                DiscRow::Source if ps3 => self.edit_ps3(),
                 DiscRow::Source => self.open_browser(Purpose::Iso),
                 DiscRow::Output => self.open_browser(Purpose::OutDir),
-                DiscRow::Format => {
-                    let n = self.model.formats().len();
-                    self.model.disc.fmt = (self.model.disc.fmt + 1) % n;
-                }
-                DiscRow::Area => {
-                    let n = self.model.disc.area_choices();
-                    if n > 1 {
-                        self.model.disc.area = (self.model.disc.area + 1) % n;
-                    }
-                }
-                DiscRow::Copy => self.copy_or_hint(),
+                DiscRow::Format => self.model.cycle_format(1),
+                DiscRow::Area => self.model.cycle_area(1),
+                DiscRow::Copy => self.model.send(Intent::Copy),
             },
-            KeyCode::Char('y') => self.copy_or_hint(),
-            KeyCode::Char('x') => self.model.cancel_copy(),
+            KeyCode::Char('y') => self.model.send(Intent::Copy),
+            KeyCode::Char('x') => self.model.send(Intent::CancelCopy),
             _ => {}
         }
     }
 
-    fn copy_or_hint(&mut self) {
-        if self.model.disc.info.is_some() {
-            self.model.start_copy();
-        } else {
-            self.say("Choose an ISO or connect to a PS3 first");
-        }
+    fn edit_ps3(&mut self) {
+        let v = &self.model.disc.view;
+        self.overlay = Overlay::Ps3(Ps3Edit {
+            host: LineEdit::new(v.host.clone()),
+            port: LineEdit::new(v.port.clone()),
+            field: 0,
+        });
+    }
+
+    /// The question of the Copy page that has to be answered now; it waits for an open dialog.
+    pub fn prompt(&self) -> Option<&PromptView> {
+        self.model
+            .disc
+            .view
+            .prompt
+            .as_ref()
+            .filter(|_| matches!(self.overlay, Overlay::None))
+    }
+    /// The marked answer: the model's own choice until a key moved the mark.
+    pub fn marked_answer(&self, p: &PromptView) -> usize {
+        self.answer.or(p.choices.iter().position(|c| c.selected)).unwrap_or(0)
+    }
+
+    fn key_prompt(&mut self, k: KeyEvent) {
+        let Some(p) = self.prompt() else { return };
+        let (at, last) = (self.marked_answer(p), p.choices.len() - 1);
+        let intent = match k.code {
+            KeyCode::Up | KeyCode::Left | KeyCode::Char('k' | 'h') => return self.answer = Some(at.saturating_sub(1)),
+            KeyCode::Down | KeyCode::Right | KeyCode::Char('j' | 'l') => return self.answer = Some((at + 1).min(last)),
+            KeyCode::Enter => Intent::AnswerExisting(p.choices[at].value),
+            KeyCode::Esc | KeyCode::Char('x') => Intent::CancelCopy,
+            _ => return,
+        };
+        self.answer = None;
+        self.model.send(intent);
     }
 
     fn key_queue(&mut self, k: KeyEvent) {
@@ -400,9 +396,7 @@ impl App {
 
     pub fn open_browser(&mut self, purpose: Purpose) {
         let start = match purpose {
-            Purpose::OutDir if !self.model.out_dir.is_empty() && std::path::Path::new(&self.model.out_dir).is_dir() => {
-                PathBuf::from(&self.model.out_dir)
-            }
+            Purpose::OutDir if std::path::Path::new(self.model.out_dir()).is_dir() => PathBuf::from(self.model.out_dir()),
             _ => std::env::var("DSD_TUI_START")
                 .map(PathBuf::from)
                 .or_else(|_| std::env::current_dir())
@@ -436,10 +430,8 @@ impl App {
                     self.say(&m);
                     return;
                 }
-                self.model.disc.host = h;
-                self.model.disc.port = p;
                 self.overlay = Overlay::None;
-                self.model.connect();
+                self.model.send(Intent::Connect { host: h, port: p });
             }
             _ => {
                 let f = if e.field == 0 { &mut e.host } else { &mut e.port };
@@ -577,7 +569,6 @@ impl App {
         let purpose = b.purpose;
         let mut msgs: Vec<String> = vec![];
         let mut added = 0usize;
-        let mut connect = false;
         for p in acts {
             let ps = p.to_string_lossy().into_owned();
             let nm = p
@@ -594,15 +585,14 @@ impl App {
                     }
                 }
                 Purpose::OutDir => {
-                    self.model.out_dir = ps.clone();
+                    self.model.set_out_dir(ps.clone());
                     msgs.push(format!("Output folder: {}", ps));
                     close = true;
                 }
                 Purpose::Iso => {
-                    self.model.disc.iso = ps.clone();
+                    self.model.send(Intent::LoadIso(p));
                     msgs.push(format!("ISO: {}", ps));
                     close = true;
-                    connect = true;
                 }
             }
         }
@@ -623,9 +613,6 @@ impl App {
         }
         if close {
             self.overlay = Overlay::None;
-        }
-        if connect {
-            self.model.connect();
         }
         if let Some(m) = msgs.into_iter().next() {
             self.say(m);
