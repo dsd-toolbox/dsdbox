@@ -5,6 +5,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod added_converters;
 pub mod converters;
 pub mod core;
 pub mod engine;
@@ -13,6 +14,7 @@ pub mod model;
 pub mod settings;
 pub mod support_log;
 
+pub use crate::added_converters::{AddedCheck, AddedConverters, AddedList, ToolKind};
 pub use crate::converters::{Converter, ConverterSearch, InstallStep, ReadsDsf};
 pub use crate::core::{default_output_dir, output_dir_in, Core};
 pub use crate::engine::ps3::{check_address as check_ps3_address, Ps3Backend, SacdPs3};
