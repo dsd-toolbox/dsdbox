@@ -5,7 +5,7 @@ use dsdbox_core::{
     AnalyseSpec, ConvertSpec, Core, DsdContainer, Event, Existing, JobResult, JobSpec, Outcome, PcmFormat, UpsampleSpec, UPSAMPLE_GAIN_DB,
     UPSAMPLE_ORDER,
 };
-use dsdbox_sacd::text::for_terminal;
+use dsdbox_sacd::text::{for_terminal, json_for_terminal};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::PathBuf;
@@ -155,13 +155,13 @@ fn lines(s: &str) -> String {
 
 fn report(r: &JobResult, json: bool) -> i32 {
     if json {
-        println!("{}", serde_json::to_string(r).unwrap_or_default());
+        println!("{}", json_for_terminal(&serde_json::to_string(r).unwrap_or_default()));
     }
     match &r.outcome {
         Outcome::Done => {
             if !json {
                 match (&r.data, r.output.is_empty()) {
-                    (Some(d), _) => println!("{}", serde_json::to_string_pretty(d).unwrap_or_default()),
+                    (Some(d), _) => println!("{}", json_for_terminal(&serde_json::to_string_pretty(d).unwrap_or_default())),
                     (None, false) => println!("{}", for_terminal(&r.output)),
                     (None, true) => println!("{}: done", for_terminal(&r.name)),
                 }

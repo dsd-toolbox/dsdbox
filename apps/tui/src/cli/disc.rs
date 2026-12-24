@@ -4,7 +4,7 @@
 use super::args::{CopyArgs, InfoArgs, IsrcArgs, Ps3simArgs};
 use super::prompt;
 use dsdbox_sacd::event::Event;
-use dsdbox_sacd::text::for_terminal;
+use dsdbox_sacd::text::{for_terminal, json_for_terminal};
 use dsdbox_sacd::{copy, from_spec, read_info, Areas, CancelToken, Container, DiscSource, Error, Options, Want};
 use std::io::Write;
 use std::path::PathBuf;
@@ -22,23 +22,6 @@ pub fn normalise_spec(spec: &str) -> String {
         }
         None => spec.to_string(),
     }
-}
-
-/// Writes characters that can control a terminal (DEL, C1, bidi and other invisible ones) as JSON `\\uXXXX` escapes, so
-/// that printing the document to a terminal cannot act on them. The decoded JSON value is unchanged.
-fn escape_invisible(json: &str) -> String {
-    let mut o = String::with_capacity(json.len());
-    for c in json.chars() {
-        if c as u32 >= 0x7f && dsdbox_sacd::text::is_invisible(c) {
-            let mut b = [0u16; 2];
-            for u in c.encode_utf16(&mut b) {
-                o.push_str(&format!("\\u{u:04x}"));
-            }
-        } else {
-            o.push(c);
-        }
-    }
-    o
 }
 
 pub fn info(a: InfoArgs) -> i32 {
@@ -91,12 +74,12 @@ pub fn info(a: InfoArgs) -> i32 {
         // an array of the documents that could be read, in the order given (possibly empty).
         if images.len() == 1 {
             if let Some(v) = out.pop() {
-                println!("{}", escape_invisible(&serde_json::to_string_pretty(&v).unwrap_or_default()));
+                println!("{}", json_for_terminal(&serde_json::to_string_pretty(&v).unwrap_or_default()));
             }
         } else {
             println!(
                 "{}",
-                escape_invisible(&serde_json::to_string_pretty(&serde_json::Value::Array(out)).unwrap_or_default())
+                json_for_terminal(&serde_json::to_string_pretty(&serde_json::Value::Array(out)).unwrap_or_default())
             );
         }
     }
@@ -150,7 +133,7 @@ fn print_info(path: &str, d: &dsdbox_sacd::DiscInfo) {
         }
     }
     for w in &d.warnings {
-        println!("  warning: {w}");
+        println!("  warning: {}", t(w));
     }
 }
 
@@ -248,7 +231,7 @@ pub fn copy_discs(a: CopyArgs) -> i32 {
         let mut last_pct = -1i64;
         let mut on = |e: Event| {
             if json {
-                println!("{}", e.to_json());
+                println!("{}", json_for_terminal(&e.to_json()));
                 let _ = std::io::stdout().flush();
             } else {
                 human(&e, &mut last_pct);
@@ -283,7 +266,8 @@ pub fn copy_discs(a: CopyArgs) -> i32 {
             }
             Err(e) => {
                 if json {
-                    println!("{}", serde_json::json!({"event": "error", "message": e.to_string()}));
+                    let line = serde_json::json!({"event": "error", "message": e.to_string()});
+                    println!("{}", json_for_terminal(&line.to_string()));
                 } else {
                     eprintln!("{}: {}", for_terminal(spec), for_terminal(&e.to_string()));
                 }
@@ -308,7 +292,7 @@ fn human(e: &Event, last: &mut i64) {
                 );
             }
         }
-        Event::Plan { area, tracks, dirs } => eprintln!("{area}: {tracks} tracks -> {}", dirs.join(", ")),
+        Event::Plan { area, tracks, dirs } => eprintln!("{area}: {tracks} tracks -> {}", for_terminal(&dirs.join(", "))),
         Event::TrackStart { .. } => {}
         Event::Progress { percent, message, .. } => {
             let p = *percent as i64;
