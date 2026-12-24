@@ -51,6 +51,8 @@ class El {
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
 }
 
+const parity = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../crates/app/tests/parity/copy.json'), 'utf8'));
+
 const settle = () => new Promise(r => setImmediate(r));
 
 // Starts the page. `core` replaces functions of the stub shell.
@@ -60,7 +62,7 @@ async function start(core = {}) {
   root.getElementById = id => root.querySelector('#' + id);
   root.addEventListener = () => {};
   const on = {}, calls = [];
-  let next = 1;
+  let next = 1, copy = { ...parity.start, out_dir: '/out' };
   const shell = {
     submit: async spec => { calls.push(['submit', plain(spec)]); return next++; },
     retry: async id => { calls.push(['retry', id]); return next++; },
@@ -76,7 +78,14 @@ async function start(core = {}) {
     addedConverters: async () => ({ note: '', kinds: [], converters: [] }),
     runs: async () => ({ runs: [], keep: 50, choices: [50, 0], over: 0, over_text: '', problem: '', welcomed: true }),
     takeOpenFile: async () => null, demoFiles: async () => [], notify: async () => {},
-    onStopped() {}, onLookup() {}, onOpenFile() {}, onMenu() {}, onRemoved() {},
+    // The app model is tested in Rust; here it only takes note of intents and moves the output folder.
+    copyView: async () => copy,
+    dispatch: async intent => {
+      calls.push(['dispatch', plain(intent)]);
+      if (intent.type === 'set_out_dir') on.copy(copy = { ...copy, out_dir: intent.data });
+    },
+    async onCopyView(f) { on.copy = f; }, async onCopyProgress(f) { on.progress = f; }, async onNotice(f) { on.notice = f; },
+    onStopped() {}, onOpenFile() {}, onMenu() {}, onRemoved() {},
     onJob(f) { on.job = f; }, onResult(f) { on.result = f; }, onDrop(f) { on.drop = f; },
     ...core,
   };
@@ -103,4 +112,4 @@ async function start(core = {}) {
   return page;
 }
 
-module.exports = { start, settle };
+module.exports = { parity, start, settle };

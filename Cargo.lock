@@ -1274,6 +1274,7 @@ dependencies = [
 name = "dsdbox-gui"
 version = "0.1.0"
 dependencies = [
+ "dsdbox-app",
  "dsdbox-core",
  "futures-lite",
  "serde",

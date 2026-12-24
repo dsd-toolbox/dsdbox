@@ -73,12 +73,15 @@ const saveTo = canOpen => `<span class="saveto">Save to: <span class="path" titl
 const LATER = 'Coming in a later beta';
 
 const st = {
-  page: 'Convert', outDir: '', results: [], jobs: {},
+  page: 'Convert', results: [], jobs: {},
+  // The Copy a disc page as the app model (crates/app) shows it; the output folder in it is every page's.
+  copy: null,
+  get outDir() { return this.copy ? this.copy.out_dir : ''; },
+  addr: {}, // the PS3 address being typed: { host, port }
   runs: { list: null, error: '', busy: false, asked: 0 },
   convert: { files: [], preset: CONVERT_PRESETS[0][0] },
   upsample: { files: [], preset: 'DSD128', est: null, estKey: '', set: { dsd: { format: 'dsf', order: 6, low_pass: 'auto', gain_db: -6 }, pcm: { format: 'flac', low_pass: 'auto', gain_db: 0 } } },
   measure: { status: null, file: '', spectrum: true, jobId: null, kept: null, found: null, findError: '', finding: false, helpOpen: false, added: null, adding: false, addError: '', addKind: '', checks: {} },
-  disc: { tab: 'iso', iso: '', info: null, area: 'stereo', host: '', port: 2002, ps3info: null, connecting: false, lookup: true, fmt: 'dsf', jobId: null, err: '', lk: null, checking: false },
 };
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 3500); }
@@ -164,7 +167,7 @@ async function pickFiles(q) {
 }
 async function pickOut() {
   const d = await shell.openFolder(st.outDir);
-  if (d) { st.outDir = d; render(); refreshCheck(st.convert, 'Convert'); }
+  if (d) await send({ type: 'set_out_dir', data: d });
 }
 async function addFiles(q, paths) {
   const exts = q === st.upsample ? EXTS.Upsample : EXTS.Convert;
@@ -423,8 +426,7 @@ function onJob(j) {
     const prev = q._busy; q._busy = busy(q);
     if (prev !== q._busy || j.state !== 'running') render();
     if (prev && !q._busy && q === st.convert) refreshCheck(q, 'Convert');
-  } else if (st.page === 'Copy a disc' && st.disc.jobId === j.id) render();
-  else if (st.page === 'Measure' && st.measure.jobId === j.id) render();
+  } else if (st.page === 'Measure' && st.measure.jobId === j.id) render();
   else if (st.page === 'Results' && $('#running')) $('#running').textContent = runningText();
 }
 
@@ -436,23 +438,51 @@ function spectrumSvg(sp) {
   const lines = sp.db.map((ch, i) => `<polyline fill="none" stroke="${i ? '#e08a2c' : 'var(--accent)'}" stroke-width="1.4" points="${ch.map((v, k) => x(f[k]).toFixed(1) + ',' + y(v).toFixed(1)).join(' ')}"/>`).join('');
   return `<svg viewBox="0 0 ${W} ${H + 20}" role="img" aria-label="Spectrum, ${bot} to ${top} dB, ${f[0].toFixed(0)} Hz to ${(f[f.length - 1] / 1000).toFixed(0)} kHz" style="width:100%;max-width:${W}px;margin-top:12px"><rect width="${W}" height="${H}" fill="none" stroke="currentColor" opacity=".25"/>${lines}<text x="2" y="${H + 14}" font-size="11" fill="currentColor">${f[0].toFixed(0)} Hz</text><text x="${W - 2}" y="${H + 14}" font-size="11" text-anchor="end" fill="currentColor">${(f[f.length - 1] / 1000).toFixed(0)} kHz (log)</text><text x="4" y="12" font-size="11" fill="currentColor">${top} dB</text><text x="4" y="${H - 4}" font-size="11" fill="currentColor">${bot} dB</text></svg>`;
 }
-const pickArea = i => { st.disc.area = i.areas.some(a => a.area === 'stereo') ? 'stereo' : (i.areas[0] || {}).area; };
-// The lookup of a loaded disc runs in the background; its result is cached by the core and the copy reuses it.
-const discKey = d => (d.tab === 'iso' ? (d.iso ? 'iso:' + d.iso : '') : (d.host ? `ps3:${d.host}:${d.port}` : ''));
-async function startLookup(d) {
-  const k = discKey(d);
-  if (!k || !d.lookup) { d.lk = null; return; }
-  d.lk = { key: k, status: 'running' };
-  if (d.tab === 'iso') await shell.lookupIso(d.iso); else await shell.lookupPs3(d.host, d.port);
-}
+
+// ---- Copy a disc: the app model (crates/app) decides and words everything; this side draws its view and sends intents
+const send = intent => shell.dispatch(intent).catch(e => toast(String(e)));
 async function loadIso(path) {
-  const d = st.disc;
-  d.tab = 'iso'; d.iso = path; d.info = null; d.err = ''; d.lk = null; d.jobId = null;
   go('Copy a disc');
-  try { d.info = await shell.probeIso(path); pickArea(d.info); await startLookup(d); } catch (e) { d.err = String(e); }
-  render();
+  await send({ type: 'load_iso', data: path });
 }
-const fmtSecs = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
+// The view without what a lookup changes.
+const besidesLookup = v => JSON.stringify({ ...v, disc: { ...v.disc, title: '', artist: '', cover: null, lookup: '', note: '' } });
+function showCopy(v) {
+  const old = st.copy;
+  st.copy = v;
+  if (st.stopped) return;
+  const moved = !!old && old.out_dir !== v.out_dir;
+  if (st.page === 'Copy a disc') {
+    // Lookup news comes at any time: it must not close a list the user has just opened.
+    if (old && old.disc && v.disc && besidesLookup(old) === besidesLookup(v)) $('#dischead').innerHTML = discHead(v.disc);
+    else render();
+  } else if (moved) render();
+  if (moved) refreshCheck(st.convert, 'Convert');
+  askCopy(v.prompt);
+}
+function showCopyProgress(p) {
+  st.copy = { ...st.copy, progress: p };
+  const el = $('#copyprog');
+  if (el) el.innerHTML = copyProgress(p);
+}
+// The model's question, over whatever page is open. Esc and Cancel drop the copy.
+function askCopy(p) {
+  const dlg = $('#ask');
+  if (!p) { if (dlg.open) dlg.close(); return; }
+  if (dlg.open) return;
+  $('#ask-t').textContent = p.title; $('#ask-msg').textContent = p.text; $('#ask-hint').textContent = p.hint;
+  $('#ask-choices').innerHTML = `<button class="btn" value="">${esc(p.cancel)}</button>${p.choices.map(c => `<button class="btn ${c.selected ? 'primary' : ''}" value="${esc(c.value)}" ${c.selected ? 'autofocus' : ''}>${esc(c.label)}</button>`).join('')}`;
+  dlg.returnValue = '';
+  dlg.onclose = () => {
+    if (st.stopped || !st.copy.prompt) return;
+    send(dlg.returnValue ? { type: 'answer_existing', data: dlg.returnValue } : { type: 'cancel_copy' });
+  };
+  dlg.showModal();
+}
+const discHead = d => `${d.cover ? `<img class="cover" src="${esc(d.cover)}" alt="Cover art" width="72" height="72">` : ''}<div><strong>${esc(d.title)}</strong>${d.artist ? ` <span class="muted">· ${esc(d.artist)}</span>` : ''}
+          <div class="muted" id="lkstatus" role="status" style="margin-top:2px">${esc([d.lookup, d.note].filter(Boolean).join(' '))}</div></div>`;
+const copyProgress = p => `<progress max="100" ${p.pct === null ? '' : `value="${p.pct}"`} aria-label="Copy progress"></progress> <span class="state running">${esc(p.label)}</span><span class="muted line">${esc(p.message)}</span>`;
+const options = choices => choices.map(c => `<option value="${esc(c.value)}" ${c.selected ? 'selected' : ''}>${esc(c.label)}</option>`).join('');
 
 // The converters on this computer: looked for when the Measure page is opened first, and on "Check again".
 async function findConverters() {
@@ -546,93 +576,48 @@ const pages = {
     }];
   },
   'Copy a disc'() {
-    const d = st.disc;
-    const job = d.jobId && st.jobs[d.jobId];
-    const info = d.tab === 'iso' ? d.info : d.ps3info;
-    const areas = info ? info.areas : [];
-    const cur = areas.find(a => a.area === d.area) || areas[0];
-    const both = d.area === 'both' && areas.length > 1;
-    const shown = both ? areas : cur ? [cur] : [];
-    const areaName = a => (a.area === 'stereo' ? 'Stereo' : 'Multichannel');
-    const lk = d.lookup && d.lk && d.lk.key === discKey(d) ? d.lk : null;
-    const matched = lk && lk.status === 'matched';
-    const title = matched ? lk.title : info && info.title;
-    const artistRaw = matched ? lk.artist : info && info.artist;
-    const artist = artistRaw && artistRaw !== title ? artistRaw : '';
-    const secs = a => a.tracks.reduce((n, t) => n + t.seconds, 0);
-    let status = '';
-    if (lk) {
-      if (lk.status === 'running') status = 'Looking up on MusicBrainz…';
-      else if (matched) status = `Matched: ${lk.title} · ${lk.artist}${lk.year ? ` (${lk.year})` : ''}`;
-      else if (lk.status === 'no_network') status = "This Flatpak has no network access, so names and cover art are not looked up; using the disc's own text";
-      else if (lk.status === 'failed') status = "MusicBrainz did not answer (busy or offline); the copy tries again, and otherwise uses the disc's own text";
-      else status = "No MusicBrainz match; using the disc's own text";
-    }
-    if (info && info.note && !matched) status += (status ? ' ' : '') + info.note;
-    const cover = matched && lk.cover ? `<img class="cover" src="${lk.cover}" alt="Cover art" width="72" height="72">` : '';
-    const listing = info ? `<div class="card grow" style="background:var(--bg)">
-          <div class="disc-head">${cover}<div><strong>${esc(title || 'Untitled disc')}</strong>${artist ? ` <span class="muted">· ${esc(artist)}</span>` : ''}
-          <div class="muted" id="lkstatus" role="status" style="margin-top:2px">${esc(status)}</div></div></div>
-          <div class="muted" style="margin:6px 0">${areas.map(a => `${areaName(a)} (${a.channels} ch, ${a.tracks.length} tracks)`).join(', ') || 'No areas'}${areas.length > 1 ? `<label class="f" style="display:inline-flex;margin-left:14px">Area <select id="area">${areas.map(a => `<option value="${a.area}" ${!both && a.area === cur.area ? 'selected' : ''}>${areaName(a)}</option>`).join('')}<option value="both" ${both ? 'selected' : ''}>Both</option></select></label>` : ''}</div>
-          ${shown.length ? `<div class="list">${shown.map(a => `<table class="tracks">${both ? `<caption class="muted" style="text-align:left">${areaName(a)}</caption>` : ''}<tbody>${a.tracks.map(t => `<tr><td class="n">${t.number}</td><td class="t">${esc(t.title || 'Track ' + t.number)}</td><td class="d">${fmtSecs(t.seconds)}</td></tr>`).join('')}</tbody><tfoot><tr><td></td><td class="t muted">${a.tracks.length} tracks</td><td class="d">${fmtSecs(secs(a))}</td></tr></tfoot></table>`).join('')}</div>` : ''}</div>` : '';
-    const err = d.err ? `<p style="color:var(--bad,#c33);margin:8px 0 0">${esc(d.err)}</p>` : '';
-    let body;
-    if (d.tab === 'iso') {
-      body = d.iso ? `<div class="row"><span class="path" style="max-width:60ch" title="${esc(d.iso)}">${esc(d.iso.split(/[\\/]/).pop())}</span><button class="btn" id="isopick">Choose another…</button></div>${err}` : err;
-    } else {
-      body = `<div class="row"><label class="f">Address<input type="text" id="host" value="${esc(d.host)}" placeholder="PS3 address"></label><label class="f">Port<input type="number" id="port" value="${d.port}" style="min-width:90px;width:90px"></label><button class="btn primary" id="conn" style="align-self:flex-end" ${d.connecting ? 'disabled' : ''}>${d.connecting ? 'Connecting…' : 'Connect'}</button></div><p class="muted" style="margin:8px 0 0">The disc is read only from this address. The connection has no password and no encryption: use it only on a network you trust.</p>${err}`;
-    }
-    const res = job && st.results.find(r => r.id === d.jobId);
-    let prog = '';
-    if (job && ['queued', 'running'].includes(job.state)) {
-      prog = `<progress max="100" ${job.pct > 0 ? `value="${job.pct}"` : ''} aria-label="Copy progress"></progress> <span class="state ${job.state}">${job.pct > 0 ? Math.round(job.pct) + '%' : 'Starting…'}</span><span class="muted line">${esc(job.message)}</span>`;
-    } else if (job && res) {
-      const s = res.data && res.data.written !== undefined ? summaryText(res.data) : res.outcome === 'failed' ? (res.error || res.detail) : res.outcome === 'cancelled' ? 'Cancelled' : res.detail;
-      prog = `<span class="state ${job.state}">${job.state[0].toUpperCase() + job.state.slice(1)}</span><span class="summary" role="status">${esc(s)}</span>${res.out_dir ? '<button class="btn small" id="opencopy">Open folder</button>' : ''}`;
-    }
-    const running = job && ['queued', 'running'].includes(job.state);
-    return [`<h1>Copy a disc</h1><p class="sub">Read a disc image, or a disc in a PS3 over the network.</p>
-    <div class="card top"><div class="tabs" role="tablist">
-      <button class="tab" role="tab" data-t="iso" aria-selected="${d.tab === 'iso'}">ISO file</button>
-      <button class="tab" role="tab" data-t="ps3" aria-selected="${d.tab === 'ps3'}">PS3 / SACD Ripper</button></div>${body}</div>
-    ${listing || (d.tab === 'iso' ? `<div class="card grow"><div class="list drop" id="drop"><div class="cta"><button class="btn primary big" id="isopick">Choose ISO…</button><p class="muted">or drop an SACD ISO here</p></div></div></div>` : '<div class="card grow"><div class="empty">Connect to the PS3 to list its disc.</div></div>')}
+    const v = st.copy, d = v.disc, r = v.result;
+    const iso = v.sources.some(s => s.selected && s.value === 'iso');
+    const area = a => `<table class="tracks">${d.shown.length > 1 ? `<caption class="muted" style="text-align:left">${esc(a.name)}</caption>` : ''}<tbody>${a.tracks.map(t => `<tr><td class="n">${t.number}</td><td class="t">${esc(t.title)}</td><td class="d">${esc(t.length)}</td></tr>`).join('')}</tbody><tfoot><tr><td></td><td class="t muted">${esc(a.count)}</td><td class="d">${esc(a.length)}</td></tr></tfoot></table>`;
+    const listing = d ? `<div class="card grow" style="background:var(--bg)">
+          <div class="disc-head" id="dischead">${discHead(d)}</div>
+          <div class="muted" style="margin:6px 0">${esc(d.areas)}${d.area_choices.length ? `<label class="f" style="display:inline-flex;margin-left:14px">Area <select id="area">${options(d.area_choices)}</select></label>` : ''}</div>
+          ${d.shown.length ? `<div class="list">${d.shown.map(area).join('')}</div>` : ''}</div>`
+      : iso ? '<div class="card grow"><div class="list drop" id="drop"><div class="cta"><button class="btn primary big" id="isopick">Choose ISO…</button><p class="muted">or drop an SACD ISO here</p></div></div></div>'
+        : v.failed ? '' : `<div class="card grow"><div class="empty">${esc(v.hint)}</div></div>`;
+    // An error stands beside what was chosen; other hints of the PS3 side stand in place of the disc.
+    const hint = v.failed ? `<p class="bad" id="hint" role="alert" style="margin:8px 0 0">${esc(v.hint)}</p>` : iso && v.loading ? `<p class="muted" id="hint" role="status" style="margin:8px 0 0">${esc(v.hint)}</p>` : '';
+    const { host = v.host, port = v.port } = st.addr;
+    const source = iso
+      ? (v.iso_path ? `<div class="row"><span class="path" style="max-width:60ch" title="${esc(v.iso_path)}">${esc(v.iso_name)}</span>${d ? '<button class="btn" id="isopick">Choose another…</button>' : ''}</div>` : '')
+      : `<div class="row"><label class="f">Address<input type="text" id="host" value="${esc(host)}" placeholder="PS3 address"></label><label class="f">Port<input type="number" id="port" value="${esc(port)}" style="min-width:90px;width:90px"></label><button class="btn primary" id="conn" style="align-self:flex-end" ${v.loading ? 'disabled' : ''}>${v.loading ? 'Connecting…' : 'Connect'}</button></div><p class="muted" style="margin:8px 0 0">${esc(v.ps3_note)}</p>`;
+    const prog = v.progress ? copyProgress(v.progress)
+      : r ? `<span class="state ${esc(r.state)}">${esc(r.label)}</span><span class="summary" role="status">${esc(r.text)}</span>${r.folder ? '<button class="btn small" id="opencopy">Open folder</button>' : ''}` : '';
+    return [`<h1>${esc(v.title)}</h1><p class="sub">${esc(v.subtitle)}</p>
+    <div class="card top"><div class="tabs" role="tablist">${v.sources.map(s => `<button class="tab" role="tab" data-t="${esc(s.value)}" aria-selected="${s.selected}">${esc(s.label)}</button>`).join('')}</div>${source}${hint}</div>
+    ${listing}
     <div class="actions">
-    <div class="row"><label class="f">Format<select id="fmt"><option value="dsf" ${d.fmt === 'dsf' ? 'selected' : ''}>DSF</option><option value="dff" ${d.fmt === 'dff' ? 'selected' : ''}>DFF</option></select></label>
-      <label class="row" style="gap:6px"><input type="checkbox" id="lookup" ${d.lookup ? 'checked' : ''}> Look up names and cover art (MusicBrainz)</label></div>
-    <div class="row"><button class="btn primary" id="copy" ${info && !running && !d.checking ? '' : 'disabled'}>${d.checking ? 'Checking…' : 'Copy'}</button>${running ? '<button class="btn" id="stop">Cancel</button>' : ''}<span class="spacer"></span>${saveTo(!!res)}</div>
-    ${prog ? `<div class="row progline">${prog}</div>` : ''}</div>`,
+    <div class="row"><label class="f">Format<select id="fmt">${options(v.formats)}</select></label>
+      <label class="row" style="gap:6px"><input type="checkbox" id="lookup" ${v.lookup ? 'checked' : ''}> ${esc(v.lookup_label)}</label></div>
+    <div class="row"><button class="btn primary" id="copy" ${v.can_copy ? '' : 'disabled'}>Copy</button>${v.can_cancel ? '<button class="btn" id="stop">Cancel</button>' : ''}<span class="spacer"></span>${saveTo(!!r)}</div>
+    ${prog ? `<div class="row progline" id="copyprog">${prog}</div>` : ''}</div>`,
     () => {
-      document.querySelectorAll('.tab').forEach(t => t.onclick = () => { d.tab = t.dataset.t; d.err = ''; render(); });
-      $('#fmt').onchange = e => { d.fmt = e.target.value; };
-      $('#lookup').onchange = async e => {
-        d.lookup = e.target.checked;
-        if (d.lookup) await startLookup(d); else { const k = discKey(d); if (k) await shell.lookupCancel(k); d.lk = null; }
-        render();
-      };
+      document.querySelectorAll('.tab').forEach(t => t.onclick = () => send({ type: 'choose_source', data: t.dataset.t }));
+      $('#fmt').onchange = e => send({ type: 'set_format', data: e.target.value });
+      $('#lookup').onchange = e => send({ type: 'set_lookup', data: e.target.checked });
+      if ($('#area')) $('#area').onchange = e => send({ type: 'set_area', data: e.target.value });
       $('#outbtn').onclick = pickOut;
       if ($('#openout')) $('#openout').onclick = () => openFolder(st.outDir);
-      if ($('#opencopy')) $('#opencopy').onclick = () => openFolder(res.out_dir);
-      if ($('#area')) $('#area').onchange = e => { d.area = e.target.value; render(); };
+      if ($('#opencopy')) $('#opencopy').onclick = () => openFolder(r.folder);
       if ($('#isopick')) $('#isopick').onclick = async () => { const s = await shell.openIso(); if (s) await loadIso(s); };
-      if ($('#conn')) $('#conn').onclick = async () => {
-        d.host = $('#host').value.trim(); d.port = +$('#port').value; d.ps3info = null; d.err = ''; d.lk = null;
-        if (!d.host) { d.err = 'Enter the PS3 address.'; render(); return; }
-        if (!Number.isInteger(d.port) || d.port < 1 || d.port > 65535) { d.err = 'The port must be a number from 1 to 65535.'; render(); return; }
-        d.connecting = true; render();
-        try { d.ps3info = await shell.probePs3(d.host, d.port); pickArea(d.ps3info); await startLookup(d); } catch (e) { d.err = String(e); }
-        d.connecting = false; render();
-      };
-      if ($('#stop')) $('#stop').onclick = () => shell.cancel(d.jobId);
-      $('#copy').onclick = async () => {
-        const spec = d.tab === 'iso'
-          ? { kind: 'disc_iso', iso: d.iso, out_dir: st.outDir, area: d.area, tracks: [], container: d.fmt, lookup: d.lookup }
-          : { kind: 'disc_ps3', host: d.host, port: d.port, out_dir: st.outDir, area: d.area, tracks: [], container: d.fmt, lookup: d.lookup };
-        d.checking = true; render();
-        const choice = await chooseExisting([spec]);
-        d.checking = false;
-        if (choice) d.jobId = await shell.submit({ ...spec, existing: choice });
-        render();
-      };
+      if ($('#conn')) {
+        // what is typed outlives a redraw
+        $('#host').oninput = e => { st.addr.host = e.target.value; };
+        $('#port').oninput = e => { st.addr.port = e.target.value; };
+        $('#conn').onclick = () => { st.addr = {}; return send({ type: 'connect', data: { host: $('#host').value, port: $('#port').value } }); };
+      }
+      $('#copy').onclick = () => send({ type: 'copy' });
+      if ($('#stop')) $('#stop').onclick = () => send({ type: 'cancel_copy' });
     }];
   },
   Results() {
@@ -756,22 +741,19 @@ function render() {
   $('#logbtn').onclick = () => { $('#about').close(); showLog(); };  // an error toast would sit behind the dialog
   $('#firstbtn').onclick = firstSteps;
   shell.onStopped(() => stopped());
-  st.outDir = await shell.defaultOutput();
-  HOME = st.outDir.replace(/[\\/]Music[\\/](?:dsdbox|DSD Toolbox)$/, '');
+  await shell.onCopyView(showCopy);
+  await shell.onCopyProgress(showCopyProgress);
+  await shell.onNotice(toast);
+  st.copy = await shell.copyView();
+  HOME = (await shell.defaultOutput()).replace(/[\\/]Music[\\/](?:dsdbox|DSD Toolbox)$/, '');
   const about = $('#aboutbtn'); if (about) about.onclick = () => $('#about').showModal();
   const snap = await shell.snapshot();
   snap.jobs.forEach(j => st.jobs[j.id] = j); st.results = snap.results;
   st.measure.status = await shell.measureStatus();
   go(PAGES[0]);
+  askCopy(st.copy.prompt);
   shell.onJob(onJob);
-  shell.onResult(r => { st.results.push(r); if (st.page !== 'Results') { st.unseen = (st.unseen || 0) + 1; updateBadge(); } else loadRuns(); if (['Measure', 'Convert', 'Upsample', 'Copy a disc'].includes(st.page)) render(); });
-  shell.onLookup(i => {
-    const d = st.disc;
-    if (!d.lookup || i.key !== discKey(d)) return;
-    d.lk = i;
-    const typing = document.activeElement && ['INPUT', 'SELECT'].includes(document.activeElement.tagName);
-    if (st.page === 'Copy a disc' && !typing) render();
-  });
+  shell.onResult(r => { st.results.push(r); if (st.page !== 'Results') { st.unseen = (st.unseen || 0) + 1; updateBadge(); } else loadRuns(); if (['Measure', 'Convert', 'Upsample'].includes(st.page)) render(); });
   // the file manager's "Open With": a file on the command line, or handed over by a second launch
   const openFile = async f => { if (/\.iso$/i.test(f)) await loadIso(f); else toast('dsdbox opens disc images (.iso) this way.'); };
   shell.onOpenFile(openFile);
