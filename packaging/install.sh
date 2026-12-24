@@ -51,7 +51,7 @@ main() {
     files="$files share/icons/hicolor/scalable/apps/io.github.dsd_toolbox.dsdbox.svg"
     files="$files share/man/man1/dsdbox.1 share/bash-completion/completions/dsdbox share/zsh/site-functions/_dsdbox"
     files="$files share/fish/vendor_completions.d/dsdbox.fish share/dsdbox/completions/_dsdbox.ps1"
-    for c in copy upsample convert measure info isrc-submit settings; do files="$files share/man/man1/dsdbox-$c.1"; done
+    for c in copy upsample convert measure converters info isrc-submit settings; do files="$files share/man/man1/dsdbox-$c.1"; done
 
     if [ "$action" = uninstall ]; then
         echo "This removes the dsdbox programs, icons, man pages and shell completions from $prefix${sudo:+ with sudo}. Settings and music stay."
