@@ -12,6 +12,7 @@ mod libflac;
 pub mod lookup;
 pub mod m4a;
 pub mod measure;
+pub(crate) mod names;
 pub(crate) mod pcm;
 pub mod ps3;
 pub mod space;
@@ -75,6 +76,8 @@ pub struct Ctx {
     cancel: Arc<AtomicBool>,
     sink: Sink,
     last: Mutex<(Instant, f64)>,
+    /// The output file `names::Names` gave the job; without it the engine takes its own `output_path`.
+    pub(crate) output: Option<PathBuf>,
 }
 
 impl Ctx {
@@ -83,6 +86,7 @@ impl Ctx {
             cancel,
             sink: Box::new(sink),
             last: Mutex::new((Instant::now() - Duration::from_secs(1), -1.0)),
+            output: None,
         }
     }
     /// A context with no listener and a flag of its own, for tests and one-shot use.
@@ -158,11 +162,16 @@ pub(crate) fn resolve(path: PathBuf, policy: crate::model::Existing) -> Target {
 
 /// The first of `name (2).ext`, `name (3).ext`, ... that does not exist.
 pub fn keep_both_name(path: &Path) -> PathBuf {
+    numbered(path, |p| !p.exists())
+}
+
+/// The first of `name (2).ext`, `name (3).ext`, ... that is free.
+fn numbered(path: &Path, free: impl Fn(&Path) -> bool) -> PathBuf {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     (2..)
         .map(|n| path.with_file_name(format!("{stem} ({n}){ext}")))
-        .find(|p| !p.exists())
+        .find(|p| free(p))
         .expect("a free name")
 }
 

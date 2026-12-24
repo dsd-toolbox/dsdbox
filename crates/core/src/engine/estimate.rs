@@ -1,11 +1,12 @@
 //! What a conversion will take: output size, working time and free disk space, worked out from the input's
 //! header before anything is written. The same figures refuse a job that does not fit on the disk.
 
+use super::names::Names;
 use super::space::{free_bytes, MARGIN};
 use super::Need;
 use crate::model::{Estimate, Existing, FileEstimate, JobSpec, PcmFormat, UpsampleSpec};
 use dsd2pcm::{open_input, Input};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Above this many bytes of output the shells warn (20 GB).
 pub const LARGE: u64 = 20_000_000_000;
@@ -126,11 +127,12 @@ pub(crate) fn upsample_need(s: &UpsampleSpec) -> Option<Need> {
     Some(upsample_bytes(s, &probe(&s.input)?))
 }
 
-/// The figures for one job; `None` when the input does not say how long it is.
-pub fn file(spec: &JobSpec, speed: Speed) -> Option<FileEstimate> {
-    let (output, existing) = match spec {
-        JobSpec::Upsample(s) => (super::upsample::output_path(s), s.existing),
-        JobSpec::Convert(s) => (super::convert::output_path(s), s.existing),
+/// The figures for one job that writes `output`; `None` when the input does not say how long it is.
+fn file(spec: &JobSpec, output: Option<PathBuf>, speed: Speed) -> Option<FileEstimate> {
+    let output = output?;
+    let existing = match spec {
+        JobSpec::Upsample(s) => s.existing,
+        JobSpec::Convert(s) => s.existing,
         _ => return None,
     };
     if existing == Existing::Skip && output.exists() {
@@ -169,9 +171,9 @@ pub fn file(spec: &JobSpec, speed: Speed) -> Option<FileEstimate> {
     Some(e)
 }
 
-/// The figures for a queue that goes to one folder.
-pub fn queue(specs: &[JobSpec], speed: Speed) -> Estimate {
-    let files: Vec<FileEstimate> = specs.iter().map(|s| file(s, speed).unwrap_or_default()).collect();
+/// The figures for a queue that goes to one folder; `names` are the output files given out before it.
+pub(crate) fn queue(specs: &[JobSpec], mut names: Names, speed: Speed) -> Estimate {
+    let files: Vec<FileEstimate> = specs.iter().map(|s| file(s, names.take(s), speed).unwrap_or_default()).collect();
     let free = specs.first().and_then(|s| free_bytes(s.out_dir()));
     total(files, free)
 }

@@ -48,7 +48,7 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
         return Err(EngineError::failed(format!("unsupported gain {} dB (use 0, 3 or 6)", spec.gain_db)));
     }
     ensure_dir(&spec.out_dir)?;
-    let (out, replaces) = match super::resolve(output_path(spec), spec.existing) {
+    let (out, replaces) = match super::resolve(ctx.output.clone().unwrap_or_else(|| output_path(spec)), spec.existing) {
         super::Target::Write(p, r) => (p, r),
         super::Target::Skip => {
             ctx.progress(100.0, "Skipped: the file is already there");

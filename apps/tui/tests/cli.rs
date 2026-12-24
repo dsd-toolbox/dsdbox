@@ -222,3 +222,25 @@ fn converters_are_listed_as_text_and_json() {
     #[cfg(target_os = "linux")] // no other place than PATH is searched there
     assert!(t.contains("Not found") && v["converters"][0]["installed"] == false, "{t}");
 }
+
+/// The stereo and the multichannel folder of one disc have the same file names.
+#[test]
+fn convert_writes_every_input_of_a_run() {
+    let t = tempfile::tempdir().unwrap();
+    let mut args: Vec<String> = ["convert", "--to", "wav", "--pcm-rate", "88200", "-o"].map(String::from).into();
+    let out = t.path().join("out");
+    args.push(out.display().to_string());
+    for album in ["Album [SACD]", "Album [SACD 5.1]"] {
+        std::fs::create_dir(t.path().join(album)).unwrap();
+        for name in ["01 - First.dsf", "02 - Second.dsf", "03 - Third.dsf"] {
+            let input = t.path().join(album).join(name);
+            std::fs::copy(testdata("test-stereo-dsd64-1khz.dsf"), &input).unwrap();
+            args.push(input.display().to_string());
+        }
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let o = run(&mut dsdbox(&args));
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(!text(&o.stderr).contains("1 skipped"), "{}", text(&o.stderr));
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 6);
+}
