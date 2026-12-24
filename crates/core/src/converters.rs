@@ -203,7 +203,7 @@ struct Known {
     read: fn(dsf: &Path, dir: &Path) -> Vec<OsString>,
 }
 
-fn args(list: &[&dyn AsRef<OsStr>]) -> Vec<OsString> {
+pub(crate) fn args(list: &[&dyn AsRef<OsStr>]) -> Vec<OsString> {
     list.iter().map(|a| OsStr::to_os_string((*a).as_ref())).collect()
 }
 
@@ -317,6 +317,29 @@ fn check(m: &dyn Machine, k: &Known, limits: Limits) -> Converter {
         Ran::NotStarted(e) => c.problem = format!("It could not be started: {e}"),
     }
     c
+}
+
+/// Lets a program convert the test file to a WAV file in a folder of our own, with the arguments `args(input, output)`.
+/// Returns whether it did, and what went wrong in words.
+pub(crate) fn try_convert(program: &Path, args: impl Fn(&Path, &Path) -> Vec<OsString>, limit: Duration) -> (ReadsDsf, String) {
+    let probe = match ProbeDir::new() {
+        Ok(p) => p,
+        Err(e) => return (ReadsDsf::Unknown, format!("Not checked: no temporary file could be written ({e})")),
+    };
+    let wav = probe.dir.join("probe.wav");
+    match run(program, &args(&probe.dsf, &wav), &probe.dir, limit) {
+        Ran::Ended { ok: true, .. } if std::fs::read(&wav).is_ok_and(|b| b.len() > 44) => (ReadsDsf::Yes, String::new()),
+        Ran::Ended { ok: true, .. } => (
+            ReadsDsf::No,
+            "It ended without writing the converted file. Is it started another way?".into(),
+        ),
+        Ran::Ended { ok: false, .. } => (
+            ReadsDsf::No,
+            "It ended with an error: it cannot read DSF files, or it is started another way".into(),
+        ),
+        Ran::TimedOut => (ReadsDsf::Unknown, "It did not finish the DSF check in time".into()),
+        Ran::NotStarted(e) => (ReadsDsf::Unknown, format!("It could not be started: {e}")),
+    }
 }
 
 /// The version in the first line of a program's answer: the word after "version", else the first word that starts

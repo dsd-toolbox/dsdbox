@@ -103,7 +103,7 @@ pub fn info_of(key: &str, p: &Prefetched) -> LookupInfo {
         None => LookupInfo {
             key: key.into(),
             status: if !p.areas.is_empty() && p.areas.iter().all(|a| a.failed) {
-                LookupStatus::Failed
+                failed_status(dsdbox_sacd::sandbox::network_blocked())
             } else {
                 LookupStatus::NoMatch
             },
@@ -112,6 +112,15 @@ pub fn info_of(key: &str, p: &Prefetched) -> LookupInfo {
             year: String::new(),
             cover: None,
         },
+    }
+}
+
+/// Why a lookup failed, as the listing shows it.
+fn failed_status(network_blocked: bool) -> LookupStatus {
+    if network_blocked {
+        LookupStatus::NoNetwork
+    } else {
+        LookupStatus::Failed
     }
 }
 
@@ -205,6 +214,8 @@ pub enum Cached {
     /// The lookup started at load could not reach the service, or it was busy, after all its retries. Asking
     /// again at copy time would hold the copy up for minutes, so the copy uses the disc's own text.
     Failed,
+    /// The app runs in a Flatpak without network access.
+    NoNetwork,
     /// It did not end within the deadline.
     TimedOut,
 }
@@ -222,12 +233,11 @@ pub fn wait(key: &str, ctx: &Ctx, deadline: Duration, on_wait: impl FnOnce()) ->
     loop {
         match &*st {
             State::Done(p) => {
-                return if info_of(key, p).status == LookupStatus::Failed {
-                    Cached::Failed
-                } else if p.areas.is_empty() {
-                    Cached::None
-                } else {
-                    Cached::Ready(Arc::clone(p))
+                return match info_of(key, p).status {
+                    LookupStatus::Failed => Cached::Failed,
+                    LookupStatus::NoNetwork => Cached::NoNetwork,
+                    _ if p.areas.is_empty() => Cached::None,
+                    _ => Cached::Ready(Arc::clone(p)),
                 };
             }
             State::Running => {
@@ -255,7 +265,14 @@ pub fn wait(key: &str, ctx: &Ctx, deadline: Duration, on_wait: impl FnOnce()) ->
 
 #[cfg(test)]
 mod tests {
-    use super::base64;
+    use super::{base64, failed_status};
+    use crate::model::LookupStatus;
+
+    #[test]
+    fn a_failed_lookup_says_when_the_sandbox_is_the_reason() {
+        assert_eq!(failed_status(false), LookupStatus::Failed);
+        assert_eq!(failed_status(true), LookupStatus::NoNetwork);
+    }
 
     #[test]
     fn base64_matches_the_standard() {

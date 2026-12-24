@@ -490,10 +490,12 @@ mod tests {
             }
         }
 
-        let flatpak_script = std::fs::read_to_string(manifest_dir.join("../flatpak/build.sh")).unwrap();
-        assert!(
-            !flatpak_script.contains("FileManager1"),
-            "flatpak/build.sh must not request org.freedesktop.FileManager1"
-        );
+        let permissions = "../../../packaging/flatpak/io.github.dsd_toolbox.dsdbox.yml";
+        for rel in ["../flatpak/build.sh", permissions] {
+            assert!(
+                !std::fs::read_to_string(manifest_dir.join(rel)).unwrap().contains("FileManager1"),
+                "{rel} must not request org.freedesktop.FileManager1"
+            );
+        }
     }
 }

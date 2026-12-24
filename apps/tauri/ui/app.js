@@ -76,7 +76,7 @@ const st = {
   page: 'Convert', outDir: '', results: [], jobs: {},
   convert: { files: [], preset: CONVERT_PRESETS[0][0] },
   upsample: { files: [], preset: 'DSD128', est: null, estKey: '', set: { dsd: { format: 'dsf', order: 6, low_pass: 'auto', gain_db: -6 }, pcm: { format: 'flac', low_pass: 'auto', gain_db: 0 } } },
-  measure: { status: null, file: '', spectrum: true, jobId: null, found: null, findError: '', finding: false, helpOpen: false },
+  measure: { status: null, file: '', spectrum: true, jobId: null, found: null, findError: '', finding: false, helpOpen: false, added: null, adding: false, addError: '', addKind: '', checks: {} },
   disc: { tab: 'iso', iso: '', info: null, area: 'stereo', host: '', port: 2002, ps3info: null, connecting: false, lookup: true, fmt: 'dsf', jobId: null, err: '', lk: null, checking: false },
 };
 
@@ -111,6 +111,7 @@ function go(p) {
   if (p === 'Results') st.unseen = 0;
   updateBadge();
   if (p === 'Measure' && !st.measure.found) findConverters();
+  if (p === 'Measure') changeAdded();
   document.querySelectorAll('#nav button, #navb button').forEach(b => b.dataset.p === p ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   render();
 }
@@ -464,6 +465,30 @@ async function findConverters() {
   if (st.page === 'Measure') render();
 }
 
+// The converters the user added. `act` changes the list or starts a program; the list is read again after it, also when
+// it was refused: the program may have changed.
+async function changeAdded(act) {
+  const m = st.measure;
+  if (m.adding) return;
+  m.adding = true; m.addError = '';
+  if (act && st.page === 'Measure') render();
+  if (act) try { await act(); } catch (e) { m.addError = String(e); }
+  try { m.added = await shell.addedConverters(); } catch (e) { m.added = null; m.addError = String(e); }
+  m.adding = false;
+  if (st.page === 'Measure') render();
+}
+function onAdded(what, id) {
+  const m = st.measure;
+  const c = m.added.converters.find(x => x.id === id);
+  if (!c) return;
+  delete m.checks[id];
+  if (what === 'remove') changeAdded(() => shell.removeConverter(id));
+  else changeAdded(async () => {
+    if (what === 'allow') await shell.allowConverter(id, c.sha256);
+    m.checks[id] = await shell.checkConverter(id);
+  });
+}
+
 const pages = {
   Convert() {
     const q = st.convert;
@@ -506,11 +531,15 @@ const pages = {
       <span class="spacer"></span>${running ? '<button class="btn" id="mstop">Cancel</button>' : ''}<button class="btn primary" id="mrun" ${m.file && !running ? '' : 'disabled'}>Analyse</button></div>
     ${out}
     ${window.convertersUi.convertersCard(m, esc)}
+    ${window.convertersUi.addedCard(m, esc)}
     <div class="card"><div class="empty">Measuring a converter (tone, noise, linearity, null test) is coming in a later beta.</div></div>`,
     () => {
       $('#mfile').onclick = async () => { const sel = await shell.openFiles(EXTS.Measure); if (sel.length) { m.file = sel[0]; m.jobId = null; render(); } };
       $('#mspec').onchange = e => { m.spectrum = e.target.checked; };
       $('#mfind').onclick = findConverters;
+      if ($('#akind')) $('#akind').onchange = e => { m.addKind = e.target.value; };
+      if ($('#aadd')) $('#aadd').onclick = () => { const kind = $('#akind').value; changeAdded(() => shell.addConverter(kind)); };
+      document.querySelectorAll('[data-added]').forEach(b => b.onclick = () => onAdded(b.dataset.added, +b.dataset.id));
       if ($('#mhelp')) $('#mhelp').ontoggle = e => { m.helpOpen = e.target.open; };
       if ($('#mstop')) $('#mstop').onclick = () => shell.cancel(m.jobId);
       $('#mrun').onclick = async () => { m.jobId = await shell.submit({ kind: 'analyse', input: m.file, out_dir: st.outDir, spectrum: m.spectrum }); render(); };
@@ -535,6 +564,7 @@ const pages = {
     if (lk) {
       if (lk.status === 'running') status = 'Looking up on MusicBrainz…';
       else if (matched) status = `Matched: ${lk.title} · ${lk.artist}${lk.year ? ` (${lk.year})` : ''}`;
+      else if (lk.status === 'no_network') status = "This Flatpak has no network access, so names and cover art are not looked up; using the disc's own text";
       else if (lk.status === 'failed') status = "MusicBrainz did not answer (busy or offline); the copy tries again, and otherwise uses the disc's own text";
       else status = "No MusicBrainz match; using the disc's own text";
     }

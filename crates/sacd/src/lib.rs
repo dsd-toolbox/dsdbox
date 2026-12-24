@@ -19,6 +19,7 @@ pub mod isrc;
 pub mod musicbrainz;
 pub mod naming;
 pub mod ps3;
+pub mod sandbox;
 pub mod sbcompat;
 pub mod source;
 pub mod tags;

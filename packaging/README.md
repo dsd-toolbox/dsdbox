@@ -12,15 +12,20 @@ container and the GitHub runners have. They are bundled on purpose: one binary s
 system library's soname differs between them (libFLAC.so.12 on Ubuntu 24.04, .14 on Debian 13 and Fedora 45). A package
 that a distribution builds from source (`rpm/dsdbox-src.spec`, the COPR package) uses `--no-default-features` and links
 the system libFLAC (`BuildRequires: pkgconfig(flac)`, the library is found by the ELF dependency). libFLAC 1.3.3 (RHEL 9,
-Ubuntu 22.04) is enough: dsdbox writes 16 and 24 bit only (32-bit PCM needs 1.4). Licences: `docs/third-party-notices.md`.
+Ubuntu 22.04) is enough: dsdbox writes 16 and 24 bit only (32-bit PCM needs 1.4).
+
+Their licence asks for its text in every binary package. `stage.sh` copies `docs/third-party-notices.md` into the stage, and
+each package carries it: the tarball and `install.sh` in `share/doc/dsdbox/`, each `.deb` in `/usr/share/doc/<package>/` (and in
+its `copyright` file), each `.rpm` in `/usr/share/licenses/<package>/`, the Flatpak in `share/licenses/<app id>/`, the macOS app
+in `Contents/Resources/` and the Windows installer beside the program. The COPR package bundles neither library.
 
 ## 0. Build and stage the binaries
 
     ./build-binaries.sh
 
 It builds both release binaries in an Ubuntu 24.04 container (the oldest glibc of the Linux targets, so one build
-serves every package: Debian 13, Ubuntu 24.04, Fedora 45 and the GNOME 51 Flatpak runtime) and stages them in
-`packaging/stage/bin`. To stage binaries built some other way: `./stage.sh <folder holding both binaries>`.
+serves every package: Debian 13, Ubuntu 24.04, Fedora 45 and the GNOME 51 Flatpak runtime) with `build-in-ubuntu.sh` and
+stages them in `packaging/stage/bin`. To stage binaries built some other way: `./stage.sh <folder holding both binaries>`.
 
 ## 1. Flatpak
 
@@ -32,7 +37,12 @@ Needs `org.gnome.Platform//51` installed.
     flatpak run --command=dsdbox io.github.dsd_toolbox.dsdbox --version
 
 `flatpak/io.github.dsd_toolbox.dsdbox.yml` is the same layout as a flatpak-builder manifest (not built here).
-Files are opened through the portal; the app also gets `xdg-music` for its default output folder.
+Files are opened through the portal; the app also gets `xdg-music` for its default output folder. The permissions are the
+`finish-args` of the manifest; both build scripts read them from there (`flatpak/finish-args.sh`). There is no network
+permission: `docs/install.md` tells users what that leaves out and how to allow it.
+
+`../ci/flatpak-test.sh` builds the bundle with a debug build of both programs, installs it, and starts both in the sandbox
+under a virtual screen. CI runs it on pull requests that change the packaging, the desktop shell or that script.
 
 ## 2. Linux tarball and curl installer
 
@@ -48,30 +58,42 @@ to the GitHub release of dsd-toolbox/dsdbox. Users then run:
 The default installs to `~/.local`; `--system` installs to `/usr/local` with sudo. The installer says what it will do, verifies
 the tarball against `SHA256SUMS` and installs nothing on a mismatch. `test-install.sh ../target/release` packs a build and
 tests the installer with it (install, start, one measurement, uninstall, every refusal); CI runs it on every pull request with
-a stand-in for the desktop app. By hand, against a local server:
+a stand-in for the desktop app. `test-clean-install.sh DIR` takes the finished archive and its `SHA256SUMS` to a clean Debian 13 or
+Ubuntu 24.04 container, installs for all users, measures a file, starts the real desktop app and uninstalls; the CI of the `.deb`
+files (section 4) runs it. By hand, against a local server:
 
     cd dist && python3 -m http.server 8765 --bind 127.0.0.1
     DSDTB_BASE_URL=http://127.0.0.1:8765 ./install.sh
 
-Check the scripts with `shellcheck install.sh test-install.sh stage.sh tarball.sh rpm/build.sh deb/build.sh flatpak/build.sh`.
+Check the scripts with `shellcheck install.sh test-*.sh stage.sh tarball.sh build-*.sh rpm/build.sh deb/*.sh flatpak/build.sh`.
 
 ## 3. RPM (Fedora 45)
 
     rpm/build.sh
 
-Builds in a fedora:45 container (3 CPUs, 6 GB) and writes `dist/rpm/dsdbox-0.1.0~beta.1-1.fc45.x86_64.rpm` and
-`dist/rpm/dsdbox-cli-0.1.0~beta.1-1.fc45.x86_64.rpm`. Install test:
+Runs `rpm/package.sh` (rpmbuild) in a fedora:45 container and writes `dist/rpm/dsdbox-0.1.0~beta.1-1.fc45.x86_64.rpm` and
+`dist/rpm/dsdbox-cli-0.1.0~beta.1-1.fc45.x86_64.rpm`. Install test, in a clean container because it installs and removes packages:
 
-    podman run --rm -v packaging/dist/rpm:/r:Z registry.fedoraproject.org/fedora:45 sh -c 'dnf -y install /r/*.rpm && dsdbox --version'
+    podman run --rm -v ..:/src:ro,z registry.fedoraproject.org/fedora:45 /src/packaging/rpm/test-rpm.sh /src/packaging/dist/rpm
+
+It installs `dsdbox-cli`, measures a file up to the report, installs `dsdbox`, starts it on a virtual screen until its page is
+drawn, and removes both. CI (`.forgejo/workflows/rpm.yml`) builds both files and runs this test on Fedora 45, and builds and
+tests the source package (`rpm/make-srpm.sh`) on CentOS Stream 9 and 10, where `dsdbox` holds no program: on a pull request that
+changes the packaging, every week, and by hand. Check the scripts with
+`shellcheck rpm/*.sh`.
 
 ## 4. DEB (Debian 13, Ubuntu 24.04)
 
     deb/build.sh
 
-Builds with dpkg-deb in a debian:13 container and writes `dist/deb/dsdbox_0.1.0~beta.1-1_amd64.deb` and
-`dist/deb/dsdbox-cli_0.1.0~beta.1-1_amd64.deb`. Install test. The `.deb` is copied into the container before `apt install` because apt cannot read the mount:
+Runs `deb/make-debs.sh` (dpkg-deb) in a debian:13 container and writes `dist/deb/dsdbox_0.1.0~beta.1-1_amd64.deb` and
+`dist/deb/dsdbox-cli_0.1.0~beta.1-1_amd64.deb`. Install test, in a clean container because it installs and removes packages:
 
-    podman run --rm -v packaging/dist/deb:/d:Z docker.io/library/ubuntu:24.04 sh -c 'mkdir /tmp/i && cp /d/*.deb /tmp/i && chmod -R a+rX /tmp/i && apt-get update -qq && apt-get install -y /tmp/i/*.deb && dsdbox --version'
+    podman run --rm -v ..:/src:ro,z docker.io/library/ubuntu:24.04 /src/packaging/deb/test-install.sh /src/packaging/dist/deb
+
+It installs `dsdbox-cli`, measures a file up to the report, installs `dsdbox`, starts it on a virtual screen until its page is
+drawn, and removes both. CI (`.forgejo/workflows/deb.yml`) builds both files and runs this test on Debian 13 and Ubuntu 24.04:
+on a pull request that changes the packaging, every week, and by hand.
 
 ## 5. macOS and Windows (unsigned)
 
