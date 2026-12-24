@@ -1229,6 +1229,7 @@ dependencies = [
  "clap_complete",
  "clap_mangen",
  "dirs",
+ "dsdbox-app",
  "dsdbox-core",
  "dsdbox-sacd",
  "libc",

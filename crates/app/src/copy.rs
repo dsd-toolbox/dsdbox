@@ -31,7 +31,7 @@ pub enum Source {
 
 impl Source {
     /// The disc's name in `LookupInfo::key` and `Core::lookup_cancel`.
-    fn lookup_key(&self) -> String {
+    pub fn lookup_key(&self) -> String {
         match self {
             Source::Iso(path) => lookup_key_iso(path),
             Source::Ps3 { host, port } => lookup_key_ps3(host, *port),

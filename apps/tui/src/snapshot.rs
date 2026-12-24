@@ -47,6 +47,7 @@ fn k(app: &mut App, keys: &str) {
 /// Let the work finish: the fake engine is driven by simulated time, the real one by wall-clock time.
 pub fn settle(app: &mut App, demo: bool, sim_ms: u64) {
     if demo {
+        app.tick(1); // a copy first asks which files are there
         app.tick(sim_ms);
         return;
     }
@@ -73,7 +74,8 @@ pub fn dump(dir: &str, files: &[String], ascii: bool, demo: bool) -> std::io::Re
         Box::new(crate::core_engine::CoreEngine::new())
     };
     let mut app = crate::build_app(engine, &files, ascii);
-    app.model.out_dir = std::env::var("DSD_TUI_OUT").unwrap_or_else(|_| format!("{}/dsdbox-shots", std::env::temp_dir().display()));
+    app.model
+        .set_out_dir(std::env::var("DSD_TUI_OUT").unwrap_or_else(|_| format!("{}/dsdbox-shots", std::env::temp_dir().display())));
     let out = |name: &str, w: u16, h: u16, app: &mut App| -> std::io::Result<()> {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         t.draw(|f| ui::draw(f, app)).unwrap();
@@ -101,13 +103,13 @@ pub fn dump(dir: &str, files: &[String], ascii: bool, demo: bool) -> std::io::Re
     out("1-disc-ps3", 100, 30, &mut app)?;
     k(&mut app, "e");
     out("1-disc-ps3-edit", 100, 30, &mut app)?;
-    k(&mut app, "\x1b");
-    k(&mut app, "c");
+    // the simulation takes any address
+    k(&mut app, if demo { "ps3\n" } else { "\x1bc" });
     settle(&mut app, demo, 1000);
     out("1-disc-ps3-connect", 100, 30, &mut app)?;
     if demo {
         k(&mut app, "\n");
-        app.tick(3000);
+        settle(&mut app, demo, 3000);
         out("1-disc-copying", 100, 30, &mut app)?;
         out("1-disc-connected", 80, 24, &mut app)?;
         k(&mut app, "x");
@@ -197,6 +199,8 @@ mod tests {
     use super::*;
     use crate::engine::FakeEngine;
     use crate::model::State;
+    use dsdbox_app::copy::Intent;
+    use dsdbox_core::{AreaChoice, Existing};
 
     const TESTDATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata");
     static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -312,10 +316,10 @@ mod tests {
         }
         k(&mut app, "ps3.lan\t2002x"); // 'x' is rejected in the port field
         k(&mut app, "\n");
-        assert_eq!(app.model.disc.host, "ps3.lan");
-        assert_eq!(app.model.disc.port, "2002");
+        assert_eq!(app.model.disc.view.host, "ps3.lan");
+        assert_eq!(app.model.disc.view.port, "2002");
         app.tick(1000);
-        assert!(app.model.disc.info.is_some());
+        assert!(app.model.disc.view.disc.is_some());
     }
 
     #[test]
@@ -328,30 +332,114 @@ mod tests {
             }
             k(&mut app, "\n");
             assert!(matches!(app.overlay, crate::app::Overlay::Ps3(_)), "{bad}");
-            assert_eq!(app.model.disc.host, "", "{bad}");
-            assert!(app.model.disc.connecting.is_none(), "{bad}");
+            assert_eq!(app.model.disc.view.host, "", "{bad}");
+            assert!(!app.model.disc.view.loading, "{bad}");
+        }
+    }
+
+    /// The Copy page with the simulated disc listed; `existing` of its files are there already.
+    fn listed_app(existing: usize, ascii: bool) -> App {
+        let engine = FakeEngine {
+            existing,
+            ..FakeEngine::new()
+        };
+        let mut app = crate::build_app(Box::new(engine), &["/discs/a.iso".into()], ascii);
+        app.model.set_out_dir("/music".into());
+        app.tick(1000); // listed
+        app.tick(1); // looked up
+        app.toast = None;
+        app
+    }
+
+    fn area(app: &App) -> Option<AreaChoice> {
+        app.model.disc.areas().iter().find(|c| c.selected).map(|c| c.value)
+    }
+
+    #[test]
+    fn the_area_row_offers_both() {
+        let mut app = listed_app(0, false);
+        let mut picks = vec![area(&app)];
+        for _ in 0..3 {
+            k(&mut app, "a");
+            picks.push(area(&app));
+        }
+        use AreaChoice::*;
+        assert_eq!(picks, [Some(Stereo), Some(Multichannel), Some(Both), Some(Stereo)]);
+        // the arrows change it on its own row only
+        k(&mut app, "↑←");
+        assert_eq!(area(&app), Some(Both));
+    }
+
+    #[test]
+    fn existing_files_are_asked_about() {
+        // Enter copies, asks, and takes the marked answer; Esc copies nothing
+        for (mark, end, answer) in [
+            ("", "\n", Existing::Skip),
+            ("↓", "\n", Existing::Replace),
+            ("↓↓↓", "\n", Existing::KeepBoth),
+            ("", "\x1b", Existing::Skip),
+        ] {
+            let mut app = listed_app(3, false);
+            k(&mut app, "\n");
+            app.tick(1);
+            assert!(!app.model.busy(), "it waits for the user");
+            k(&mut app, "2q"); // no page change and no quit under the question
+            assert!(app.model.page == crate::model::Page::Disc && !app.quit);
+            k(&mut app, mark);
+            let p = app.prompt().expect("a question");
+            assert_eq!(p.choices[app.marked_answer(p)].value, answer);
+            k(&mut app, end);
+            let copies = end == "\n";
+            assert!(app.prompt().is_none());
+            assert_eq!(app.model.busy(), copies);
+            settle(&mut app, true, 8000);
+            assert_eq!(app.model.results.len(), usize::from(copies));
         }
     }
 
     #[test]
-    fn the_area_row_offers_both_and_asks_by_name() {
-        use crate::engine::{fake_disc, AreaPick};
-        let mut app = fake_app();
-        app.model.disc.info = Some(fake_disc());
-        let mut picks = vec![app.model.disc.area_pick()];
-        for _ in 0..3 {
-            k(&mut app, "a");
-            picks.push(app.model.disc.area_pick());
+    fn a_copy_is_cancelled() {
+        let mut app = listed_app(0, false);
+        k(&mut app, "\n");
+        settle(&mut app, true, 2000);
+        assert!(app.model.disc.view.can_cancel);
+        k(&mut app, "x");
+        app.tick(1);
+        assert!(!app.model.busy());
+        assert_eq!(app.model.disc.view.result.as_ref().map(|r| r.state), Some(State::Cancelled));
+        assert!(app.model.results.is_empty());
+    }
+
+    #[test]
+    fn copy_page_snapshots() {
+        let mut app = listed_app(3, false);
+        let mut shots = vec![("listed", page_text(&mut app, 80, 24))];
+        k(&mut app, "\n");
+        app.tick(1);
+        shots.push(("asking", page_text(&mut app, 80, 24)));
+        k(&mut app, "\n");
+        settle(&mut app, true, 2000);
+        shots.push(("copying", page_text(&mut app, 80, 24)));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+        let mut wrong = String::new();
+        for (name, is) in shots {
+            let want = std::fs::read_to_string(dir.join(format!("copy-{name}.txt"))).unwrap_or_default();
+            if is != want.replace("\r\n", "\n") {
+                let _ = writeln!(wrong, "copy-{name}.txt differs; the page is now:\n{is}");
+            }
         }
-        use AreaPick::*;
-        assert_eq!(picks, [Stereo, Multichannel, Both, Stereo]);
-        // a disc with a multichannel area alone: that area is copied, not the missing stereo one
-        let mut d = fake_disc();
-        d.area_names = vec!["Multichannel".into()];
-        app.model.disc.info = Some(d);
-        app.model.disc.area = 0;
-        k(&mut app, "a");
-        assert_eq!(app.model.disc.area_pick(), Multichannel);
+        assert!(wrong.is_empty(), "{wrong}");
+    }
+
+    #[test]
+    fn ascii_copy_page_has_no_non_ascii() {
+        let mut app = listed_app(3, true);
+        for keys in ["", "\n", "\n"] {
+            k(&mut app, keys);
+            app.tick(1);
+            let page = page_text(&mut app, 80, 24);
+            assert!(page.is_ascii(), "{page}");
+        }
     }
 
     #[test]
@@ -376,8 +464,9 @@ mod tests {
     }
 
     fn real_app(files: &[String], out: &std::path::Path) -> App {
-        let mut app = crate::build_app(Box::new(crate::core_engine::CoreEngine::without_lookup()), files, false);
-        app.model.out_dir = out.display().to_string();
+        let mut app = crate::build_app(Box::new(crate::core_engine::CoreEngine::new()), files, false);
+        app.model.set_out_dir(out.display().to_string());
+        app.model.send(Intent::SetLookup(false)); // a copy must not depend on MusicBrainz being up
         app
     }
 
@@ -668,14 +757,23 @@ mod tests {
         k(&mut app, &iso);
         k(&mut app, "\n");
         wait_idle(&mut app);
-        let info = app.model.disc.info.clone().expect("disc info");
-        assert!(!info.tracks.is_empty(), "{:?}", info);
+        let info = app.model.disc.view.disc.clone().expect("disc info");
+        assert!(!info.shown[0].tracks.is_empty(), "{:?}", info);
         k(&mut app, "\n");
         wait_idle(&mut app);
-        assert!(app.model.disc.copied.is_some(), "err {:?}", app.model.disc.err);
+        let done = |app: &App| app.model.disc.view.result.clone().expect("a result");
+        assert_eq!(done(&app).state, State::Done, "{:?}", done(&app));
         assert_eq!(app.model.results.len(), 1);
         let n = std::fs::read_dir(&out).unwrap().count();
         assert!(n > 0);
+        // the files are there now: the same copy asks first, and the marked answer leaves them alone
+        k(&mut app, "\n");
+        wait_idle(&mut app);
+        assert!(app.prompt().is_some());
+        k(&mut app, "\n");
+        wait_idle(&mut app);
+        assert!(done(&app).text.starts_with("0 written, "), "{:?}", done(&app));
+        assert_eq!(app.model.results.len(), 2);
         let _ = std::fs::remove_dir_all(&out);
     }
 
