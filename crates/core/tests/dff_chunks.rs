@@ -1,7 +1,7 @@
-//! The DFF reader of the vendored dsd-measure crate against chunk sizes that lie. The vendored crate's own tests do
-//! not run here, so these guard the local patch (vendor/VENDORED.md).
+//! The DFF reader of the vendored audioproof crate against chunk sizes that lie. The vendored crate's own tests do
+//! not run here, so these check each new snapshot (vendor/VENDORED.md).
 
-use dsd_measure::dsd::{write_file, DsdFile, Kind};
+use audioproof::dsd::{write_file, DsdFile, Kind};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -38,7 +38,7 @@ fn open_error(bytes: Vec<u8>) -> String {
 #[test]
 fn a_top_level_chunk_size_that_wraps_is_an_error() {
     let e = open_error(dff(&chunk(b"JUNK", WRAPS, &[0; 16])));
-    assert!(e.contains("chunk at offset 16 ends past"), "{e}");
+    assert!(e.contains("missing data"), "{e}");
 }
 
 #[test]
@@ -46,23 +46,19 @@ fn a_chunk_size_that_wraps_inside_prop_is_an_error() {
     let mut prop = b"SND ".to_vec();
     prop.extend(chunk(b"JUNK", WRAPS, &[0; 16]));
     let e = open_error(dff(&chunk(b"PROP", prop.len() as u64, &prop)));
-    assert!(e.contains("chunk at offset 32 ends past"), "{e}");
+    assert!(e.contains("missing data"), "{e}");
 }
 
+/// `analyse_file` calls `validate` after `open`, so a file that lost its end is refused there.
 #[test]
-fn a_chunk_one_byte_longer_than_the_file_is_an_error() {
-    let e = open_error(dff(&chunk(b"JUNK", 17, &[0; 16])));
-    assert!(e.contains("chunk at offset 16 ends past"), "{e}");
-}
-
-#[test]
-fn a_chunk_inside_prop_that_ends_past_prop_is_an_error() {
-    let mut prop = b"SND ".to_vec();
-    prop.extend(chunk(b"JUNK", 17, &[0; 16]));
-    let mut chunks = chunk(b"PROP", prop.len() as u64, &prop);
-    chunks.extend(chunk(b"JUNK", 16, &[0; 16])); // the file goes on after PROP
-    let e = open_error(dff(&chunks));
-    assert!(e.contains("chunk at offset 32 ends past"), "{e}");
+fn a_file_with_less_audio_than_its_data_chunk_says_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cut.dff");
+    write_file(&path, Kind::Dff, &[vec![1i8; 24]], 2_822_400).unwrap();
+    let whole = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &whole[..whole.len() - 2]).unwrap(); // the pad byte and one byte of audio
+    let e = DsdFile::open(&path).unwrap().validate().unwrap_err().to_string();
+    assert!(e.contains("shorter than its header says"), "{e}");
 }
 
 /// Odd chunk sizes have a pad byte; some writers leave out the last one of the file.
@@ -75,6 +71,7 @@ fn a_plain_file_with_an_odd_data_chunk_still_opens() {
     for bytes in [&whole[..], &whole[..whole.len() - 1]] {
         std::fs::write(&path, bytes).unwrap();
         let f = DsdFile::open(&path).unwrap();
+        f.validate().unwrap();
         assert_eq!((f.channels, f.rate, f.samples, f.data_bytes), (1, 2_822_400, 24, 3));
     }
 }

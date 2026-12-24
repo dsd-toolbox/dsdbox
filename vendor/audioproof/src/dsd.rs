@@ -2,6 +2,7 @@
 //! DSF and DSDIFF (DFF) files: ranged reads that never hold more than the range asked for, and
 //! streaming writers. Bits are `i8` +1 / -1 on the way out; nothing here unpacks a whole file.
 
+use crate::control::{Control, NoControl};
 use crate::error::{Error, Result};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
@@ -39,23 +40,17 @@ pub struct DsdFile {
     file: RefCell<File>,
 }
 
+/// True when `len` bytes at `pos` end at or before `limit` (no overflow on hostile sizes).
+fn fits(pos: u64, len: u64, limit: u64) -> bool {
+    pos.checked_add(len).is_some_and(|e| e <= limit)
+}
+
 fn rd<const N: usize>(f: &mut File, off: u64) -> Result<[u8; N]> {
     let mut b = [0u8; N];
     f.seek(SeekFrom::Start(off))?;
     f.read_exact(&mut b)
         .map_err(|_| Error::Format(format!("truncated or corrupt header: need {N} bytes at offset {off}")))?;
     Ok(b)
-}
-
-/// End of a DFF chunk of `size` bytes that starts at `body`; an error when that is past `limit` (the end of the file
-/// or of the parent chunk). `size` comes from the file, so the sum is checked.
-fn chunk_end(body: u64, size: u64, limit: u64) -> Result<u64> {
-    body.checked_add(size).filter(|&end| end <= limit).ok_or_else(|| {
-        Error::Format(format!(
-            "DFF: the chunk at offset {} ends past the end of the file or its parent chunk",
-            body - 12
-        ))
-    })
 }
 
 impl DsdFile {
@@ -123,14 +118,13 @@ impl DsdFile {
         let mut f = self.file.borrow_mut();
         let total = u64::from_be_bytes(rd(&mut f, 4)?).saturating_add(12);
         let (mut pos, mut ch, mut rate, mut cmpr, mut data) = (16u64, 0usize, 0u32, *b"DSD ", None);
-        while pos + 12 <= total.min(len) {
+        while fits(pos, 12, total.min(len)) {
             let cid: [u8; 4] = rd(&mut f, pos)?;
             let size = u64::from_be_bytes(rd(&mut f, pos + 4)?);
             let body = pos + 12;
-            let end = chunk_end(body, size, len)?;
             if &cid == b"PROP" {
-                let mut p = body + 4;
-                while p + 12 <= end {
+                let (mut p, end) = (body.saturating_add(4), body.saturating_add(size));
+                while fits(p, 12, end) {
                     let sid: [u8; 4] = rd(&mut f, p)?;
                     let ssize = u64::from_be_bytes(rd(&mut f, p + 4)?);
                     match &sid {
@@ -139,12 +133,12 @@ impl DsdFile {
                         b"CMPR" => cmpr = rd(&mut f, p + 12)?,
                         _ => {}
                     }
-                    p = chunk_end(p + 12, ssize, end)? + (ssize & 1);
+                    p = p.saturating_add(12).saturating_add(ssize).saturating_add(ssize & 1);
                 }
             } else if &cid == b"DSD " {
                 data = Some((body, size));
             }
-            pos = end + (size & 1);
+            pos = body.saturating_add(size).saturating_add(size & 1);
         }
         if &cmpr != b"DSD " {
             return Err(Error::Format(
@@ -161,7 +155,7 @@ impl DsdFile {
         self.data0 = d0;
         self.data_bytes = dsize.min(len.saturating_sub(d0));
         self.samples = self.data_bytes as usize / ch * 8;
-        self.declared_samples = (dsize as usize) / ch * 8;
+        self.declared_samples = ((dsize as usize) / ch).saturating_mul(8);
         self.data_offset = d0;
         self.lsb_first = false;
         Ok(())
@@ -205,7 +199,7 @@ impl DsdFile {
         if hi <= lo {
             return Ok(out);
         }
-        let (b0, b1) = (lo / 8, (hi + 7) / 8);
+        let (b0, b1) = (lo / 8, hi.div_ceil(8));
         let raw = self.bytes(ch, b0, b1)?;
         for i in lo..hi {
             let byte = raw[i / 8 - b0];
@@ -233,8 +227,8 @@ impl DsdFile {
         }
         let n = self.declared_samples as u64;
         let need = match self.kind {
-            Kind::Dsf => self.channels as u64 * 4096 * n.div_ceil(4096 * 8),
-            Kind::Dff => self.channels as u64 * n.div_ceil(8),
+            Kind::Dsf => (self.channels as u64).saturating_mul(4096).saturating_mul(n.div_ceil(4096 * 8)),
+            Kind::Dff => (self.channels as u64).saturating_mul(n.div_ceil(8)),
         };
         if self.kind == Kind::Dsf && self.block != 4096 {
             return Err(Error::Format("unsupported DSF layout".into()));
@@ -252,6 +246,11 @@ impl DsdFile {
 }
 
 pub fn sha256_path(path: &Path) -> Result<String> {
+    sha256_path_with(path, &NoControl)
+}
+
+/// [`sha256_path`] that asks `ctl` for a cancel before every 4 MiB piece: a long file takes seconds.
+pub fn sha256_path_with(path: &Path, ctl: &dyn Control) -> Result<String> {
     let mut f = File::open(path)?;
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 22];
@@ -259,6 +258,9 @@ pub fn sha256_path(path: &Path) -> Result<String> {
         let n = f.read(&mut buf)?;
         if n == 0 {
             break;
+        }
+        if ctl.cancelled() {
+            return Err(Error::Cancelled);
         }
         h.update(&buf[..n]);
     }
@@ -341,7 +343,7 @@ impl DsdWriter {
                 out.write_all(&((12 + size) as u64).to_le_bytes())?;
             }
             Kind::Dff => {
-                let nbytes = (total + 7) / 8;
+                let nbytes = total.div_ceil(8);
                 let ids: Vec<Vec<u8>> = match channels {
                     1 => vec![b"SLFT".to_vec()],
                     2 => vec![b"SLFT".to_vec(), b"SRGT".to_vec()],
@@ -387,7 +389,7 @@ impl DsdWriter {
         let n = pieces[0].len();
         match self.kind {
             Kind::Dff => {
-                let nbytes = (n + 7) / 8;
+                let nbytes = n.div_ceil(8);
                 let packed: Vec<Vec<u8>> = pieces.iter().map(|p| pack(p, false, self.written, nbytes)).collect();
                 let mut buf = Vec::with_capacity(nbytes * self.ch);
                 for i in 0..nbytes {
@@ -439,7 +441,7 @@ impl DsdWriter {
         match self.kind {
             Kind::Dsf => self.flush_blocks(true)?,
             Kind::Dff => {
-                if (((self.total + 7) / 8) * self.ch) & 1 == 1 {
+                if (self.total.div_ceil(8) * self.ch) & 1 == 1 {
                     self.out.write_all(&[0])?;
                 }
             }

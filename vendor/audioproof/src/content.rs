@@ -3,7 +3,7 @@
 //! The DR figure follows the published description of the "DR meter" method; loudness is
 //! ITU-R BS.1770-4 / EBU R128 (K-weighting, 400 ms blocks, gates at -70 LUFS and -10 LU) and EBU
 //! Tech 3342 for the loudness range. Everything is accumulated in blocks: DSD files are decoded a
-//! chunk at a time; PCM files are read whole (see the note on [`analyse`]).
+//! chunk at a time; PCM files likewise (see [`crate::pcm`]).
 
 use crate::control::Control;
 use crate::decode::{decimator, keep_edge, stage_plan, ATTEN_DB};
@@ -350,9 +350,7 @@ pub fn total_taps_report(dsd_rate: u32, out_rate: u32) -> Result<String> {
 
 /// Analyse one WAV, AIFF, DSF or DFF track (mono or stereo).
 ///
-/// DSD is decoded to 44.1 kHz a chunk at a time. WAV and AIFF are read whole into memory (8 bytes
-/// per sample): a streaming PCM reader is not ported yet, so a very long PCM file costs memory in
-/// proportion to its length.
+/// DSD is decoded to 44.1 kHz a chunk at a time. WAV and AIFF are read a piece at a time ([`crate::pcm`]).
 pub fn analyse(path: &Path, ctl: &dyn Control) -> Result<Value> {
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let name = path.to_string_lossy().into_owned();
@@ -362,33 +360,34 @@ pub fn analyse(path: &Path, ctl: &dyn Control) -> Result<Value> {
     let map = |e: Error| Error::Invalid(format!("{name}: {e}"));
     match ext.as_str() {
         "wav" | "aif" | "aiff" | "aifc" => {
-            let ((data, fs), fmt) = if ext == "wav" {
-                (crate::wav::read_wav(path).map_err(map)?, "WAV")
-            } else {
-                (crate::aiff::read_aiff(path).map_err(map)?, "AIFF")
-            };
-            if data.len() > 2 {
+            let mut pcm = crate::pcm::PcmStream::open(path).map_err(map)?;
+            if pcm.channels > 2 {
                 return Err(Error::Invalid(format!(
                     "{name}: {} channels; content analysis takes mono or stereo",
-                    data.len()
+                    pcm.channels
                 )));
             }
-            if data[0].is_empty() {
+            let n = pcm.frames as usize;
+            if n == 0 {
                 return Err(Error::Invalid(format!("{name}: no audio samples")));
             }
-            let mut acc = Acc::new(data.len(), fs)?;
-            let n = data[0].len();
-            let step = 1 << 18;
-            let mut s = 0;
-            while s < n {
+            let fmt = pcm.format;
+            let mut acc = Acc::new(pcm.channels, pcm.rate)?;
+            let mut chunk: Vec<Vec<f64>> = vec![Vec::new(); pcm.channels];
+            let mut seen = 0usize;
+            ctl.progress(0.0, "Analysing"); // a short file is one piece: without this its only report is the end
+            while seen < n {
                 if ctl.cancelled() {
                     return Err(Error::Cancelled);
                 }
-                let e = (s + step).min(n);
-                let chunk: Vec<Vec<f64>> = data.iter().map(|c| c[s..e].to_vec()).collect();
-                acc.update(&chunk, e == n);
-                ctl.progress(e as f64 / n as f64, "Analysing");
-                s = e;
+                chunk.iter_mut().for_each(|c| c.clear());
+                let got = pcm.read_frames((n - seen).min(1 << 18), &mut chunk).map_err(map)?;
+                if got == 0 {
+                    return Err(Error::Invalid(format!("{name}: the file ends before its declared length")));
+                }
+                seen += got;
+                acc.update(&chunk, seen == n);
+                ctl.progress(seen as f64 / n as f64, "Analysing");
             }
             let mut info = Map::new();
             info.insert("format".into(), json!(fmt));
@@ -414,7 +413,7 @@ pub fn analyse(path: &Path, ctl: &dyn Control) -> Result<Value> {
             })?;
             let mut info = Map::new();
             info.insert("format".into(), json!(format!("{} {} Hz", ext.to_uppercase(), f.rate)));
-            info.insert("decoder".into(), json!("dsd-measure reference decoder"));
+            info.insert("decoder".into(), json!("audioproof reference decoder"));
             info.insert("decoder_filter".into(), json!(total_taps_report(f.rate, DSD_PCM_RATE)?));
             info.insert("band".into(), json!(format!("0-{DSD_BAND_HZ} Hz, output {DSD_PCM_RATE} Hz")));
             info.insert(

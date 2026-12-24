@@ -4,7 +4,7 @@
 
 use crate::control::Control;
 use crate::decode::decode_stream;
-use crate::dsd::{sha256_path, DsdFile};
+use crate::dsd::{sha256_path_with, DsdFile};
 use crate::error::{Error, Result};
 use crate::levels::ref_dbfs;
 use dsd_signal::fft::{rfft, rfftfreq};
@@ -123,7 +123,7 @@ impl StreamStats {
         }
         let mean = drs.iter().sum::<f64>() / drs.len() as f64;
         Ok(
-            json!({"method": "Pleasurize Music Foundation DR, dsd-measure implementation", "blocks": nblocks, "block_s": self.block_s,
+            json!({"method": "Pleasurize Music Foundation DR, audioproof implementation", "blocks": nblocks, "block_s": self.block_s,
                   "top_share": self.top, "channels": per, "dr_db": round2(mean), "dr": half_up(mean)}),
         )
     }
@@ -171,7 +171,7 @@ pub fn spectrum(f: &DsdFile, ctl: &dyn Control, progress: (f64, f64)) -> Result<
     let mut acc = vec![vec![0.0f64; nbin]; f.channels];
     for (si, &s) in starts.iter().enumerate() {
         let k = (wlen / PSD_NPERSEG).max(1);
-        for c in 0..f.channels {
+        for (c, acc_c) in acc.iter_mut().enumerate() {
             let mut p = vec![0.0f64; nbin];
             for seg in 0..k {
                 if ctl.cancelled() {
@@ -184,7 +184,7 @@ pub fn spectrum(f: &DsdFile, ctl: &dyn Control, progress: (f64, f64)) -> Result<
                     *pv += z.re * z.re + z.im * z.im;
                 }
             }
-            for (a, pv) in acc[c].iter_mut().zip(&p) {
+            for (a, pv) in acc_c.iter_mut().zip(&p) {
                 let mut v = pv / k as f64 * scale;
                 let _ = &mut v;
                 *a += v;
@@ -262,15 +262,16 @@ pub fn for_each_decoded(f: &DsdFile, ctl: &dyn Control, range: (f64, f64), mut e
     let margin = MARGIN_OUT * d;
     let mut start = 0;
     while start < f.samples {
-        if ctl.cancelled() {
-            return Err(Error::Cancelled);
-        }
         let count = chunk.min(f.samples - start);
         let lm = start.min(margin);
         let rm = (f.samples - start - count).min(margin);
         let want = count.div_ceil(d);
         let mut out = vec![];
         for c in 0..f.channels {
+            // per channel, not per chunk: a chunk of many channels takes seconds to decode
+            if ctl.cancelled() {
+                return Err(Error::Cancelled);
+            }
             let bits = f.bits(c, start - lm, start + count + rm)?;
             let n = bits.len();
             let pieces = bits.chunks(1 << 20).map(|c| c.to_vec()).collect::<Vec<_>>().into_iter();
@@ -288,7 +289,8 @@ pub fn for_each_decoded(f: &DsdFile, ctl: &dyn Control, range: (f64, f64), mut e
 }
 
 /// Analyse one DSF or DFF. `ctl.progress(fraction, text)` is called as the work advances and
-/// `ctl.cancelled()` is checked between pieces. The decoded signal is never held whole.
+/// `ctl.cancelled()` is checked before each channel of a chunk, each piece hashed and each spectrum
+/// segment. The decoded signal is never held whole.
 pub fn analyse_file(path: &Path, ctl: &dyn Control, with_spectrum: bool, name: Option<&str>) -> Result<Value> {
     let f = DsdFile::open(path)?;
     f.validate()?;
@@ -300,11 +302,11 @@ pub fn analyse_file(path: &Path, ctl: &dyn Control, with_spectrum: bool, name: O
     })?;
     ctl.progress(0.78, "Dynamic range");
     let mut res = json!({
-        "kind": "file", "name": name, "sha256": sha256_path(path)?,
+        "kind": "file", "name": name, "sha256": sha256_path_with(path, ctl)?,
         "file": {"format": match f.kind { crate::dsd::Kind::Dsf => "DSF", crate::dsd::Kind::Dff => "DFF" }, "rate": f.rate, "channels": f.channels,
                  "seconds": round2(f.samples as f64 / f.rate as f64)},
         "levels": st.levels(), "level_overall": st.overall(), "pcm_rate": PCM_RATE,
-        "not_run": {}, "versions": {"dsd_measure": env!("CARGO_PKG_VERSION"), "engine": "rust"}});
+        "not_run": {}, "versions": {"audioproof": env!("CARGO_PKG_VERSION"), "engine": "rust"}});
     match st.dr() {
         Ok(v) => res["dr"] = v,
         Err(e) => {

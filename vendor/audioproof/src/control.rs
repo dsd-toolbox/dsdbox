@@ -16,10 +16,13 @@ pub trait Control: Sync {
 pub struct NoControl;
 impl Control for NoControl {}
 
+/// Progress callback: fraction done and a message.
+pub type ProgressFn = Box<dyn Fn(f64, &str) + Send + Sync>;
+
 /// A cancel flag the UI can set from another thread; progress goes to an optional callback.
 pub struct Flag {
     pub cancel: AtomicBool,
-    pub on_progress: Option<Box<dyn Fn(f64, &str) + Send + Sync>>,
+    pub on_progress: Option<ProgressFn>,
 }
 
 impl Flag {

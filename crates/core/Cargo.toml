@@ -18,8 +18,8 @@ bundled-flac = ["libflac-sys/build-ogg"]
 dsd2pcm = { version = "0.2.1", default-features = false }
 dsd-upsample = "=0.2.0"
 dsdbox-sacd = { path = "../sacd" }
-# dsd-measure is vendored (temporary until it is published): see vendor/VENDORED.md.
-dsd-measure = { path = "../../vendor/dsd-measure" }
+# audioproof is vendored (temporary until it is published): see vendor/VENDORED.md.
+audioproof = { path = "../../vendor/audioproof", default-features = false }
 serde_json.workspace = true
 # FLAC and Ogg FLAC encoding: libFLAC (Xiph reference encoder). Default features off so the build chooses:
 # `bundled-flac` (default) compiles libFLAC and libogg from the crate's sources (needs cmake); distro packages

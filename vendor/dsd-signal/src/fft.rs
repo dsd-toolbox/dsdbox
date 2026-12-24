@@ -108,7 +108,7 @@ pub fn poly_real(roots: &[Complex64]) -> Vec<f64> {
 /// `numpy.polynomial.legendre.leggauss(n)[0]`: the Gauss-Legendre nodes, ascending. 4 ulp (abs 4e-16).
 pub fn leggauss_nodes(n: usize) -> Vec<f64> {
     let mut x = vec![0.0; n];
-    for i in 0..n {
+    for (i, xi) in x.iter_mut().enumerate() {
         // Tricomi initial guess, Newton on P_n
         let mut z = (std::f64::consts::PI * (i as f64 + 0.75) / (n as f64 + 0.5)).cos();
         for _ in 0..100 {
@@ -119,12 +119,12 @@ pub fn leggauss_nodes(n: usize) -> Vec<f64> {
                 break;
             }
         }
-        x[i] = z;
+        *xi = z;
     }
     x.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let r: Vec<f64> = x.iter().rev().cloned().collect();
-    for i in 0..n {
-        x[i] = (x[i] - r[i]) / 2.0; // numpy symmetrises the same way
+    for (xi, ri) in x.iter_mut().zip(&r) {
+        *xi = (*xi - ri) / 2.0; // numpy symmetrises the same way
     }
     x
 }

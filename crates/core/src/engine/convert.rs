@@ -120,7 +120,7 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     Ok(done)
 }
 
-// DEDUP: TPDF dither and requantizing also exist in dsd2pcm's `pysacd` filter and in dsd-signal / dsd-measure
+// DEDUP: TPDF dither and requantizing also exist in dsd2pcm's `pysacd` filter and in dsd-signal / audioproof
 // (encodefile, wav writer); move to one shared PCM-output module.
 /// Deterministic TPDF dither and requantizer.
 pub struct Quantizer {
@@ -264,8 +264,8 @@ fn write_wav(rd: &mut WavReader<BufReader<File>>, part: &Path, bits: u32, ctx: &
     w.into_inner().flush().map_err(EngineError::failed)
 }
 
-// AIFF is read with symphonia (Upsample) and, inside dsd-measure only, by its own reader; this is the only AIFF
-// writer. It belongs in a shared audio-file crate (also WAV via dsd2pcm::wav and FLAC/ALAC output, which dsd-measure's encodefile will need too).
+// AIFF is read with symphonia (Upsample) and, inside audioproof only, by its own reader; this is the only AIFF
+// writer. It belongs in a shared audio-file crate (also WAV via dsd2pcm::wav and FLAC/ALAC output, which audioproof's encodefile will need too).
 /// 80-bit IEEE extended, as AIFF stores the sample rate.
 fn extended(rate: u32) -> [u8; 10] {
     let e = 31 - rate.leading_zeros();
