@@ -8,7 +8,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { after, before, describe, test } = require('node:test');
 const playwright = require('playwright-core');
-const { helpers, states } = require('./states.js');
+const { helpers, parity, states } = require('./states.js');
 
 const UI = path.join(__dirname, '..', 'ui');
 const CSP = require('../src-tauri/tauri.conf.json').app.security.csp;
@@ -29,6 +29,12 @@ before(async () => {
 });
 after(() => browser && browser.close());
 
+// The Library page as crates/app/src/library.rs shows it before it has looked for sacdfs.
+const LIBRARY = {
+  title: 'Library', subtitle: 'Show your disc images as folders of tracks, with sacdfs.', check_label: 'Check again', can_check: true, ready: false,
+  status: 'Looking for sacdfs…', note: '', path: '', install_title: '', install: [], install_note: '',
+};
+
 // Opens the app as the window does, runs `body`, and fails on any script error or blocked request.
 async function withApp(options, body) {
   const context = await browser.newContext({ viewport: WINDOW, reducedMotion: 'reduce', ...options.context });
@@ -45,7 +51,8 @@ async function withApp(options, body) {
       return route.fulfill({ body: fs.readFileSync(file), headers: { 'content-type': TYPES[path.extname(file)], 'content-security-policy': CSP } });
     });
     await page.addInitScript({ path: FAKE });
-    if (options.answers) await page.addInitScript(a => Object.assign(window.fake.answers, a), options.answers);
+    const out = options.out || '/home/user/Music/dsdbox';
+    await page.addInitScript(a => Object.assign(window.fake.answers, a), { default_output: out, copy_view: { ...parity.start, out_dir: out }, library_view: LIBRARY });
     await page.goto(ORIGIN);
     await page.locator('main h1').waitFor();
     await body(page);
@@ -71,7 +78,7 @@ const unreachable = page => page.evaluate(() => {
   const name = e => e.tagName.toLowerCase() + (e.id ? '#' + e.id : e.className ? '.' + String(e.className).trim().split(/\s+/).join('.') : '');
   const top = document.querySelector('dialog[open]') || document.body;
   for (const e of [document.documentElement, document.body, ...top.querySelectorAll('*')]) {
-    if (!e.getClientRects().length || e.closest('svg, progress, select')) continue;
+    if (!e.getClientRects().length || e.closest('svg, progress, select, .sr')) continue;  // .sr: text for screen readers only
     const s = getComputedStyle(e);
     if (s.overflowY === 'hidden' && e.scrollHeight > e.clientHeight + 2 && s.textOverflow !== 'ellipsis') bad.push(`${name(e)} cuts off ${e.scrollHeight - e.clientHeight} px at the bottom`);
     if (s.overflowX === 'hidden' && e.scrollWidth > e.clientWidth + 2 && s.textOverflow !== 'ellipsis') bad.push(`${name(e)} cuts off ${e.scrollWidth - e.clientWidth} px at the right`);
@@ -159,7 +166,7 @@ test('Cancel asks the core to cancel each unfinished job, and only those', () =>
 for (const [system, home, sep] of [['Linux', '/home/user', '/'], ['macOS', '/Users/user', '/'], ['Windows', 'C:\\Users\\user', '\\']])
   test(`paths as ${system} writes them: short names, the data folder and the job`, () => {
     const out = [home, 'Music', 'dsdbox'].join(sep), file = [home, 'Music', 'one.dsf'].join(sep);
-    return withApp({ answers: { default_output: out } }, async page => {
+    return withApp({ out }, async page => {
       await helpers.nav('Convert')(page);
       await helpers.choose(page, [file]);
       await page.locator('#add').click();

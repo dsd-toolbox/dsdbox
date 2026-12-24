@@ -5,7 +5,14 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// The pages of the app, in navigation order.
-pub const PAGES: [Page; 5] = [Page::Disc, Page::Convert, Page::Upsample, Page::Measure, Page::Results];
+pub const PAGES: [Page; 6] = [
+    Page::Disc,
+    Page::Convert,
+    Page::Upsample,
+    Page::Measure,
+    Page::Library,
+    Page::Results,
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -15,6 +22,7 @@ pub enum Page {
     Upsample,
     Results,
     Measure,
+    Library,
 }
 
 impl Page {
@@ -25,6 +33,7 @@ impl Page {
             Page::Upsample => "Upsample",
             Page::Results => "Results",
             Page::Measure => "Measure",
+            Page::Library => "Library",
         }
     }
     pub fn subtitle(self) -> &'static str {
@@ -32,8 +41,9 @@ impl Page {
             Page::Disc => "Read a disc image, or a disc in a PS3 over the network.",
             Page::Convert => "Turn DSF and DFF files into PCM.",
             Page::Upsample => "Raise DSD files to a higher DSD rate.",
-            Page::Results => "Jobs finished in this session.",
+            Page::Results => "Every finished job, kept until you remove it.",
             Page::Measure => "Check what a converter does to your files.",
+            Page::Library => "Show your disc images as folders of tracks, with sacdfs.",
         }
     }
 }
@@ -207,7 +217,7 @@ pub struct StartCheck {
     /// Estimated run time, once a job with the same settings has finished in this session.
     pub seconds: Option<f64>,
     pub enough: bool,
-    /// The same in words for the UI; empty when no input could be checked.
+    /// The same in words for the UI, with the number of files left out; empty when there is nothing to say.
     pub text: String,
 }
 
@@ -365,17 +375,17 @@ pub enum MeasureProfile {
     Full,
 }
 
-/// Run `dsd-measure` against a converter.
+/// Run `audioproof` against a converter.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MeasureSpec {
-    /// A `dsd-measure` preset: `reference`, `dsd2pcm`, `sox-dsd`, `sacd_extract`.
+    /// An `audioproof` preset: `reference`, `dsd2pcm`, `sox-dsd`, `sacd_extract`.
     pub converter: String,
     #[serde(default)]
     pub profile: MeasureProfile,
     pub out_dir: PathBuf,
 }
 
-/// Quick check of a file (`dsd-measure`). DSF and DFF: levels, dynamic range, bands, spectrum. WAV, FLAC, AIFF
+/// Quick check of a file (`audioproof`). DSF and DFF: levels, dynamic range, bands, spectrum. WAV, FLAC, AIFF
 /// and ALAC (m4a): levels and dynamic range.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AnalyseSpec {
@@ -497,7 +507,7 @@ pub struct JobResult {
     pub outcome: Outcome,
     /// Engine notes: clipped samples, input and output rates, report text.
     pub detail: String,
-    /// The engine's structured result (Analyse: the `dsd-measure` results object).
+    /// The engine's structured result (Analyse: the `audioproof` results object).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<serde_json::Value>,
 }
@@ -553,6 +563,8 @@ pub enum LookupStatus {
     NoMatch,
     /// The service could not be reached or was busy.
     Failed,
+    /// The app runs in a Flatpak without network access: nothing was asked.
+    NoNetwork,
 }
 
 /// The MusicBrainz lookup started when a disc was loaded, as the listing shows it.

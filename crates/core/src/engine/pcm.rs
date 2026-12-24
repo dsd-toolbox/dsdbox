@@ -1,5 +1,5 @@
 //! Reads PCM audio files (WAV, FLAC, AIFF, ALAC and the lossy formats) with symphonia, block by block.
-//! The vendored `dsd_measure::aiff` is used only inside dsd-measure's own content analysis and goes when that crate is
+//! The vendored `audioproof::aiff` is used only inside audioproof's own content analysis and goes when that crate is
 //! published with a reader we can share.
 
 use super::{Ctx, EngineError};

@@ -64,7 +64,8 @@ Summary:        dsdbox command line and terminal app
 
 %description cli
 The dsdbox command: the terminal app (no arguments) and the commands copy, convert,
-upsample, measure, info, isrc-submit and settings, with shell completions and a man page.
+upsample, measure, converters, info, isrc-submit and settings, with shell completions and
+man pages.
 
 %prep
 %autosetup -n %{name}-%{upstream_version}
@@ -107,9 +108,10 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{appid}.metai
 %endif
 target/release/dsdbox --version
 
+# Also without the GUI: no package is made for a missing %%files.
 %files
-%if %{with_gui}
 %license LICENSE
+%if %{with_gui}
 %{_bindir}/dsdbox-gui
 %{_datadir}/applications/%{appid}.desktop
 %{_datadir}/icons/hicolor/*/apps/%{appid}.*

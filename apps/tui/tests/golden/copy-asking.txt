@@ -1,0 +1,24 @@
+╭ dsdbox ──────────╮╭ Copy a disc ─────────────────────────────────────────────╮
+│ 1 Copy a disc    ││ Read a disc image, or a disc in a PS3 over the network.  │
+│ 2 Convert        ││                                                          │
+│ 3 Upsample       ││  ISO file   PS3 / SACD Ripper    (t)                     │
+│ 4 Measure        ││                                                          │
+│ 5 Results        ││  ISO     /discs/a.iso   (Enter or i) browse              │
+│                  ││ [c] Read again                                           │
+│       ╭ Files already exist ─────────────────────────────────────────╮       │
+│       │ 3 of 8 files already exist in /music.                        │       │
+│       │                                                              │─────╮ │
+│       │ ▸ Skip existing                                              │     │ │
+│       │   Replace                                                    │     │ │
+│       │   Keep both                                                  │ ch,…│ │
+│       │                                                              │     │ │
+│       │ Nothing is overwritten unless you choose Replace.            │     │ │
+│       │ Enter choose   Esc Cancel                                    │     │ │
+│       ╰──────────────────────────────────────────────────────────────╯     │ │
+│                  ││ │3   Interlude          Stereo        2:47             │ │
+│                  ││ ╰──────────────────────────────────────────────────────╯ │
+│                  ││  Output  /music   (o)                                    │
+│                  ││  Format  ◂ DSF ▸  (f)    Area ◂ Stereo ▸  (a)   ▸[y] Cop │
+│                  ││                                                          │
+╰──────────────────╯╰──────────────────────────────────────────────────────────╯
+↑↓ move  Enter choose  Esc cancel

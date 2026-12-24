@@ -1,10 +1,9 @@
 # Vendored crates
 
-- dsd-measure and dsd-signal: snapshot of the dsd-measure repository at commit 4d0a29804e3bfd27c179bdca0f045101fea987e7
-  (committed state only; tests, test vectors and oracle files left out).
-  Temporary until dsd-measure is published; refresh with vendor/update-dsd-measure.sh.
+- audioproof (called dsd-measure until 24 Dec 2026) and dsd-signal: snapshot of https://github.com/dsd-toolbox/audioproof
+  at commit 9a7e011334e3efca22c4ad223bcd0552970d01ff
+  (committed state only; tests, test vectors and examples left out; formatted with this repository's rustfmt.toml).
+  Temporary until audioproof is published; refresh with vendor/update-audioproof.sh.
 
-Local patches, applied again by the refresh script (vendor/patches/):
-
-- dff-chunk-walk.patch: a DFF chunk that ends past the file or its parent chunk is an error; before, a crafted size
-  made the reader loop forever. Tests: crates/core/tests/dff_chunks.rs. Delete it when dsd-measure has the fix.
+There are no local patches. A patch file in vendor/patches/ would be applied by the refresh script; name it here.
+crates/core/tests/dff_chunks.rs checks that the DFF reader ends on chunk sizes that lie.

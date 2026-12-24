@@ -1,7 +1,8 @@
 //! The MusicBrainz lookup of a disc, started when the disc is loaded and kept per disc, so the copy
 //! that follows reuses the match and the cover and never asks the service twice.
 //!
-//! The cache is process-wide, keyed by the disc ([`key_iso`], [`key_ps3`]).
+//! The cache is process-wide, keyed by where the disc is ([`key_iso`], [`key_ps3`]). Another disc can turn up in the
+//! same place, so each listing says which disc is there now ([`listed`]), and the copy checks it once more.
 
 use super::Ctx;
 use crate::model::{LookupInfo, LookupStatus};
@@ -12,10 +13,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+/// The key of the disc in an ISO: `LookupInfo::key`, `Core::lookup_cancel`.
 pub fn key_iso(path: &Path) -> String {
     format!("iso:{}", path.display())
 }
 
+/// The key of the disc in a PS3.
 pub fn key_ps3(host: &str, port: u16) -> String {
     format!("ps3:{host}:{port}")
 }
@@ -45,10 +48,27 @@ struct Entry {
     state: Mutex<State>,
     cv: Condvar,
     token: CancelToken,
+    /// The disc listed when the lookup started, if one was.
+    listed: Option<String>,
 }
 
-fn cache() -> &'static Mutex<HashMap<String, Arc<Entry>>> {
-    static C: OnceLock<Mutex<HashMap<String, Arc<Entry>>>> = OnceLock::new();
+impl Entry {
+    /// Tells the lookup to stop, and a copy that waits for it not to.
+    fn drop_it(&self) {
+        self.token.cancel();
+        self.cv.notify_all();
+    }
+}
+
+#[derive(Default)]
+struct Cache {
+    lookups: HashMap<String, Arc<Entry>>,
+    /// The disc last listed under each key: its `dsdbox_sacd::info::fingerprint`.
+    listed: HashMap<String, String>,
+}
+
+fn cache() -> &'static Mutex<Cache> {
+    static C: OnceLock<Mutex<Cache>> = OnceLock::new();
     C.get_or_init(Default::default)
 }
 
@@ -103,7 +123,7 @@ pub fn info_of(key: &str, p: &Prefetched) -> LookupInfo {
         None => LookupInfo {
             key: key.into(),
             status: if !p.areas.is_empty() && p.areas.iter().all(|a| a.failed) {
-                LookupStatus::Failed
+                failed_status(dsdbox_sacd::sandbox::network_blocked())
             } else {
                 LookupStatus::NoMatch
             },
@@ -112,6 +132,15 @@ pub fn info_of(key: &str, p: &Prefetched) -> LookupInfo {
             year: String::new(),
             cover: None,
         },
+    }
+}
+
+/// Why a lookup failed, as the listing shows it.
+fn failed_status(network_blocked: bool) -> LookupStatus {
+    if network_blocked {
+        LookupStatus::NoNetwork
+    } else {
+        LookupStatus::Failed
     }
 }
 
@@ -131,14 +160,10 @@ fn running_info(key: &str) -> LookupInfo {
 /// says nothing.
 pub fn start(source: Source, emit: impl Fn(LookupInfo) + Send + 'static) {
     let key = source.key();
-    let entry = Arc::new(Entry {
-        state: Mutex::new(State::Running),
-        cv: Condvar::new(),
-        token: CancelToken::new(),
-    });
+    let entry;
     {
         let mut c = lock(cache());
-        if let Some(old) = c.get(&key) {
+        if let Some(old) = c.lookups.get(&key) {
             let info = match &*lock(&old.state) {
                 State::Running => Some(running_info(&key)),
                 State::Done(p) if info_of(&key, p).status != LookupStatus::Failed => Some(info_of(&key, p)),
@@ -149,7 +174,13 @@ pub fn start(source: Source, emit: impl Fn(LookupInfo) + Send + 'static) {
                 return;
             }
         }
-        c.insert(key.clone(), Arc::clone(&entry));
+        entry = Arc::new(Entry {
+            state: Mutex::new(State::Running),
+            cv: Condvar::new(),
+            token: CancelToken::new(),
+            listed: c.listed.get(&key).cloned(),
+        });
+        c.lookups.insert(key.clone(), Arc::clone(&entry));
     }
     emit(running_info(&key));
     let spawned = std::thread::Builder::new().name("mb-lookup".into()).spawn(move || {
@@ -161,9 +192,9 @@ pub fn start(source: Source, emit: impl Fn(LookupInfo) + Send + 'static) {
         };
         let p = Arc::new(r.unwrap_or_else(|_| {
             // the disc could not be read: nothing was asked, and the copy will say why
-            Prefetched { areas: Vec::new() }
+            Prefetched::default()
         }));
-        let current = lock(cache()).get(&key).is_some_and(|c| Arc::ptr_eq(c, &entry));
+        let current = lock(cache()).lookups.get(&key).is_some_and(|c| Arc::ptr_eq(c, &entry));
         if entry.token.is_cancelled() || !current {
             return;
         }
@@ -173,15 +204,35 @@ pub fn start(source: Source, emit: impl Fn(LookupInfo) + Send + 'static) {
     });
     if spawned.is_err() {
         // no thread: the copy looks up for itself
-        lock(cache()).clear();
+        lock(cache()).lookups.clear();
     }
+}
+
+/// A listing found this disc under `key`: the lookup of another disc there is dropped, running or finished.
+pub fn listed(key: &str, disc: &str) {
+    let mut c = lock(cache());
+    c.listed.insert(key.into(), disc.into());
+    let same = c.lookups.get(key).is_none_or(|e| match &*lock(&e.state) {
+        State::Running => e.listed.as_deref() == Some(disc),
+        State::Done(p) => p.disc == disc,
+    });
+    if !same {
+        if let Some(e) = c.lookups.remove(key) {
+            e.drop_it();
+        }
+    }
+}
+
+/// The disc last listed under `key`.
+#[cfg(test)]
+pub(crate) fn listed_disc(key: &str) -> Option<String> {
+    lock(cache()).listed.get(key).cloned()
 }
 
 /// Drops the lookup of a disc (the user turned it off): a running one is ignored when it ends.
 pub fn cancel(key: &str) {
-    if let Some(e) = lock(cache()).remove(key) {
-        e.token.cancel();
-        e.cv.notify_all();
+    if let Some(e) = lock(cache()).lookups.remove(key) {
+        e.drop_it();
     }
 }
 
@@ -192,8 +243,9 @@ pub(crate) fn put_finished(key: &str, p: Prefetched) {
         state: Mutex::new(State::Done(Arc::new(p))),
         cv: Condvar::new(),
         token: CancelToken::new(),
+        listed: None,
     };
-    lock(cache()).insert(key.into(), Arc::new(entry));
+    lock(cache()).lookups.insert(key.into(), Arc::new(entry));
 }
 
 /// What a copy gets from the cache.
@@ -205,6 +257,8 @@ pub enum Cached {
     /// The lookup started at load could not reach the service, or it was busy, after all its retries. Asking
     /// again at copy time would hold the copy up for minutes, so the copy uses the disc's own text.
     Failed,
+    /// The app runs in a Flatpak without network access.
+    NoNetwork,
     /// It did not end within the deadline.
     TimedOut,
 }
@@ -212,7 +266,7 @@ pub enum Cached {
 /// The finished lookup of a disc. If it still runs, waits for it (`on_wait` is called once first), until
 /// `deadline` passes or the job is cancelled.
 pub fn wait(key: &str, ctx: &Ctx, deadline: Duration, on_wait: impl FnOnce()) -> Cached {
-    let Some(entry) = lock(cache()).get(key).cloned() else {
+    let Some(entry) = lock(cache()).lookups.get(key).cloned() else {
         return Cached::None;
     };
     let t0 = Instant::now();
@@ -222,12 +276,11 @@ pub fn wait(key: &str, ctx: &Ctx, deadline: Duration, on_wait: impl FnOnce()) ->
     loop {
         match &*st {
             State::Done(p) => {
-                return if info_of(key, p).status == LookupStatus::Failed {
-                    Cached::Failed
-                } else if p.areas.is_empty() {
-                    Cached::None
-                } else {
-                    Cached::Ready(Arc::clone(p))
+                return match info_of(key, p).status {
+                    LookupStatus::Failed => Cached::Failed,
+                    LookupStatus::NoNetwork => Cached::NoNetwork,
+                    _ if p.areas.is_empty() => Cached::None,
+                    _ => Cached::Ready(Arc::clone(p)),
                 };
             }
             State::Running => {
@@ -255,7 +308,14 @@ pub fn wait(key: &str, ctx: &Ctx, deadline: Duration, on_wait: impl FnOnce()) ->
 
 #[cfg(test)]
 mod tests {
-    use super::base64;
+    use super::{base64, failed_status};
+    use crate::model::LookupStatus;
+
+    #[test]
+    fn a_failed_lookup_says_when_the_sandbox_is_the_reason() {
+        assert_eq!(failed_status(false), LookupStatus::Failed);
+        assert_eq!(failed_status(true), LookupStatus::NoNetwork);
+    }
 
     #[test]
     fn base64_matches_the_standard() {

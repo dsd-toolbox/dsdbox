@@ -5,7 +5,7 @@ usage: pty_run.py BINARY TESTDATA_DIR ISO OUT_DIR
 The screen is read back with `tmux capture-pane`, so what is checked is what a user would see.
 Exit status 0 only when every check passed.
 """
-import os, re, subprocess, sys, time
+import os, re, shutil, subprocess, sys, tempfile, time
 
 binary, testdata, iso, out = sys.argv[1:5]
 dsf = os.path.join(testdata, "test-stereo-dsd64-1khz.dsf")
@@ -57,7 +57,8 @@ def check(name, cond):
     ok &= bool(cond)
 
 os.makedirs(out, exist_ok=True)
-tmux("new-session", "-d", "-x", "110", "-y", "30", f"env TERM=xterm-256color LANG=en_US.UTF-8 {binary} --out {out} {dsf}")
+data = tempfile.mkdtemp(prefix="dsdtb-tui-data-")  # the kept runs, not the user's own
+tmux("new-session", "-d", "-x", "110", "-y", "30", f"env TERM=xterm-256color LANG=en_US.UTF-8 XDG_DATA_HOME={data} {binary} --out {out} {dsf}")
 try:
     time.sleep(0.8)
     pid = app_pid(int(tmux("display", "-p", "#{pane_pid}").strip()))
@@ -92,4 +93,5 @@ try:
     print("RSS idle kB:", idle.get("VmRSS"), " peak (VmHWM) kB:", peak.get("VmHWM"))
 finally:
     subprocess.run(["tmux", "-L", SOCK, "kill-server"], capture_output=True)
+    shutil.rmtree(data, ignore_errors=True)
 sys.exit(0 if ok else 1)

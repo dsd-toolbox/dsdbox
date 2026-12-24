@@ -111,5 +111,9 @@ test('every Open folder button in app.js goes through openFolder()', () => {
   assert.match(appJs, /\$\('#openout'\)\.onclick = \(\) => openFolder\(/);
   assert.match(appJs, /\$\('#openq'\)\.onclick = \(\) => \{[^}]*openFolder\(/);
   assert.match(appJs, /\$\('#opencopy'\)\.onclick = \(\) => openFolder\(/);
-  assert.match(appJs, /querySelectorAll\('\[data-i\]'\)\.forEach\(b => b\.onclick = \(\) => openFolder\(/);
+  // the kept runs: opened by their number, with the same message when that fails
+  assert.equal((appJs.match(/shell\.openRunFolder\s*\(/g) || []).length, 1);
+  assert.match(appJs, /const openRun = r => openFolder\(r\.result\.out_dir, \(\) => shell\.openRunFolder\(r\.id\)\)/);
+  assert.match(appJs, /wire\('\[data-openrun\]', 'openrun', openRun\)/);
+  assert.match(appJs, /\$\('#run-open'\)\.onclick = \(\) => \{[^}]*openRun\(r\)/);
 });

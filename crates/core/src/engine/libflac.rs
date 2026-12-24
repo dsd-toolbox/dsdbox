@@ -15,6 +15,13 @@ use std::io::{Read, Seek, SeekFrom, Write};
 /// Compression level used by dsdbox (`flac -8`).
 pub const LEVEL: u32 = 8;
 
+/// Most values written for one tag. libFLAC adds up the length of all comments again on every append, so the
+/// time grows with the square of the count and a crafted tag of millions of values would hang the job.
+const MAX_VALUES: usize = 64;
+
+/// Most bytes of comments in one file. A FLAC metadata block holds less than 16 MiB; the encoder refuses to start with more.
+const MAX_COMMENT_BYTES: usize = 1 << 20;
+
 /// File state the C callbacks write through.
 struct Sink {
     file: File,
@@ -64,6 +71,7 @@ fn cstr(s: &str) -> Result<CString, String> {
 /// The Vorbis comment values for one tag text from the input file. A NUL separates several values of one tag (ID3v2.4
 /// stores several artists that way): each becomes a comment of its own. U+FFFE and U+FFFF, which libFLAC refuses, become
 /// U+FFFD; a byte order mark at the start of a value (each UTF-16 value may carry one) is dropped, and so are empty values.
+/// Values after the first `MAX_VALUES` are left out.
 fn comment_values(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split('\0')
         .map(|v| {
@@ -72,6 +80,7 @@ fn comment_values(text: &str) -> impl Iterator<Item = String> + '_ {
                 .replace(['\u{FFFE}', '\u{FFFF}'], "\u{FFFD}")
         })
         .filter(|v| !v.is_empty())
+        .take(MAX_VALUES)
 }
 
 impl Encoder {
@@ -155,9 +164,15 @@ impl Encoder {
             }
             let obj = Metadata(obj);
             let mut stored = false;
+            let mut room = MAX_COMMENT_BYTES;
             for (k, v) in comments {
                 let k = cstr(k)?;
                 for v in comment_values(v) {
+                    // The block stores each comment as a length of 4 bytes and `NAME=value`.
+                    let size = 4 + k.as_bytes().len() + 1 + v.len();
+                    if size > room {
+                        continue; // left out; a smaller one may still fit
+                    }
                     let v = cstr(&v)?;
                     // SAFETY: v is a NUL-terminated string of v.as_bytes().len() bytes, valid for the call.
                     let legal =
@@ -178,6 +193,7 @@ impl Encoder {
                             return Err("libFLAC could not store a tag".into());
                         }
                     }
+                    room -= size;
                     stored = true;
                 }
             }
@@ -373,7 +389,7 @@ unsafe extern "C" fn tell_cb(
 
 #[cfg(test)]
 mod tests {
-    use super::comment_values;
+    use super::{comment_values, MAX_VALUES};
 
     #[test]
     fn a_tag_text_becomes_values_libflac_accepts() {
@@ -383,5 +399,8 @@ mod tests {
         assert_eq!(v("A\0\u{FEFF}B\0\0"), ["A", "B"]);
         assert_eq!(v("x\u{FFFF}y\u{FFFE}"), ["x\u{FFFD}y\u{FFFD}"]);
         assert!(v("\0 \0").is_empty());
+        // empty values do not count towards the limit
+        assert_eq!(v(&"\0a".repeat(MAX_VALUES)).len(), MAX_VALUES);
+        assert_eq!(v(&"a\0\0".repeat(MAX_VALUES + 1)).len(), MAX_VALUES);
     }
 }

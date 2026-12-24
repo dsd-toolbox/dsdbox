@@ -1,12 +1,12 @@
-//! Quick check of an audio file with the `dsd-measure` crate. A DSD file: levels, dynamic range, bands and
+//! Quick check of an audio file with the `audioproof` crate. A DSD file: levels, dynamic range, bands and
 //! spectrum, as the library returns them. A PCM file (what Convert writes): levels and dynamic range, in an
 //! object of the same shape; the library's spectrum and bands read a DSD bitstream. The object is written next to the other outputs
 //! as `<name>.analysis.json` and also handed to the shell in `JobResult::data`.
 
 use super::{ensure_dir, Ctx, EngineError, EngineOutput};
 use crate::model::AnalyseSpec;
-use dsd_measure::control::Control;
-use dsd_measure::fileanalysis::{round2, StreamStats, DR_BLOCK_S, DR_TOP};
+use audioproof::control::Control;
+use audioproof::fileanalysis::{round2, StreamStats, DR_BLOCK_S, DR_TOP};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -93,7 +93,7 @@ fn analyse_pcm(path: &Path, ext: &str, name: Option<&str>, ctx: &Ctx) -> Result<
     };
     let mut v = json!({
         "kind": "pcm_file", "name": name,
-        "sha256": dsd_measure::dsd::sha256_path(path).map_err(EngineError::failed)?,
+        "sha256": audioproof::dsd::sha256_path(path).map_err(EngineError::failed)?,
         "file": {"format": ext.to_uppercase(), "rate": rate, "channels": channels, "seconds": round2(frames as f64 / f64::from(rate))},
         "levels": st.levels().into_iter().map(pcm_only).collect::<Vec<_>>(),
         "level_overall": pcm_only(st.overall()), "pcm_rate": rate,
@@ -112,7 +112,7 @@ fn analyse_pcm(path: &Path, ext: &str, name: Option<&str>, ctx: &Ctx) -> Result<
 pub fn run(spec: &AnalyseSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     ensure_dir(&spec.out_dir)?;
     let name = spec.input.file_name().map(|s| s.to_string_lossy().into_owned());
-    ctx.message(0.0, "Reading");
+    ctx.message(0.0, "Reading the file");
     let ext = spec
         .input
         .extension()
@@ -121,8 +121,8 @@ pub fn run(spec: &AnalyseSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     let v = if PCM.contains(&ext.as_str()) {
         analyse_pcm(&spec.input, &ext, name.as_deref(), ctx)?
     } else {
-        dsd_measure::fileanalysis::analyse_file(&spec.input, &Bridge(ctx), spec.spectrum, name.as_deref()).map_err(|e| match e {
-            dsd_measure::Error::Cancelled => EngineError::Cancelled,
+        audioproof::fileanalysis::analyse_file(&spec.input, &Bridge(ctx), spec.spectrum, name.as_deref()).map_err(|e| match e {
+            audioproof::Error::Cancelled => EngineError::Cancelled,
             e => EngineError::failed(e),
         })?
     };

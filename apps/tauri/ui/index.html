@@ -16,13 +16,13 @@
     <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)"/><g fill="#fff"><rect x="6" y="13" width="3" height="6" rx="1.5"/><rect x="11" y="9" width="3" height="14" rx="1.5"/><rect x="16" y="6" width="3" height="20" rx="1.5"/><rect x="21" y="10" width="3" height="12" rx="1.5"/></g></svg><span>dsdbox</span></div>
     <ul id="nav"></ul>
     <ul id="navb" class="navb"></ul>
-    <div class="side-foot"><button class="linkbtn" id="aboutbtn">About</button> · <button class="linkbtn" id="quitbtn" aria-keyshortcuts="Control+Q">Quit</button> · v0.1.0-beta.1</div>
+    <div class="side-foot"><button class="linkbtn" id="firstbtn">First steps</button> · <button class="linkbtn" id="aboutbtn">About</button> · <button class="linkbtn" id="quitbtn" aria-keyshortcuts="Control+Q">Quit</button> · v0.1.0-beta.1</div>
   </nav>
   <main id="main" tabindex="-1"></main>
 </div>
 <dialog id="about" aria-labelledby="about-t">
   <h2 id="about-t">dsdbox</h2>
-  <p>Beta 0.1.0-beta.1. GPL-3.0-or-later.<br>Convert, upsample, copy a disc (ISO or PS3) and analysing a DSD file are real; measuring a converter comes in a later beta.</p>
+  <p>Beta 0.1.0-beta.1. GPL-3.0-or-later.<br>It converts, upsamples, copies discs (ISO or PS3) and checks single files. Measuring a converter comes in a later beta.</p>
   <p><button class="linkbtn" id="logbtn">Show the log file</button> (attach it to a problem report)</p>
   <form method="dialog"><button class="btn primary">Close</button></form>
 </dialog>
@@ -45,6 +45,34 @@
     <button class="btn primary" value="replace">Replace</button>
   </form>
 </dialog>
+<dialog id="ask" aria-labelledby="ask-t">
+  <h2 id="ask-t"></h2>
+  <p id="ask-msg"></p>
+  <p class="muted" id="ask-hint"></p>
+  <form method="dialog" class="row" id="ask-choices" style="justify-content:flex-end"></form>
+</dialog>
+<dialog id="run" class="wide" aria-labelledby="run-t"><div id="run-body"></div></dialog>
+<dialog id="sure" aria-labelledby="sure-t">
+  <h2 id="sure-t"></h2>
+  <p id="sure-msg"></p>
+  <form method="dialog" class="row" style="justify-content:flex-end">
+    <button class="btn" value="">Cancel</button>
+    <button class="btn primary" value="yes" id="sure-yes">Remove</button>
+  </form>
+</dialog>
+<dialog id="first" class="wide" aria-labelledby="first-t">
+  <h2 id="first-t">What do you want to do?</h2>
+  <p>dsdbox works with DSD, the sound format of Super Audio CDs. DSD files end in .dsf or .dff.</p>
+  <ul class="first">
+    <li><button class="btn" data-first="Convert">Convert</button><span>Make FLAC, WAV or other files that ordinary players can play.</span></li>
+    <li><button class="btn" data-first="Copy a disc">Copy a disc</button><span>Get the tracks out of a disc image (.iso), or from a disc in a PS3.</span></li>
+    <li><button class="btn" data-first="Upsample">Upsample</button><span>Make DSD files with a higher rate, for a player or converter that takes them.</span></li>
+    <li><button class="btn" data-first="Measure">Measure</button><span>See how loud a file is and how much dynamic range it has.</span></li>
+  </ul>
+  <p>Not sure? Choose Convert, add your files and press Start. The files you add are only read. New files go to <span class="path" id="first-dir"></span>. You can change that folder next to Save to.</p>
+  <p class="muted">Finished jobs are listed under Results. To see this again, choose First steps at the bottom left.</p>
+  <form method="dialog" class="row" style="justify-content:flex-end"><button class="btn primary">Close</button></form>
+</dialog>
 <div id="open-err" class="open-err" role="alert" hidden>
   <span id="open-err-msg">Could not open folder.</span>
   <span id="open-err-path" class="path"></span>
@@ -54,6 +82,8 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="shell.js"></script>
 <script src="open-folder.js"></script>
+<script src="converters.js"></script>
+<script src="results.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

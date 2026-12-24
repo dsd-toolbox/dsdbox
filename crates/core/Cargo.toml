@@ -18,8 +18,8 @@ bundled-flac = ["libflac-sys/build-ogg"]
 dsd2pcm = { version = "0.2.1", default-features = false }
 dsd-upsample = "=0.2.0"
 dsdbox-sacd = { path = "../sacd" }
-# dsd-measure is vendored (temporary until it is published): see vendor/VENDORED.md.
-dsd-measure = { path = "../../vendor/dsd-measure" }
+# audioproof is vendored (temporary until it is published): see vendor/VENDORED.md.
+audioproof = { path = "../../vendor/audioproof", default-features = false }
 serde_json.workspace = true
 # FLAC and Ogg FLAC encoding: libFLAC (Xiph reference encoder). Default features off so the build chooses:
 # `bundled-flac` (default) compiles libFLAC and libogg from the crate's sources (needs cmake); distro packages
@@ -27,8 +27,8 @@ serde_json.workspace = true
 libflac-sys = { version = "0.3", default-features = false }
 libc = "0.2"
 dirs.workspace = true
-# free disk space of the output folder (vetting note in DEPENDENCIES.md)
-fs4 = { version = "1.1", default-features = false }
+# free disk space of the output folder, and the lock on the list of runs (vetting note in DEPENDENCIES.md)
+fs4 = { version = "1.1", default-features = false, features = ["sync"] }
 # alac-encoder: niche crate (about 42 k downloads, 3 dependants, last release 2022, one owner), but there is no
 # popular ALAC encoder or MP4 muxer to use instead. Risk recorded in DEPENDENCIES.md.
 alac-encoder = "0.3"

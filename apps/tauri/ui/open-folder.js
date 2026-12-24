@@ -56,13 +56,14 @@
     if (ui && ui.copyBtn) ui.copyBtn.onclick = copyCurrent;
     if (ui && ui.dismissBtn) ui.dismissBtn.onclick = hideError;
 
-    async function open(path) {
+    // `show` opens the folder in another way than by its path, which is then only for the message.
+    async function open(path, show = showFolder) {
       if (!path) {
         showError('', 'no path');
         return false;
       }
       try {
-        await showFolder(path);
+        await show(path);
         hideError();
         return true;
       } catch (e) {

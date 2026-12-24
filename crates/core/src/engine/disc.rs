@@ -5,8 +5,9 @@
 use super::lookup::{self, Cached};
 use super::{ensure_dir, Ctx, EngineError, EngineOutput};
 use crate::model::{AreaChoice, AreaInfo, DiscInfo, DsdContainer, Existing, Summary, TrackInfo};
-use dsdbox_sacd::source::Ctx as SrcCtx;
-use dsdbox_sacd::{copy as sacd_copy, read_info, Areas, CancelToken, Container, DiscSource, Error, Event, Options, Want};
+use dsdbox_sacd::info::{describe, fingerprint};
+use dsdbox_sacd::source::{open_disc, Ctx as SrcCtx};
+use dsdbox_sacd::{copy as sacd_copy, Areas, CancelToken, Container, DiscSource, Error, Event, Options, Want};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -39,11 +40,12 @@ fn with_token<T>(ctx: &Ctx, f: impl FnOnce(&CancelToken) -> T) -> T {
     })
 }
 
-/// Lists the disc: opens only the table of contents (a PS3 sends just those).
-pub fn probe(source: &dyn DiscSource) -> Result<DiscInfo, EngineError> {
+/// Lists the disc: opens only the table of contents (a PS3 sends just those). `key` is its key in the lookup cache:
+/// what the cache holds of another disc is dropped.
+pub fn probe(source: &dyn DiscSource, key: &str) -> Result<DiscInfo, EngineError> {
     let (ctx, _flag) = Ctx::detached();
     let tmp = std::env::temp_dir();
-    let info = with_token(&ctx, |token| -> Result<_, Error> {
+    let (info, disc) = with_token(&ctx, |token| -> Result<_, Error> {
         let opened = source.open(
             Want::Toc,
             &mut SrcCtx {
@@ -52,9 +54,11 @@ pub fn probe(source: &dyn DiscSource) -> Result<DiscInfo, EngineError> {
                 workdir: &tmp,
             },
         )?;
-        read_info(&opened.image)
+        let disc = open_disc(&opened.image)?;
+        Ok((describe(disc.toc(), Vec::new()), fingerprint(disc.toc())))
     })
     .map_err(map_err)?;
+    lookup::listed(key, &disc);
     let title = if info.album_title.is_empty() {
         info.disc_title.clone()
     } else {
@@ -150,8 +154,8 @@ fn options_for(a: &CopyArgs, ctx: &Ctx, dry_run: bool) -> Options {
             ctx.message(0.0, "Waiting for the MusicBrainz lookup that started when the disc was loaded…")
         }) {
             Cached::Ready(p) => {
+                // `musicbrainz` stays on: should this be another disc by now, the copy looks it up itself
                 options.prefetched = Some(p);
-                options.musicbrainz = false;
                 if !dry_run {
                     // replaces the wait message: the lookup is over
                     ctx.message(0.0, "Copying…");
@@ -165,6 +169,10 @@ fn options_for(a: &CopyArgs, ctx: &Ctx, dry_run: bool) -> Options {
             Cached::Failed => {
                 options.musicbrainz = false;
                 ctx.message(0.0, "MusicBrainz was busy or unreachable; using the disc's own text");
+            }
+            Cached::NoNetwork => {
+                options.musicbrainz = false;
+                ctx.message(0.0, "No network access in this Flatpak; using the disc's own text");
             }
             Cached::TimedOut => {
                 options.musicbrainz = false;
@@ -199,7 +207,7 @@ pub fn plan(source: &dyn DiscSource, a: &CopyArgs, ctx: &Ctx) -> Result<Vec<Path
 pub fn copy(source: &dyn DiscSource, a: &CopyArgs, network: bool, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     ensure_dir(a.out_dir)?;
     let options = options_for(a, ctx, false);
-    let lookup = options.musicbrainz;
+    let lookup = options.musicbrainz && options.prefetched.is_none();
     let base = if network { 50.0 } else { 0.0 };
     // where the bar is: a status message keeps it there
     let mut at = 0.0_f64;
@@ -275,14 +283,32 @@ pub fn copy(source: &dyn DiscSource, a: &CopyArgs, network: bool, ctx: &Ctx) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::ps3::{Ps3Backend, SacdPs3};
     use dsdbox_sacd::ps3::sim::{SimOptions, Simulator};
-    use dsdbox_sacd::source::open_disc;
+    use dsdbox_sacd::source::Image;
     use dsdbox_sacd::{IsoSource, Prefetched, PrefetchedArea, Ps3Source};
     use std::sync::{Arc, Mutex};
 
+    fn testdata() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/full-text.iso")
+    }
+
+    /// A PS3 with the disc of this image, whose audio areas are given.
+    macro_rules! simulator {
+        ($iso:expr, $areas:expr) => {{
+            let mut o = SimOptions::new($iso);
+            o.bind = "127.0.0.1:0".parse().unwrap();
+            o.areas = $areas
+                .iter()
+                .map(|a| (i64::from(a.audio_start_lsn), i64::from(a.audio_end_lsn)))
+                .collect();
+            Simulator::start(o).unwrap()
+        }};
+    }
+
     #[test]
     fn ps3_copy_with_a_finished_lookup_never_moves_the_bar_back() {
-        let iso = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/full-text.iso");
+        let iso = testdata();
         let opened = IsoSource(iso.clone())
             .open(
                 Want::Toc,
@@ -295,19 +321,14 @@ mod tests {
             .unwrap();
         let disc = open_disc(&opened.image).unwrap();
         let areas = &disc.toc().areas;
-        let mut o = SimOptions::new(iso);
-        o.bind = "127.0.0.1:0".parse().unwrap();
-        o.areas = areas
-            .iter()
-            .map(|a| (i64::from(a.audio_start_lsn), i64::from(a.audio_end_lsn)))
-            .collect();
-        let mut sim = Simulator::start(o).unwrap();
+        let mut sim = simulator!(&iso, areas);
         let (host, port) = (sim.address.ip().to_string(), sim.address.port());
 
         let key = lookup::key_ps3(&host, port);
         lookup::put_finished(
             &key,
             Prefetched {
+                disc: fingerprint(disc.toc()),
                 areas: areas
                     .iter()
                     .map(|a| PrefetchedArea {
@@ -349,6 +370,77 @@ mod tests {
         // `TrackStart` counts from 1
         assert!(!seen.iter().any(|(_, m)| m.starts_with("Track 4 of 3")), "{seen:?}");
         assert_eq!(seen.last().unwrap().0, 100.0);
+    }
+
+    /// Makes the image another disc: other titles and catalogue numbers of the same length.
+    fn other_disc(iso: &[u8]) -> Vec<u8> {
+        let mut out = iso.to_vec();
+        for (from, to) in [
+            (&b"Album title"[..], &b"Other album"[..]),
+            (b"Disc title", b"Other disc"),
+            (b"-CAT-0042", b"-CAT-0043"),
+        ] {
+            let at: Vec<usize> = (0..=out.len() - from.len()).filter(|&i| out[i..].starts_with(from)).collect();
+            assert!(!at.is_empty());
+            for i in at {
+                out[i..i + to.len()].copy_from_slice(to);
+            }
+        }
+        out
+    }
+
+    fn lookup_of(disc: &str, image: &Path) -> Prefetched {
+        let image: Image = Arc::new(std::fs::File::open(image).unwrap());
+        let slot = open_disc(&image).unwrap().toc().areas[0].slot;
+        Prefetched {
+            disc: disc.into(),
+            areas: vec![PrefetchedArea {
+                slot,
+                matched: None,
+                cover: None,
+                failed: false,
+                messages: Vec::new(),
+            }],
+        }
+    }
+
+    fn cached(key: &str) -> Cached {
+        lookup::wait(key, &Ctx::detached().0, Duration::ZERO, || ())
+    }
+
+    /// Lists disc A, keeps its lookup, lists it again, then puts disc B in the same place.
+    fn a_disc_change_drops_the_lookup(image: &Path, key: &str, list: &dyn Fn() -> DiscInfo) {
+        let a = std::fs::read(testdata()).unwrap();
+        std::fs::write(image, &a).unwrap();
+        assert_eq!(list().title, "Album title");
+        lookup::put_finished(key, lookup_of(&lookup::listed_disc(key).unwrap(), image));
+        assert_eq!(list().title, "Album title");
+        assert!(matches!(cached(key), Cached::Ready(_)), "the same disc keeps its lookup");
+
+        std::fs::write(image, other_disc(&a)).unwrap();
+        assert_eq!(list().title, "Other album");
+        assert!(matches!(cached(key), Cached::None), "the second disc got the first one's lookup");
+    }
+
+    #[test]
+    fn a_second_disc_in_the_ps3_does_not_get_the_lookup_of_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("disc.iso");
+        // the simulator opens the image anew for each connection
+        let first: Image = Arc::new(std::fs::File::open(testdata()).unwrap());
+        let mut sim = simulator!(&image, open_disc(&first).unwrap().toc().areas);
+        let (host, port) = (sim.address.ip().to_string(), sim.address.port());
+        let key = lookup::key_ps3(&host, port);
+        a_disc_change_drops_the_lookup(&image, &key, &|| SacdPs3.probe(&host, port).unwrap());
+        sim.stop();
+    }
+
+    #[test]
+    fn another_iso_at_the_same_path_does_not_get_the_lookup_of_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("disc.iso");
+        let key = lookup::key_iso(&image);
+        a_disc_change_drops_the_lookup(&image, &key, &|| crate::engine::iso::probe(&image).unwrap());
     }
 
     #[test]

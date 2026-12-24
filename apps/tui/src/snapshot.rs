@@ -47,6 +47,7 @@ fn k(app: &mut App, keys: &str) {
 /// Let the work finish: the fake engine is driven by simulated time, the real one by wall-clock time.
 pub fn settle(app: &mut App, demo: bool, sim_ms: u64) {
     if demo {
+        app.tick(1); // a copy first asks which files are there
         app.tick(sim_ms);
         return;
     }
@@ -70,10 +71,11 @@ pub fn dump(dir: &str, files: &[String], ascii: bool, demo: bool) -> std::io::Re
     let engine: Box<dyn crate::engine::Engine> = if demo {
         Box::new(crate::engine::FakeEngine::new())
     } else {
-        Box::new(crate::core_engine::CoreEngine::new())
+        Box::new(crate::core_engine::CoreEngine::new(dsdbox_core::RunHistory::in_memory()))
     };
     let mut app = crate::build_app(engine, &files, ascii);
-    app.model.out_dir = std::env::var("DSD_TUI_OUT").unwrap_or_else(|_| format!("{}/dsdbox-shots", std::env::temp_dir().display()));
+    app.model
+        .set_out_dir(std::env::var("DSD_TUI_OUT").unwrap_or_else(|_| format!("{}/dsdbox-shots", std::env::temp_dir().display())));
     let out = |name: &str, w: u16, h: u16, app: &mut App| -> std::io::Result<()> {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         t.draw(|f| ui::draw(f, app)).unwrap();
@@ -101,13 +103,13 @@ pub fn dump(dir: &str, files: &[String], ascii: bool, demo: bool) -> std::io::Re
     out("1-disc-ps3", 100, 30, &mut app)?;
     k(&mut app, "e");
     out("1-disc-ps3-edit", 100, 30, &mut app)?;
-    k(&mut app, "\x1b");
-    k(&mut app, "c");
+    // the simulation takes any address
+    k(&mut app, if demo { "ps3\n" } else { "\x1bc" });
     settle(&mut app, demo, 1000);
     out("1-disc-ps3-connect", 100, 30, &mut app)?;
     if demo {
         k(&mut app, "\n");
-        app.tick(3000);
+        settle(&mut app, demo, 3000);
         out("1-disc-copying", 100, 30, &mut app)?;
         out("1-disc-connected", 80, 24, &mut app)?;
         k(&mut app, "x");
@@ -136,6 +138,23 @@ pub fn dump(dir: &str, files: &[String], ascii: bool, demo: bool) -> std::io::Re
     k(&mut app, "\x1b");
     // Upsample
     k(&mut app, "3");
+    let wait = |app: &mut App| {
+        if demo {
+            app.tick(10);
+        } else {
+            for _ in 0..12 {
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                app.tick(40);
+            }
+        }
+    };
+    wait(&mut app);
+    out("3-upsample-ready", 100, 30, &mut app)?;
+    out("3-upsample-ready", 80, 24, &mut app)?;
+    k(&mut app, "pppp"); // DSD128 to PCM 88.2 kHz
+    wait(&mut app);
+    out("3-upsample-pcm", 100, 30, &mut app)?;
+    k(&mut app, "PPPP");
     k(&mut app, "s");
     if demo {
         app.tick(1200);
@@ -148,10 +167,22 @@ pub fn dump(dir: &str, files: &[String], ascii: bool, demo: bool) -> std::io::Re
     out("3-upsample", 100, 30, &mut app)?;
     // Results (finish everything)
     settle(&mut app, demo, 20_000);
+    out("3-upsample-done", 100, 30, &mut app)?;
     k(&mut app, "2");
     out("2-convert-done", 100, 30, &mut app)?;
     k(&mut app, "5");
+    wait(&mut app);
     out("5-results", 100, 30, &mut app)?;
+    out("5-results", 80, 24, &mut app)?;
+    if app.model.runs.selected().is_some() {
+        k(&mut app, "\n");
+        out("5-results-details", 100, 30, &mut app)?;
+        k(&mut app, "n");
+        out("5-results-name", 100, 30, &mut app)?;
+        k(&mut app, "\x1bd");
+        out("5-results-remove", 100, 30, &mut app)?;
+        k(&mut app, "\x1b");
+    }
     // Measure
     k(&mut app, "4");
     out("4-measure", 100, 30, &mut app)?;
@@ -166,6 +197,8 @@ pub fn dump(dir: &str, files: &[String], ascii: bool, demo: bool) -> std::io::Re
     out("4-measure-done", 100, 30, &mut app)?;
     k(&mut app, "?");
     out("help", 100, 30, &mut app)?;
+    k(&mut app, "f");
+    out("first-steps", 80, 24, &mut app)?;
     k(&mut app, "x");
     // navigation focus
     k(&mut app, "\t");
@@ -179,6 +212,8 @@ mod tests {
     use super::*;
     use crate::engine::FakeEngine;
     use crate::model::State;
+    use dsdbox_app::copy::Intent;
+    use dsdbox_core::{AreaChoice, Existing};
 
     const TESTDATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata");
     static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -204,7 +239,7 @@ mod tests {
         assert_eq!(app.model.convert.files.len(), 1);
         k(&mut app, "\x1bs");
         app.tick(10_000);
-        assert_eq!(app.model.results.len(), 1);
+        assert_eq!(app.model.finished, 1);
     }
 
     #[test]
@@ -294,10 +329,10 @@ mod tests {
         }
         k(&mut app, "ps3.lan\t2002x"); // 'x' is rejected in the port field
         k(&mut app, "\n");
-        assert_eq!(app.model.disc.host, "ps3.lan");
-        assert_eq!(app.model.disc.port, "2002");
+        assert_eq!(app.model.disc.view.host, "ps3.lan");
+        assert_eq!(app.model.disc.view.port, "2002");
         app.tick(1000);
-        assert!(app.model.disc.info.is_some());
+        assert!(app.model.disc.view.disc.is_some());
     }
 
     #[test]
@@ -310,30 +345,297 @@ mod tests {
             }
             k(&mut app, "\n");
             assert!(matches!(app.overlay, crate::app::Overlay::Ps3(_)), "{bad}");
-            assert_eq!(app.model.disc.host, "", "{bad}");
-            assert!(app.model.disc.connecting.is_none(), "{bad}");
+            assert_eq!(app.model.disc.view.host, "", "{bad}");
+            assert!(!app.model.disc.view.loading, "{bad}");
+        }
+    }
+
+    /// The desktop app runs the same script (`the_page_shows_what_the_terminal_app_shows` in apps/tauri/src-tauri).
+    #[test]
+    fn the_page_shows_what_the_desktop_app_shows() {
+        use serde_json::{to_value, Value};
+        let script: Value = serde_json::from_str(include_str!("../../../crates/app/tests/parity/copy.json")).unwrap();
+        let mut app = fake_app();
+        app.model.set_out_dir("/music".into());
+        let mut want = script["start"].clone();
+        assert_eq!(to_value(&app.model.disc.view).unwrap(), want);
+        // without a tick the simulation stays silent: the script has the answers
+        for step in script["steps"].as_array().unwrap() {
+            app.model.send(serde_json::from_value(step["intent"].clone()).unwrap());
+            for (key, value) in step["changes"].as_object().unwrap() {
+                want[key] = value.clone();
+            }
+            assert_eq!(to_value(&app.model.disc.view).unwrap(), want, "after {}", step["intent"]);
+        }
+    }
+
+    /// The Copy page with the simulated disc listed; `existing` of its files are there already.
+    fn listed_app(existing: usize, ascii: bool) -> App {
+        let mut engine = FakeEngine::new();
+        engine.existing = existing;
+        let mut app = crate::build_app(Box::new(engine), &["/discs/a.iso".into()], ascii);
+        app.model.set_out_dir("/music".into());
+        app.tick(1000); // listed
+        app.tick(1); // looked up
+        app.toast = None;
+        app
+    }
+
+    fn area(app: &App) -> Option<AreaChoice> {
+        app.model.disc.areas().iter().find(|c| c.selected).map(|c| c.value)
+    }
+
+    #[test]
+    fn the_area_row_offers_both() {
+        let mut app = listed_app(0, false);
+        let mut picks = vec![area(&app)];
+        for _ in 0..3 {
+            k(&mut app, "a");
+            picks.push(area(&app));
+        }
+        use AreaChoice::*;
+        assert_eq!(picks, [Some(Stereo), Some(Multichannel), Some(Both), Some(Stereo)]);
+        // the arrows change it on its own row only
+        k(&mut app, "↑←");
+        assert_eq!(area(&app), Some(Both));
+    }
+
+    #[test]
+    fn existing_files_are_asked_about() {
+        // Enter copies, asks, and takes the marked answer; Esc copies nothing
+        for (mark, end, answer) in [
+            ("", "\n", Existing::Skip),
+            ("↓", "\n", Existing::Replace),
+            ("↓↓↓", "\n", Existing::KeepBoth),
+            ("", "\x1b", Existing::Skip),
+        ] {
+            let mut app = listed_app(3, false);
+            k(&mut app, "\n");
+            app.tick(1);
+            assert!(!app.model.busy(), "it waits for the user");
+            k(&mut app, "2q"); // no page change and no quit under the question
+            assert!(app.model.page == crate::model::Page::Disc && !app.quit);
+            k(&mut app, mark);
+            let p = app.prompt().expect("a question");
+            assert_eq!(p.choices[app.marked_answer(p)].value, answer);
+            k(&mut app, end);
+            let copies = end == "\n";
+            assert!(app.prompt().is_none());
+            assert_eq!(app.model.busy(), copies);
+            settle(&mut app, true, 8000);
+            assert_eq!(app.model.finished, usize::from(copies));
         }
     }
 
     #[test]
-    fn the_area_row_offers_both_and_asks_by_name() {
-        use crate::engine::{fake_disc, AreaPick};
-        let mut app = fake_app();
-        app.model.disc.info = Some(fake_disc());
-        let mut picks = vec![app.model.disc.area_pick()];
-        for _ in 0..3 {
-            k(&mut app, "a");
-            picks.push(app.model.disc.area_pick());
+    fn a_copy_is_cancelled() {
+        let mut app = listed_app(0, false);
+        k(&mut app, "\n");
+        settle(&mut app, true, 2000);
+        assert!(app.model.disc.view.can_cancel);
+        k(&mut app, "x");
+        app.tick(1);
+        assert!(!app.model.busy());
+        assert_eq!(app.model.disc.view.result.as_ref().map(|r| r.state), Some(State::Cancelled));
+        assert_eq!(app.model.finished, 0);
+    }
+
+    /// The Results page after two finished conversions; `existing` of a run's files are there already.
+    fn results_app(existing: usize, ascii: bool) -> App {
+        let mut engine = FakeEngine::new();
+        engine.existing = existing;
+        let mut app = crate::build_app(Box::new(engine), &["/in/one.dsf".into(), "/in/two.dsf".into()], ascii);
+        app.model.set_out_dir("/music".into());
+        k(&mut app, "2s");
+        for _ in 0..4 {
+            app.tick(10_000);
         }
-        use AreaPick::*;
-        assert_eq!(picks, [Stereo, Multichannel, Both, Stereo]);
-        // a disc with a multichannel area alone: that area is copied, not the missing stereo one
-        let mut d = fake_disc();
-        d.area_names = vec!["Multichannel".into()];
-        app.model.disc.info = Some(d);
-        app.model.disc.area = 0;
-        k(&mut app, "a");
-        assert_eq!(app.model.disc.area_pick(), Multichannel);
+        app.toast = None;
+        k(&mut app, "5");
+        app.tick(1);
+        app
+    }
+
+    fn titles(app: &App) -> Vec<&str> {
+        app.model.runs.all().iter().map(crate::runs::title).collect()
+    }
+
+    #[test]
+    fn kept_runs_are_listed_named_and_removed() {
+        let mut app = results_app(0, false);
+        assert_eq!(titles(&app), ["two.dsf", "one.dsf"], "the newest first");
+        for (w, h) in [(80, 24), (110, 30)] {
+            let page = page_text(&mut app, w, h);
+            for s in ["the last 50", "two.dsf", "just now", "Done"] {
+                assert!(page.contains(s), "no {s:?} in\n{page}");
+            }
+            assert_eq!(page.contains("WAV 24-bit / 88.2 kHz"), w == 110, "{page}");
+        }
+        k(&mut app, "↓\n");
+        let page = page_text(&mut app, 100, 30);
+        for s in ["/in/one.dsf", "/music", "recommended", "left alone", " UTC"] {
+            assert!(page.contains(s), "no {s:?} in\n{page}");
+        }
+        // from the details: a name with the letters of the page's own keys in it
+        k(&mut app, "ndrq\n");
+        app.tick(1);
+        assert_eq!(titles(&app), ["two.dsf", "drq"]);
+        assert!(!app.quit);
+
+        // a removal needs a y; Enter is not enough
+        k(&mut app, "d");
+        assert!(page_text(&mut app, 80, 24).contains("Remove drq?"));
+        k(&mut app, "\n\x1b");
+        app.tick(1);
+        assert_eq!(app.model.runs.all().len(), 2);
+        k(&mut app, "dy");
+        app.tick(1);
+        assert_eq!(titles(&app), ["two.dsf"]);
+    }
+
+    #[test]
+    fn a_kept_run_runs_again_and_asks_about_its_files() {
+        for (existing, keys, runs) in [(0, "", 3), (1, "\n", 3), (1, "\x1b", 2)] {
+            let mut app = results_app(existing, false);
+            k(&mut app, "↓r");
+            app.tick(1);
+            assert_eq!(app.prompt().is_some(), existing > 0);
+            k(&mut app, keys);
+            assert!(app.prompt().is_none());
+            assert_eq!(app.model.busy(), runs == 3);
+            if runs == 3 {
+                app.tick(1000);
+                assert!(page_text(&mut app, 80, 24).contains("Running now: one.dsf 25%"));
+            }
+            app.tick(5000);
+            app.tick(1);
+            assert!(!app.model.busy());
+            assert_eq!(app.model.runs.all().len(), runs);
+            // the mark stays on the run it was on
+            assert_eq!(app.model.runs.selected().map(|r| r.id), Some(1));
+        }
+        let mut app = results_app(0, false);
+        k(&mut app, "r");
+        app.tick(1);
+        k(&mut app, "x");
+        assert!(!app.model.busy());
+    }
+
+    #[test]
+    fn the_oldest_runs_go_only_after_a_yes() {
+        let mut app = results_app(0, false);
+        k(&mut app, "t"); // nothing to remove
+        assert!(matches!(app.overlay, crate::app::Overlay::None));
+        let run = app.model.runs.all()[0].clone();
+        let engine = FakeEngine::new();
+        for n in 0..52 {
+            let job = dsdbox_core::Job {
+                id: n,
+                kind: run.result.kind,
+                spec: run.spec.clone(),
+                name: String::new(),
+                input: String::new(),
+                preset: String::new(),
+                state: State::Done,
+                pct: 100.0,
+                message: String::new(),
+                elapsed_ms: 0,
+                left: String::new(),
+            };
+            engine.history.add(&job, &run.result);
+        }
+        let mut app = crate::build_app(Box::new(engine), &[], false);
+        k(&mut app, "5");
+        app.tick(1);
+        assert!(page_text(&mut app, 80, 24).contains("There are 2 more runs"));
+        k(&mut app, "t");
+        assert!(page_text(&mut app, 80, 24).contains("Remove the 2 oldest runs without a name?"));
+        k(&mut app, "y");
+        app.tick(1);
+        assert_eq!(app.model.runs.all().len(), 50);
+        // twice before the first answer is there: two steps
+        k(&mut app, "mm");
+        app.tick(1);
+        assert!(page_text(&mut app, 80, 24).contains("the last 1000"));
+        k(&mut app, "m");
+        app.tick(1);
+        assert!(page_text(&mut app, 80, 24).contains("all of them"));
+    }
+
+    #[test]
+    fn the_first_steps_come_up_once() {
+        let first = |app: &App| matches!(app.overlay, crate::app::Overlay::FirstSteps);
+        let mut app = fake_app();
+        app.greet = true;
+        app.tick(1);
+        assert!(first(&app));
+        let page = page_text(&mut app, 80, 24);
+        assert!(
+            page.contains("What do you want to do?") && page.contains("press ? and then f"),
+            "{page}"
+        );
+        k(&mut app, "2");
+        assert!(app.model.page == crate::model::Page::Convert && !first(&app));
+        app.tick(1);
+        assert!(app.model.runs.list.as_ref().unwrap().welcomed);
+        app.greet = true; // the next start
+        app.tick(1);
+        assert!(!first(&app));
+        k(&mut app, "?f");
+        assert!(first(&app));
+
+        // a list that cannot be saved would bring them up at every start
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = FakeEngine::new();
+        engine.history = dsdbox_core::RunHistory::open(dir.path().into());
+        let mut app = crate::build_app(Box::new(engine), &[], false);
+        app.greet = true;
+        app.tick(1);
+        assert!(!first(&app));
+        k(&mut app, "5");
+        assert!(page_text(&mut app, 80, 24).contains("cannot be read"));
+    }
+
+    #[test]
+    fn ascii_results_page_has_no_non_ascii() {
+        let mut app = results_app(0, true);
+        for keys in ["", "\n", "n", "\x1bd", "\x1b?", "f"] {
+            k(&mut app, keys);
+            let page = page_text(&mut app, 80, 24);
+            assert!(page.is_ascii(), "{page}");
+        }
+    }
+
+    #[test]
+    fn copy_page_snapshots() {
+        let mut app = listed_app(3, false);
+        let mut shots = vec![("listed", page_text(&mut app, 80, 24))];
+        k(&mut app, "\n");
+        app.tick(1);
+        shots.push(("asking", page_text(&mut app, 80, 24)));
+        k(&mut app, "\n");
+        settle(&mut app, true, 2000);
+        shots.push(("copying", page_text(&mut app, 80, 24)));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+        let mut wrong = String::new();
+        for (name, is) in shots {
+            let want = std::fs::read_to_string(dir.join(format!("copy-{name}.txt"))).unwrap_or_default();
+            if is != want.replace("\r\n", "\n") {
+                let _ = writeln!(wrong, "copy-{name}.txt differs; the page is now:\n{is}");
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong}");
+    }
+
+    #[test]
+    fn ascii_copy_page_has_no_non_ascii() {
+        let mut app = listed_app(3, true);
+        for keys in ["", "\n", "\n"] {
+            k(&mut app, keys);
+            app.tick(1);
+            let page = page_text(&mut app, 80, 24);
+            assert!(page.is_ascii(), "{page}");
+        }
     }
 
     #[test]
@@ -358,8 +660,13 @@ mod tests {
     }
 
     fn real_app(files: &[String], out: &std::path::Path) -> App {
-        let mut app = crate::build_app(Box::new(crate::core_engine::CoreEngine::without_lookup()), files, false);
-        app.model.out_dir = out.display().to_string();
+        let mut app = crate::build_app(
+            Box::new(crate::core_engine::CoreEngine::new(dsdbox_core::RunHistory::in_memory())),
+            files,
+            false,
+        );
+        app.model.set_out_dir(out.display().to_string());
+        app.model.send(Intent::SetLookup(false)); // a copy must not depend on MusicBrainz being up
         app
     }
 
@@ -400,8 +707,8 @@ mod tests {
         let f = &app.model.convert.files[0];
         assert_eq!(f.state, State::Done, "{:?}", f.err);
         assert!(saw_progress, "never saw the file running");
-        assert_eq!(app.model.results.len(), 1);
-        let wav = std::path::PathBuf::from(&app.model.results[0].out);
+        assert_eq!(app.model.finished, 1);
+        let wav = std::path::PathBuf::from(app.model.convert.files[0].out.as_ref().unwrap());
         assert!(wav.is_file(), "{}", wav.display());
         let n = std::fs::metadata(&wav).unwrap().len();
         assert!(n > 100_000, "wav only {} bytes", n);
@@ -431,7 +738,7 @@ mod tests {
             "{:?}",
             app.model.convert.files[0].err
         );
-        let p = std::path::PathBuf::from(&app.model.results[0].out);
+        let p = std::path::PathBuf::from(app.model.convert.files[0].out.as_ref().unwrap());
         assert_eq!(p.extension().and_then(|e| e.to_str()), Some("flac"));
         let mut magic = [0u8; 4];
         std::io::Read::read_exact(&mut std::fs::File::open(&p).unwrap(), &mut magic).unwrap();
@@ -461,7 +768,7 @@ mod tests {
             "{:?}",
             app.model.convert.files[0].err
         );
-        let p = std::path::PathBuf::from(&app.model.results[0].out);
+        let p = std::path::PathBuf::from(app.model.convert.files[0].out.as_ref().unwrap());
         assert_eq!(p.extension().and_then(|e| e.to_str()), Some("m4a"));
         let mut hdr = [0u8; 12];
         std::io::Read::read_exact(&mut std::fs::File::open(&p).unwrap(), &mut hdr).unwrap();
@@ -489,7 +796,7 @@ mod tests {
             "{:?}",
             app.model.convert.files[0].err
         );
-        let p = std::path::PathBuf::from(&app.model.results[0].out);
+        let p = std::path::PathBuf::from(app.model.convert.files[0].out.as_ref().unwrap());
         let mut magic = [0u8; 4];
         std::io::Read::read_exact(&mut std::fs::File::open(&p).unwrap(), &mut magic).unwrap();
         assert_eq!(&magic, b"fLaC");
@@ -523,6 +830,95 @@ mod tests {
         );
         assert!(seen.len() >= 3, "only {} intermediate values", seen.len());
         let _ = std::fs::remove_dir_all(&out);
+    }
+
+    fn page_text(app: &mut App, w: u16, h: u16) -> String {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        t.draw(|f| ui::draw(f, app)).unwrap();
+        text(&t)
+    }
+
+    #[test]
+    fn real_pcm_preset_with_settings_estimate_and_counts() {
+        let out = tmpdir("up-pcm");
+        let src = format!("{}/test-stereo-dsd64-1khz.dsf", TESTDATA);
+        let mut app = real_app(&[src], &out);
+        k(&mut app, "3ppppp"); // DSD128 to PCM 176.4 kHz
+        k(&mut app, "fg"); // WAV, +3 dB
+        wait_idle(&mut app);
+        let e = app.model.file_estimate(0).expect("an estimate").clone();
+        assert!(e.known);
+        let page = page_text(&mut app, 100, 30);
+        for w in [
+            "PCM 176.4 kHz",
+            "WAV (no tags)",
+            "+3 dB: louder",
+            "Estimated output: ",
+            " free.",
+            "24-bit",
+        ] {
+            assert!(page.contains(w), "no {w:?} in\n{page}");
+        }
+        assert!(!page.contains("Noise shaping"), "{page}");
+        k(&mut app, "s");
+        wait_idle(&mut app);
+        let f = &app.model.upsample.files[0];
+        assert_eq!(f.state, State::Done, "{:?}", f.err);
+        let wrote = f.out.clone().unwrap();
+        let n = std::fs::metadata(&wrote).unwrap().len();
+        assert!(wrote.ends_with("-176400.wav"), "{wrote}");
+        assert!(n.abs_diff(e.bytes) <= 70_000, "estimated {}, wrote {n}", e.bytes);
+        assert!(page_text(&mut app, 100, 30).contains(" clipped"));
+        // the file is there now: the same job again would be skipped, and the page says so
+        app.model.upsample.files[0].state = State::Queued;
+        wait_idle(&mut app);
+        assert!(page_text(&mut app, 100, 30).contains("already there, will be skipped"));
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn upsample_warnings_and_the_disk_check() {
+        let mut app = crate::build_app(
+            Box::new(FakeEngine::new()),
+            &["a.dsf".into(), "b.MP3".into(), "c.xyz".into()],
+            false,
+        );
+        k(&mut app, "3");
+        assert_eq!(app.model.upsample.files.len(), 2, "MP3 is taken, an unknown type is not");
+        assert!(app.model.busy(), "an estimate is due");
+        app.tick(1);
+        assert!(!app.model.busy());
+        for (w, h) in [(100, 30), (80, 24)] {
+            let page = page_text(&mut app, w, h);
+            for s in [
+                "Order 6: recommended",
+                "Estimated output: 677.4 MB, about 3 min; 500.0 GB free.",
+                "a.dsf: ",
+            ] {
+                assert!(page.contains(s), "no {s:?} in\n{page}");
+            }
+        }
+        // a changed setting asks again; the old figures are not shown meanwhile
+        k(&mut app, "n");
+        assert!(app.model.estimate().is_none());
+        assert!(page_text(&mut app, 100, 30).contains("Estimating"));
+        app.tick(1);
+        app.model.set_estimate(|e| e.large = true);
+        assert!(page_text(&mut app, 100, 30).contains("This is more than 20 GB."));
+        app.model.set_estimate(|e| e.files[1].temp_bytes = 5_000_000_000);
+        assert!(page_text(&mut app, 100, 30).contains("1 file is too long and will fail"));
+        app.model.set_estimate(|e| {
+            e.files[1].temp_bytes = 0;
+            e.fits = false;
+        });
+        assert!(page_text(&mut app, 100, 30).contains("This does not fit on the disk."));
+        k(&mut app, "s");
+        assert!(!app.model.upsample.running, "started although it does not fit");
+        assert!(app.model.notice.as_deref().unwrap_or("").starts_with("Not enough disk space"));
+        // the refusal asks for new figures; with room the queue starts
+        app.tick(1);
+        k(&mut app, "s");
+        assert!(app.model.upsample.running);
     }
 
     #[test]
@@ -562,14 +958,41 @@ mod tests {
         k(&mut app, &iso);
         k(&mut app, "\n");
         wait_idle(&mut app);
-        let info = app.model.disc.info.clone().expect("disc info");
-        assert!(!info.tracks.is_empty(), "{:?}", info);
+        let info = app.model.disc.view.disc.clone().expect("disc info");
+        assert!(!info.shown[0].tracks.is_empty(), "{:?}", info);
         k(&mut app, "\n");
         wait_idle(&mut app);
-        assert!(app.model.disc.copied.is_some(), "err {:?}", app.model.disc.err);
-        assert_eq!(app.model.results.len(), 1);
+        let done = |app: &App| app.model.disc.view.result.clone().expect("a result");
+        assert_eq!(done(&app).state, State::Done, "{:?}", done(&app));
+        assert_eq!(app.model.finished, 1);
         let n = std::fs::read_dir(&out).unwrap().count();
         assert!(n > 0);
+        // the files are there now: the same copy asks first, and the marked answer leaves them alone
+        k(&mut app, "\n");
+        wait_idle(&mut app);
+        assert!(app.prompt().is_some());
+        k(&mut app, "\n");
+        wait_idle(&mut app);
+        assert!(done(&app).text.starts_with("0 written, "), "{:?}", done(&app));
+        assert_eq!(app.model.finished, 2);
+
+        // both copies are kept; one of them runs again from the Results page, not on the Copy page
+        let listed = |app: &mut App| {
+            while app.model.runs.waiting > 0 {
+                wait_idle(app);
+            }
+        };
+        k(&mut app, "5");
+        listed(&mut app);
+        assert_eq!(app.model.runs.all().len(), 2);
+        k(&mut app, "r");
+        wait_idle(&mut app);
+        assert!(app.prompt().is_some(), "its files are there");
+        k(&mut app, "\n");
+        assert_eq!(app.model.runs.again.len(), 1);
+        wait_idle(&mut app);
+        listed(&mut app);
+        assert_eq!((app.model.finished, app.model.runs.all().len()), (3, 3));
         let _ = std::fs::remove_dir_all(&out);
     }
 

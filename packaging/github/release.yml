@@ -54,6 +54,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        if: github.ref_type != 'tag'  # release binaries are built without a restored cache
       - name: Build dependencies
         run: |
           sudo apt-get update -q
@@ -116,11 +117,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        if: github.ref_type != 'tag'  # release binaries are built without a restored cache
       - name: cmake (libflac-sys builds libFLAC and libogg with it)
         shell: bash
         run: cmake --version
       - name: Install the Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        run: cargo install tauri-cli --version "=2.13.1" --locked  # exact version; also in packaging/README.md
       - name: Generate icons
         working-directory: apps/tauri/src-tauri
         run: cargo tauri icon icons/icon.png

@@ -147,19 +147,32 @@ fn issue_110_input() -> Vec<u8> {
         .collect()
 }
 
-/// Issue 110: the fuzz job found a 21-frame 176.4 kHz mono stream whose payload holds frame-header look-alikes. The file is
-/// valid (libFLAC tests and decodes it to the input, ffmpeg agrees) but Symphonia 0.6.1 reports no packets. The round trip
-/// is judged by libFLAC when Symphonia disagrees; this input must pass.
+/// Samples (44.1 kHz, 16 bit, mono) whose frame holds two whole frame headers with a right CRC8, in noise so that the
+/// frame is stored verbatim. The file is valid, but Symphonia 0.6.1 reports no packets for it, also outside dsdbox
+/// (issue 50): it splits the frame at each false header and gives up its first piece too early.
+fn two_false_headers() -> Vec<i32> {
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut noise = || (0..30).map(|_| (rng.next() & 0xFFFF) as u16 as i16).collect::<Vec<i16>>();
+    // 0xFFF8 sync, 4096 frames, 44.1 kHz, mono, 16 bit, frame 0, then the CRC8.
+    let header = [0xFFF8_u16 as i16, 0xC908_u16 as i16, 0x0095];
+    let parts = [noise(), header.to_vec(), noise(), header.to_vec(), noise()];
+    parts.concat().into_iter().map(i32::from).collect()
+}
+
+/// Issue 110: the fuzz job, then without `--no-cfg-fuzzing`, failed on this 21-frame 176.4 kHz mono stream whose payload
+/// holds frame-header look-alikes. The file is valid and must pass.
 #[test]
 fn false_frame_headers_in_the_payload_round_trip() {
     let _serial = serial();
+    // Without `flac` only Symphonia judges, which cannot read every such stream (CI requires the tool).
+    if !have("flac") {
+        return;
+    }
     let dir = tmp();
     flac_roundtrip_common::from_bytes(&issue_110_input(), dir.path());
     // and the file itself is valid for the reference tool
-    if have("flac") {
-        let p = dir.path().join("f.flac");
-        assert!(Command::new("flac").args(["-t", "-s"]).arg(&p).status().unwrap().success());
-    }
+    let p = dir.path().join("f.flac");
+    assert!(Command::new("flac").args(["-t", "-s"]).arg(&p).status().unwrap().success());
 }
 
 /// Issue 130: libFLAC may overrule Symphonia on the samples, never on the stream parameters. The rate and channel
@@ -182,13 +195,15 @@ fn wrong_stream_parameters_are_not_overruled() {
         assert!(check(&p, 48_000, 16, 1, &s).is_err(), "{name}: wrong channel count accepted");
     }
 
-    // The issue 110 stream (176.4 kHz, 16-bit, mono), where Symphonia reports no packets and libFLAC decides.
-    flac_roundtrip_common::from_bytes(&issue_110_input(), dir.path());
+    // A valid stream that Symphonia does not read, so libFLAC decides. If the first assertion fails after an update of
+    // Symphonia, the fault is fixed there and this part can go.
     let p = dir.path().join("f.flac");
-    let s = decode_reference(&p, 16).unwrap().unwrap();
-    check(&p, 176_400, 16, 1, &s).unwrap();
+    let s = two_false_headers();
+    encode_pcm(&p, Container::Flac, 44_100, 16, 1, &s, &Tags::default()).unwrap();
+    assert!(!matches!(decode(&p), Ok((_, _, _, got)) if got == s), "Symphonia reads the stream");
+    check(&p, 44_100, 16, 1, &s).unwrap();
     assert!(check(&p, 88_200, 16, 1, &s).is_err(), "wrong rate accepted");
-    assert!(check(&p, 176_400, 16, 3, &s).is_err(), "wrong channel count accepted");
+    assert!(check(&p, 44_100, 16, 3, &s).is_err(), "wrong channel count accepted");
 }
 
 #[test]

@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsdbox-info-json-1",
+  "title": "dsdbox info --json, schema 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "path", "disc"],
+  "properties": {
+    "schema": { "const": 1 },
+    "path": { "type": "string" },
+    "disc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version", "sectors", "album_set_size", "album_sequence_number", "album_catalog_number", "album_genres",
+        "disc_catalog_number", "disc_genres", "barcode", "hybrid", "date", "locales", "text", "manufacturer_info",
+        "areas", "warnings"
+      ],
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "sectors": { "type": "integer", "minimum": 0 },
+        "album_set_size": { "type": "integer", "minimum": 0 },
+        "album_sequence_number": { "type": "integer", "minimum": 0 },
+        "album_catalog_number": { "type": "string" },
+        "album_genres": { "type": "array", "items": { "$ref": "#/$defs/genre" } },
+        "disc_catalog_number": { "type": "string" },
+        "disc_genres": { "type": "array", "items": { "$ref": "#/$defs/genre" } },
+        "barcode": { "type": ["string", "null"] },
+        "hybrid": { "type": "boolean" },
+        "date": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["year", "month", "day"],
+          "properties": {
+            "year": { "type": "integer", "minimum": 0 },
+            "month": { "type": "integer", "minimum": 0 },
+            "day": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "locales": { "type": "array", "items": { "$ref": "#/$defs/locale" } },
+        "text": { "$ref": "#/$defs/text" },
+        "manufacturer_info": { "type": ["string", "null"] },
+        "areas": { "type": "array", "items": { "$ref": "#/$defs/area" } },
+        "warnings": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  },
+  "$defs": {
+    "version": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["major", "minor"],
+      "properties": {
+        "major": { "type": "integer", "minimum": 0 },
+        "minor": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "timecode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minutes", "seconds", "frames", "total_frames"],
+      "properties": {
+        "minutes": { "type": "integer", "minimum": 0 },
+        "seconds": { "type": "integer", "minimum": 0 },
+        "frames": { "type": "integer", "minimum": 0 },
+        "total_frames": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "genre": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["category", "index", "name"],
+      "properties": {
+        "category": { "type": "integer", "minimum": 0 },
+        "index": { "type": "integer", "minimum": 0 },
+        "name": { "type": ["string", "null"] }
+      }
+    },
+    "locale": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["language", "charset"],
+      "properties": {
+        "language": { "type": "string" },
+        "charset": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "text": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "area": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slot", "kind", "version", "toc_lsn", "toc_sectors", "max_byte_rate", "sample_frequency_code", "frame_format",
+        "coding", "channel_count", "layout", "area_config", "max_available_channels", "area_mute_flags",
+        "track_attribute", "playtime", "track_offset", "audio_start_lsn", "audio_end_lsn", "locales", "text", "tracks"
+      ],
+      "properties": {
+        "slot": { "enum": ["stereo", "multichannel"] },
+        "kind": { "enum": ["TWOCHTOC", "MULCHTOC"] },
+        "version": { "$ref": "#/$defs/version" },
+        "toc_lsn": { "type": "integer", "minimum": 0 },
+        "toc_sectors": { "type": "integer", "minimum": 0 },
+        "max_byte_rate": { "type": "integer", "minimum": 0 },
+        "sample_frequency_code": { "type": "integer", "minimum": 0 },
+        "frame_format": { "type": "integer", "minimum": 0 },
+        "coding": { "enum": ["DST", "DSD"] },
+        "channel_count": { "type": "integer", "minimum": 0 },
+        "layout": { "type": "string" },
+        "area_config": { "type": "integer", "minimum": 0 },
+        "max_available_channels": { "type": "integer", "minimum": 0 },
+        "area_mute_flags": { "type": "integer", "minimum": 0 },
+        "track_attribute": { "type": "integer", "minimum": 0 },
+        "playtime": { "$ref": "#/$defs/timecode" },
+        "track_offset": { "type": "integer", "minimum": 0 },
+        "audio_start_lsn": { "type": "integer", "minimum": 0 },
+        "audio_end_lsn": { "type": "integer", "minimum": 0 },
+        "locales": { "type": "array", "items": { "$ref": "#/$defs/locale" } },
+        "text": { "$ref": "#/$defs/text" },
+        "tracks": { "type": "array", "items": { "$ref": "#/$defs/track" } }
+      }
+    },
+    "track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "number", "start_lsn", "length_sectors", "start", "duration", "duration_seconds", "start_flags",
+        "duration_flags", "isrc", "genre", "text"
+      ],
+      "properties": {
+        "number": { "type": "integer", "minimum": 1 },
+        "start_lsn": { "type": "integer", "minimum": 0 },
+        "length_sectors": { "type": "integer", "minimum": 0 },
+        "start": { "$ref": "#/$defs/timecode" },
+        "duration": { "$ref": "#/$defs/timecode" },
+        "duration_seconds": { "type": "number", "minimum": 0 },
+        "start_flags": { "type": "integer", "minimum": 0 },
+        "duration_flags": { "type": "integer", "minimum": 0 },
+        "isrc": { "type": ["string", "null"] },
+        "genre": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/genre" }] },
+        "text": { "$ref": "#/$defs/text" }
+      }
+    }
+  }
+}

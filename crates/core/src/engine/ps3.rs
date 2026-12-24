@@ -4,7 +4,7 @@
 use super::disc;
 use super::{Ctx, EngineError, EngineOutput};
 use crate::model::{DiscInfo, Ps3Spec, ToolStatus};
-use dsdbox_sacd::Ps3Source;
+use dsdbox_sacd::{sandbox, Ps3Source};
 use std::time::Duration;
 
 pub trait Ps3Backend: Send + Sync {
@@ -29,7 +29,7 @@ impl Ps3Backend for SacdPs3 {
         }
     }
     fn probe(&self, host: &str, port: u16) -> Result<DiscInfo, EngineError> {
-        disc::probe(&Ps3Source::new(host, port))
+        disc::probe(&Ps3Source::new(host, port), &super::lookup::key_ps3(host, port))
     }
     fn copy(&self, spec: &Ps3Spec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
         disc::copy(
@@ -76,7 +76,16 @@ pub fn check_address(host: &str, port: u16) -> Result<(), String> {
 pub fn check_reachable(host: &str, port: u16) -> Result<(), String> {
     use std::net::ToSocketAddrs;
     check_address(host, port)?;
-    let addrs = (host, port).to_socket_addrs().map_err(|e| format!("cannot resolve {host}: {e}"))?;
+    let reason = |why: String| {
+        if sandbox::network_blocked() {
+            format!("cannot connect to {host}:{port}: {}", sandbox::NO_NETWORK)
+        } else {
+            why
+        }
+    };
+    let addrs = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| reason(format!("cannot resolve {host}: {e}")))?;
     let mut last = String::from("no address");
     for a in addrs {
         match std::net::TcpStream::connect_timeout(&a, Duration::from_secs(3)) {
@@ -84,7 +93,7 @@ pub fn check_reachable(host: &str, port: u16) -> Result<(), String> {
             Err(e) => last = e.to_string(),
         }
     }
-    Err(format!("cannot connect to {host}:{port}: {last}"))
+    Err(reason(format!("cannot connect to {host}:{port}: {last}")))
 }
 
 /// The files a copy of the disc in the PS3 would write.

@@ -24,6 +24,7 @@ tauri-plugin-notification = "2"
 tauri-plugin-window-state = "2"
 serde.workspace = true
 serde_json.workspace = true
+dsdbox-app = { path = "../../../crates/app", default-features = false }
 dsdbox-core = { path = "../../../crates/core", default-features = false }
 
 # A second launch (the file manager's "Open With") hands its file to the open window. Not on macOS: there the system

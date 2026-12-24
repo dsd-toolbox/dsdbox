@@ -291,6 +291,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
+name = "audioproof"
+version = "0.2.0"
+dependencies = [
+ "dsd-signal",
+ "dsd2pcm 0.2.1",
+ "md-5",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1176,17 +1188,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "dsd-measure"
-version = "0.1.0"
-dependencies = [
- "dsd-signal",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
 name = "dsd-signal"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "num-complex",
  "realfft",
@@ -1226,6 +1229,7 @@ dependencies = [
  "clap_complete",
  "clap_mangen",
  "dirs",
+ "dsdbox-app",
  "dsdbox-core",
  "dsdbox-sacd",
  "libc",
@@ -1237,13 +1241,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsdbox-app"
+version = "0.1.0"
+dependencies = [
+ "dsdbox-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "dsdbox-core"
 version = "0.1.0"
 dependencies = [
  "alac-encoder",
+ "audioproof",
  "claxon",
  "dirs",
- "dsd-measure",
  "dsd-upsample",
  "dsd2pcm 0.2.1",
  "dsdbox-sacd",
@@ -1261,6 +1275,7 @@ dependencies = [
 name = "dsdbox-gui"
 version = "0.1.0"
 dependencies = [
+ "dsdbox-app",
  "dsdbox-core",
  "futures-lite",
  "serde",
@@ -2628,6 +2643,16 @@ dependencies = [
  "log",
  "tendril",
  "web_atoms",
+]
+
+[[package]]
+name = "md-5"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
+dependencies = [
+ "cfg-if",
+ "digest 0.10.7",
 ]
 
 [[package]]

@@ -11,22 +11,28 @@ const finish = (p, id, outcome, result) => p.evaluate(a => window.fake.finish(..
 const emit = (p, name, data) => p.evaluate(([n, d]) => window.fake.emit(n, d), [name, data]);
 
 const M = '/home/user/Music/';
-const tracks = n => Array.from({ length: n }, (_, i) => ({ number: i + 1, title: `Movement ${i + 1}: Allegro ma non troppo`, seconds: 200 + i }));
-const DISC = { title: 'Test Album', artist: 'Example Quartet', areas: [{ area: 'stereo', channels: 2, tracks: tracks(12) }, { area: 'multichannel', channels: 6, tracks: tracks(12) }] };
-const COVER = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const COUNTS = { written: 1, skipped: 0, replaced: 0, failed: 0 };
 
-async function iso(p, disc = DISC) {
-  await set(p, { probe_iso: disc });
-  await choose(p, M + 'album.iso');
-  await p.locator('#isopick').click();
-  await p.locator('.tracks').first().waitFor();
+// The Copy a disc page: the app model's views from the script that both shells are held to, by the intent (or the reply)
+// they follow. The first has a disc with more tracks than fit, so that the list has to scroll.
+const parity = require('../../../crates/app/tests/parity/copy.json');
+const V = {};
+{
+  let view = parity.start;
+  for (const { intent, changes } of parity.steps) {
+    view = { ...view, ...changes };
+    (V[intent.type === 'reply' ? intent.data.type : intent.type] ||= []).push(view);
+  }
 }
-async function copying(p) {
-  await iso(p);
-  await p.locator('#copy').click();
-  await p.locator('#stop').waitFor();
-}
+const long = disc => ({ ...disc, shown: disc.shown.map(a => ({ ...a, tracks: Array.from({ length: 24 }, (_, i) => ({ number: i + 1, title: `Movement ${i + 1}: Allegro ma non troppo`, length: '3:20' })) })) });
+const COVER = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const show = (p, view) => p.evaluate(v => window.fake.show(v), view);
+const disc = (view, sel, change = {}) => async p => {
+  const d = view.disc && long(view.disc);
+  if (d && d.cover) d.cover = COVER;  // the script's own is not a picture
+  await show(p, { ...view, disc: d, ...change });
+  await p.locator(sel).first().waitFor();
+};
 const queue = (page, files) => async p => {
   await nav(page)(p);
   await choose(p, files);
@@ -41,7 +47,7 @@ async function measured(p, data) {
   await choose(p, [M + 'one.dsf']);
   await p.locator('#mfile').click();
   await p.locator('#mrun').click();
-  await p.locator('progress').waitFor();
+  await p.locator('main progress').waitFor();
   if (data) await finish(p, 1, 'done', { output: M + 'dsdbox/one.json', outputs: [M + 'dsdbox/one.json'], data });
 }
 const LEVELS = { level_overall: { peak_dbfs: -1.5, rms_dbfs: -18.25, peak_db_sacd: 4.5, rms_db_sacd: -12.25 }, levels: [{ crest_db: 16.7 }, { crest_db: 16.2 }], dr: { dr: 12 }, sha256: 'a1'.repeat(32) };
@@ -53,22 +59,44 @@ async function results(p) {
   await finish(p, 1, 'done', { output: M + 'dsdbox/one.wav', outputs: [M + 'dsdbox/one.wav'], data: COUNTS });
   await finish(p, 2, 'failed', { error: 'The disk is full.' });
 }
+const manyRuns = p => p.evaluate(() => {
+  const spec = { kind: 'analyse', input: '/in/a.dsf', out_dir: '/out', spectrum: true };
+  window.fake.kept = Array.from({ length: 60 }, (_, i) => ({
+    id: 60 - i, name: i % 7 ? '' : `Named run ${i} with a long name that goes over the line`, ended: 1766570000 - i * 5000, spec,
+    result: { id: i, kind: 'analyse', name: `track ${i}.dsf`, input: `/in/track ${i}.dsf`, preset: 'Quick check', outcome: ['done', 'failed', 'cancelled'][i % 3], error: 'The disk is full.', detail: '', output: '', outputs: ['/out/a.json'], out_dir: '/out', duration_ms: 65000 },
+  }));
+});
+const added = (id, state) => ({ id, name: `converter-${id}`, kind: 'in_out', state, size: 1500000, sha256: '0123456789abcdef'.repeat(4) });
+const LIBRARY = { ready: false, status: 'sacdfs is not installed.', install_title: 'Install sacdfs', install_note: 'Then press Check again.', install: [{ text: 'Fedora', command: 'sudo dnf copr enable example/sacdfs && sudo dnf install sacdfs' }, { text: 'Guide', command: 'https://example.org/guide' }] };
+async function library(p, change) {
+  await nav('Library')(p);
+  await p.evaluate(c => window.fake.emit('library-view', { ...window.fake.answers.library_view, ...c }), change);
+  await p.getByText(change.status).waitFor();
+}
 
 module.exports = {
-  helpers: { nav, set, refuse, choose, job, finish, emit, sleep, convertTwo, start, iso },
+  parity,
+  helpers: { nav, set, refuse, choose, job, finish, emit, sleep, convertTwo, start },
   states: {
     'disc: no file': async () => {},
-    'disc: file refused': async p => { await refuse(p, 'probe_iso', 'This is not an SACD image.'); await choose(p, M + 'x.iso'); await p.locator('#isopick').click(); await p.getByText('not an SACD image').waitFor(); },
-    'disc: listed, lookup running': p => iso(p),
-    'disc: matched with cover': async p => { await iso(p); await emit(p, 'lookup', { key: `iso:${M}album.iso`, status: 'matched', title: 'Test Album', artist: 'Example Quartet', year: 2003, cover: COVER }); await p.locator('.cover').waitFor(); },
-    'disc: lookup failed, both areas': async p => { await iso(p); await emit(p, 'lookup', { key: `iso:${M}album.iso`, status: 'failed' }); await p.locator('#area').selectOption('both'); await p.locator('caption').first().waitFor(); },
-    'disc: copy starting': copying,
-    'disc: copy running': async p => { await copying(p); await job(p, 1, { state: 'running', pct: 42, message: 'Track 5 of 12' }); await p.getByText('42%').waitFor(); },
-    'disc: copy done': async p => { await copying(p); await finish(p, 1, 'done', { data: { ...COUNTS, written: 12 } }); await p.locator('#opencopy').waitFor(); },
-    'disc: copy failed': async p => { await copying(p); await finish(p, 1, 'failed', { error: 'The image ends too early.' }); await p.locator('.state.failed').waitFor(); },
-    'PS3: not connected': async p => { await p.locator('[data-t=ps3]').click(); },
-    'PS3: no address': async p => { await p.locator('[data-t=ps3]').click(); await p.locator('#conn').click(); await p.getByText('Enter the PS3 address').waitFor(); },
-    'PS3: listed': async p => { await set(p, { probe_ps3: DISC }); await p.locator('[data-t=ps3]').click(); await p.locator('#host').fill('192.0.2.7'); await p.locator('#conn').click(); await p.locator('.tracks').first().waitFor(); },
+    'disc: reading': disc(V.load_iso[0], '#hint'),
+    'disc: file refused': disc({ ...V.load_iso[0], loading: false, failed: true, hint: 'Could not read the disc: not an SACD image' }, '#hint.bad'),
+    'disc: listed, lookup running': disc(V.probed[0], '#tracks'),
+    'disc: matched with cover': disc(V.lookup[0], '.cover'),
+    'disc: both areas': disc(V.set_area[0], 'caption'),
+    'disc: copy starting': disc(V.copy[0], '#stop'),
+    'disc: files exist': disc(V.checked[0], '#ask[open]'),
+    'disc: copy running': async p => {
+      await disc(V.answer_existing[0], '#stop')(p);
+      await emit(p, 'copy-progress', V.job[0].progress);
+      await p.getByText('42%').waitFor();
+    },
+    'disc: copy done': disc(V.finished[0], '#opencopy', { result: { state: 'done', label: 'Done', text: '12 written, 0 skipped (already there), 0 replaced, 0 failed', folder: M + 'dsdbox/Real Title' } }),
+    'disc: copy failed': disc(V.finished[0], '.state.failed', { result: { state: 'failed', label: 'Failed', text: 'The image ends too early.', folder: '' } }),
+    'PS3: not connected': disc(V.choose_source[0], '#conn'),
+    'PS3: bad port': disc(V.connect[0], '#hint.bad'),
+    'PS3: connecting': disc(V.connect[1], '#conn[disabled]'),
+    'PS3: listed': disc({ ...V.connect[1], loading: false, hint: '', can_copy: true, disc: V.probed[0].disc }, '#tracks'),
     'convert: empty': nav('Convert'),
     'convert: queued': convertTwo,
     'convert: disk too small': async p => { await set(p, { check_start: { enough: false, text: 'Needs about 9 GB; only 2 GB free.' } }); await convertTwo(p); await p.locator('#space.warn').waitFor(); },
@@ -86,10 +114,29 @@ module.exports = {
     'measure: PCM result': async p => { await measured(p, PCM); await p.getByText('88.2 kHz').waitFor(); },
     'measure: failed': async p => { await measured(p); await finish(p, 1, 'failed', { error: 'The file cannot be read.' }); await p.locator('main').getByText('cannot be read').waitFor(); },
     'measure: cancelled': async p => { await measured(p); await finish(p, 1, 'cancelled'); await p.getByText('Cancelled.').waitFor(); },
-    'results: empty': nav('Results'),
+    'measure: converters added': async p => {
+      await set(p, { added_converters: { note: '', kinds: [{ kind: 'in_out', text: 'program INPUT OUTPUT' }], converters: [added(1, 'new'), added(2, 'changed'), added(3, 'missing'), added(4, 'ready')] } });
+      await nav('Measure')(p);
+      await p.locator('#aremove4').waitFor();
+      await p.locator('#mhelp summary').click();
+    },
+    'measure: converters not found out': async p => { await refuse(p, 'find_converters', 'refused'); await refuse(p, 'added_converters', 'refused'); await nav('Measure')(p); await p.locator('[role=alert]', { hasText: 'refused' }).waitFor(); },
+    'library: not installed': p => library(p, LIBRARY),
+    'library: ready': p => library(p, { ready: true, status: 'sacdfs 0.12.3 is installed.', path: '/usr/bin/sacdfs' }),
+    'results: empty': async p => { await nav('Results')(p); await p.locator('.empty').waitFor(); },
+    'results: many, above the limit': async p => {
+      await manyRuns(p);
+      await p.evaluate(() => { const runs = window.fake.answers.runs; window.fake.answers.runs = () => ({ ...runs(), over: 3, over_text: '53 runs without a name are kept, 3 more than you chose.', problem: 'The list cannot be saved.' }); });
+      await nav('Results')(p);
+      await p.locator('#trim').waitFor();
+    },
+    'results: cannot be loaded': async p => { await refuse(p, 'runs', 'refused'); await nav('Results')(p); await p.locator('main .bad').waitFor(); },
     'results: rows': async p => { await results(p); await nav('Results')(p); await p.locator('main tbody tr').nth(1).waitFor(); },
     'badge: a new result on another page': async p => { await results(p); await nav('Measure')(p); await p.locator('#badge:not([hidden])').waitFor(); },
     'dialog: about': async p => { await p.locator('#aboutbtn').click(); await p.locator('#about[open]').waitFor(); },
+    'dialog: first steps': async p => { await p.locator('#firstbtn').click(); await p.locator('#first[open]').waitFor(); },
+    'dialog: a run': async p => { await results(p); await nav('Results')(p); await p.locator('[data-run]').first().click(); await p.locator('#run[open]').waitFor(); },
+    'dialog: remove a run': async p => { await results(p); await nav('Results')(p); await p.locator('[data-run]').first().click(); await p.locator('#run-delete').click(); await p.locator('#sure[open]').waitFor(); },
     'dialog: quit': async p => { await convertTwo(p); await start(p); await p.locator('#quitbtn').click(); await p.locator('#quit[open]').waitFor(); },
     'dialog: files exist': async p => { await set(p, { check_existing: { total: 2, existing: 1, folder: M + 'dsdbox' } }); await convertTwo(p); await p.locator('#start').click(); await p.locator('#exists[open]').waitFor(); },
     'banner: folder cannot be opened': async p => { await refuse(p, 'open_folder', 'refused'); await results(p); await p.locator('#openq').click(); await p.locator('#open-err:not([hidden])').waitFor(); },

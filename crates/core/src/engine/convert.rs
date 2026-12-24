@@ -6,10 +6,10 @@
 use super::flac::Container;
 use super::tags::Tags;
 use super::{ensure_dir, stem, Ctx, EngineError, EngineOutput};
-use crate::model::{ConvertSpec, LowPass, PcmFormat};
+use crate::model::{ConvertSpec, Existing, LowPass, PcmFormat};
 use dsd2pcm::io::PcmRead;
 use dsd2pcm::wav::{WavFormat, WavReader, WavWriter};
-use dsd2pcm::{convert_file_with, Cutoff, PcmOptions, PcmRate};
+use dsd2pcm::{convert_file_to, Cutoff, OutputOptions, PcmOptions, PcmRate};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Write};
 use std::ops::ControlFlow;
@@ -48,13 +48,16 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
         return Err(EngineError::failed(format!("unsupported gain {} dB (use 0, 3 or 6)", spec.gain_db)));
     }
     ensure_dir(&spec.out_dir)?;
-    let (out, replaces) = match super::resolve(output_path(spec), spec.existing) {
+    let (out, replaces) = match super::resolve(ctx.output.clone().unwrap_or_else(|| output_path(spec)), spec.existing) {
         super::Target::Write(p, r) => (p, r),
         super::Target::Skip => {
             ctx.progress(100.0, "Skipped: the file is already there");
             return Ok(super::one_file_output(None, false, &spec.out_dir, String::new()));
         }
     };
+    super::refuse_own_input(&spec.input, &out)?;
+    // a file that took the name since `resolve` looked is replaced only if the user chose that
+    let replace = spec.existing == Existing::Replace;
     if let Some(need) = super::space::convert_need(spec) {
         super::space::check_item(&need, super::space::free_bytes(&spec.out_dir), &spec.out_dir)?;
     }
@@ -83,7 +86,9 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
             ControlFlow::Break(())
         }
     };
-    let r = match convert_file_with(&spec.input, &wav24, &opts, &mut hook) {
+    let mut out_opts = OutputOptions::default();
+    out_opts.no_clobber = direct && !replace;
+    let r = match convert_file_to(&spec.input, &wav24, &opts, &out_opts, &mut hook) {
         Ok(r) => r,
         Err(dsd2pcm::Error::Cancelled) => return Err(EngineError::Cancelled),
         Err(e) => return Err(EngineError::failed(e)),
@@ -101,15 +106,17 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     );
     if !direct {
         let tags = super::tags::read_dsf_tags(&spec.input);
+        let ready = TempFile(spec.out_dir.join(format!(".{}.dsdtb-new.{}", stem(&spec.input), spec.format.ext())));
         encode(
             &wav24,
-            &out,
+            &ready.0,
             spec.format,
             spec.bits,
             &tags,
             ctx,
             &format!("Writing {}", spec.format.label()),
         )?;
+        super::place(&ready.0, &out, replace).map_err(EngineError::failed)?;
         if spec.bits == 16 {
             detail.push_str(", TPDF dither");
         }
@@ -120,7 +127,7 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     Ok(done)
 }
 
-// DEDUP: TPDF dither and requantizing also exist in dsd2pcm's `pysacd` filter and in dsd-signal / dsd-measure
+// DEDUP: TPDF dither and requantizing also exist in dsd2pcm's `pysacd` filter and in dsd-signal / audioproof
 // (encodefile, wav writer); move to one shared PCM-output module.
 /// Deterministic TPDF dither and requantizer.
 pub struct Quantizer {
@@ -264,8 +271,8 @@ fn write_wav(rd: &mut WavReader<BufReader<File>>, part: &Path, bits: u32, ctx: &
     w.into_inner().flush().map_err(EngineError::failed)
 }
 
-// AIFF is read with symphonia (Upsample) and, inside dsd-measure only, by its own reader; this is the only AIFF
-// writer. It belongs in a shared audio-file crate (also WAV via dsd2pcm::wav and FLAC/ALAC output, which dsd-measure's encodefile will need too).
+// AIFF is read with symphonia (Upsample) and, inside audioproof only, by its own reader; this is the only AIFF
+// writer. It belongs in a shared audio-file crate (also WAV via dsd2pcm::wav and FLAC/ALAC output, which audioproof's encodefile will need too).
 /// 80-bit IEEE extended, as AIFF stores the sample rate.
 fn extended(rate: u32) -> [u8; 10] {
     let e = 31 - rate.leading_zeros();

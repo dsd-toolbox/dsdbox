@@ -22,7 +22,9 @@ fn matches(name: &str, f: Filter) -> bool {
     let l = name.to_lowercase();
     match f {
         Filter::Dsd => l.ends_with(".dsf") || l.ends_with(".dff"),
-        Filter::DsdPcm => l.ends_with(".dsf") || l.ends_with(".dff") || l.ends_with(".wav") || l.ends_with(".flac"),
+        Filter::DsdPcm => crate::upsample::INPUTS
+            .iter()
+            .any(|e| l.strip_suffix(e).is_some_and(|s| s.ends_with('.'))),
         Filter::Iso => l.ends_with(".iso"),
         Filter::DirsOnly => false,
     }

@@ -1,7 +1,7 @@
 //! The `dsdbox` command line, run as a process: subcommands, the settings folder, the disc commands.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 fn dsdbox(args: &[&str]) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_dsdbox"));
@@ -26,7 +26,16 @@ fn help_lists_the_subcommands() {
     let o = run(&mut dsdbox(&["--help"]));
     assert!(o.status.success());
     let t = text(&o.stdout);
-    for s in ["copy", "upsample", "convert", "measure", "info", "isrc-submit", "settings"] {
+    for s in [
+        "copy",
+        "upsample",
+        "convert",
+        "measure",
+        "converters",
+        "info",
+        "isrc-submit",
+        "settings",
+    ] {
         assert!(t.contains(s), "--help lacks {s}: {t}");
     }
     assert!(!t.contains("ps3sim"), "the developer command is hidden");
@@ -193,5 +202,144 @@ fn file_names_are_escaped_on_the_terminal() {
             assert!(!out.contains(&0x1b) && !out.contains(&7), "{cmd}: {:?}", text(out));
         }
         assert!(text(&o.stderr).contains("a\\x1b]0;x\\x07.dsf"), "{cmd}: {}", text(&o.stderr));
+    }
+}
+
+/// The same for `--json`: serde_json leaves DEL, C1 controls and bidi overrides raw. The parsed text is unchanged.
+#[test]
+fn json_output_has_no_raw_terminal_controls() {
+    let raw = ['\u{7f}', '\u{9b}', '\u{202e}'];
+    let clean = |o: &Output| {
+        let t = String::from_utf8(o.stdout.clone()).expect("UTF-8");
+        assert!(!t.contains(raw), "{t:?}");
+        t
+    };
+    let dir = tempfile::tempdir().unwrap();
+
+    // Disc text: "Album title" in the three copies of the master text, ISO 8859-1.
+    let mut image = std::fs::read(testdata("full-text.iso")).unwrap();
+    let title = b"Album title";
+    let at: Vec<usize> = (0..image.len()).filter(|&i| image[i..].starts_with(title)).collect();
+    assert_eq!(at.len(), 3);
+    for i in at {
+        image[i..i + title.len()].copy_from_slice(b"Al\x9b\x7fm title");
+    }
+    let iso = dir.path().join("disc.iso");
+    std::fs::write(&iso, image).unwrap();
+    let iso = iso.to_str().unwrap();
+    let o = run(&mut dsdbox(&["info", "--json", iso]));
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let v: serde_json::Value = serde_json::from_str(&clean(&o)).expect("JSON");
+    assert_eq!(v["disc"]["text"]["album_title"], "Al\u{9b}\u{7f}m title");
+
+    // An event line of a copy: the plan names the output folder.
+    let name = "o\u{7f}\u{9b}31m\u{202e}x";
+    let out = dir.path().join(name);
+    let o = run(&mut dsdbox(&[
+        "copy",
+        "--json",
+        "--no-musicbrainz",
+        "-o",
+        out.to_str().unwrap(),
+        iso,
+    ]));
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let events: Vec<serde_json::Value> = clean(&o).lines().map(|l| serde_json::from_str(l).expect("JSON")).collect();
+    let plan = events.iter().find(|e| e["event"] == "plan").expect("a plan");
+    assert!(plan["dirs"][0].as_str().unwrap().contains(name), "{plan}");
+
+    // The error line of a copy, and a failed job: both name the input.
+    let gone = dir.path().join(format!("{name}.iso"));
+    let o = run(&mut dsdbox(&["copy", "--json", gone.to_str().unwrap()]));
+    assert_eq!(o.status.code(), Some(1));
+    let v: serde_json::Value = serde_json::from_str(clean(&o).lines().last().unwrap()).expect("JSON");
+    assert_eq!(v["event"], "error");
+    assert!(v["message"].as_str().unwrap().contains(name), "{v}");
+    let gone = dir.path().join(format!("{name}.dsf"));
+    let o = run(&mut dsdbox(&["measure", "--json", gone.to_str().unwrap()]));
+    assert_eq!(o.status.code(), Some(1));
+    let v: serde_json::Value = serde_json::from_str(clean(&o).lines().next().unwrap()).expect("JSON");
+    assert!(v["input"].as_str().unwrap().contains(name), "{v}");
+}
+
+#[test]
+fn converters_are_listed_as_text_and_json() {
+    let empty = tempfile::tempdir().unwrap();
+    let list = |args: &[&str]| run(dsdbox(args).env("PATH", empty.path()).env("HOME", empty.path()));
+    let o = list(&["converters"]);
+    assert!(o.status.success());
+    let t = text(&o.stdout);
+    for name in ["FFmpeg", "SoX", "SoX_ng", "dsd2pcm"] {
+        assert!(t.contains(name), "{t}");
+    }
+    let o = list(&["converters", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["converters"].as_array().unwrap().len(), 4);
+    assert!(!v["help"].as_array().unwrap().is_empty());
+    #[cfg(target_os = "linux")] // no other place than PATH is searched there
+    assert!(t.contains("Not found") && v["converters"][0]["installed"] == false, "{t}");
+}
+
+/// The stereo and the multichannel folder of one disc have the same file names.
+#[test]
+fn convert_writes_every_input_of_a_run() {
+    let t = tempfile::tempdir().unwrap();
+    let mut args: Vec<String> = ["convert", "--to", "wav", "--pcm-rate", "88200", "-o"].map(String::from).into();
+    let out = t.path().join("out");
+    args.push(out.display().to_string());
+    for album in ["Album [SACD]", "Album [SACD 5.1]"] {
+        std::fs::create_dir(t.path().join(album)).unwrap();
+        for name in ["01 - First.dsf", "02 - Second.dsf", "03 - Third.dsf"] {
+            let input = t.path().join(album).join(name);
+            std::fs::copy(testdata("test-stereo-dsd64-1khz.dsf"), &input).unwrap();
+            args.push(input.display().to_string());
+        }
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let o = run(&mut dsdbox(&args));
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(!text(&o.stderr).contains("1 skipped"), "{}", text(&o.stderr));
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 6);
+}
+
+/// A usage error of the terminal app: exit status 2 and one line on standard error, no panic.
+fn usage_error(c: &mut Command) -> String {
+    let o = run(c.stdin(Stdio::null()).stdout(Stdio::null()));
+    let e = text(&o.stderr);
+    assert_eq!(o.status.code(), Some(2), "{e}");
+    assert_eq!(e.lines().count(), 1, "{e}");
+    e
+}
+
+#[test]
+fn an_unknown_command_is_a_usage_error_that_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("disc.iso"), b"").unwrap();
+    for args in [&["extract", "disc.iso"][..], &["mb-login"], &["disc.iso", "gone.dsf"]] {
+        let e = usage_error(dsdbox(args).current_dir(dir.path()));
+        let bad = args.iter().find(|a| **a != "disc.iso").unwrap();
+        assert!(e.contains(&format!("'{bad}' is neither a command nor an existing file")), "{e}");
+    }
+    let e = usage_error(dsdbox(&["a\u{1b}]0;x\u{7}"]).current_dir(dir.path()));
+    assert!(e.contains("a\\x1b]0;x\\x07"), "{e}");
+}
+
+#[test]
+fn the_terminal_app_without_a_terminal_says_so() {
+    let iso = testdata("full-text.iso");
+    for args in [vec![], vec![iso.to_str().unwrap()]] {
+        let e = usage_error(&mut dsdbox(&args));
+        assert!(e.contains("needs a terminal on standard output"), "{e}");
+    }
+}
+
+/// The same with the descriptors closed, not only sent to the null device.
+#[cfg(unix)]
+#[test]
+fn closed_standard_streams_do_not_panic() {
+    for (args, want) in [("", "needs a terminal"), ("mb-login", "'mb-login' is neither")] {
+        let script = format!("exec \"$0\" {args} <&- >&-");
+        let e = usage_error(Command::new("sh").args(["-c", &script, env!("CARGO_BIN_EXE_dsdbox")]));
+        assert!(e.contains(want), "{e}");
     }
 }

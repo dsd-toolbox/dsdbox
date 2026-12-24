@@ -2,21 +2,27 @@
 //! No UI types. A shell calls [`Core::submit`] and friends, and reads [`Event`]s from the
 //! receiver that [`Core::new`] returns (or polls [`Core::jobs`]).
 
+use crate::converters::{self, ConverterSearch};
 use crate::engine::estimate::{self, Speed};
+use crate::engine::names::Names;
 use crate::engine::ps3::{self, Ps3Backend, SacdPs3};
 use crate::engine::{self, Ctx, EngineError, EngineOutput};
+use crate::history::RunHistory;
 use crate::model::*;
+use crate::sacdfs::{self, SacdfsSearch};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 struct Rec {
     job: Job,
     cancel: Arc<AtomicBool>,
     started: Option<Instant>,
+    /// The file a conversion or an upsampling writes.
+    output: Option<PathBuf>,
 }
 
 /// The settings that decide how fast a conversion runs.
@@ -30,6 +36,8 @@ struct State {
     next_id: JobId,
     jobs: Vec<Rec>,
     results: Vec<JobResult>,
+    /// The output files of every job so far, also of those that were removed from the list.
+    names: Names,
     /// Seconds of audio converted per second, from the newest conversion with the same settings; used by `check_start`.
     speed: HashMap<SpeedKey, f64>,
 }
@@ -41,6 +49,8 @@ struct Inner {
     max_parallel: AtomicUsize,
     /// How fast this computer was at the last job of each kind; used by `estimate`.
     speed: Mutex<Speed>,
+    /// Where finished jobs are kept, when the shell asked for it.
+    history: OnceLock<Arc<RunHistory>>,
 }
 
 /// Cheap to clone; every clone is the same core.
@@ -85,14 +95,28 @@ impl Core {
                 next_id: 1,
                 jobs: Vec::new(),
                 results: Vec::new(),
+                names: Names::default(),
                 speed: HashMap::new(),
             }),
             tx,
             ps3,
             max_parallel: AtomicUsize::new(1),
             speed: Mutex::new(Speed::default()),
+            history: OnceLock::new(),
         };
         (Core { inner: Arc::new(inner) }, rx)
+    }
+
+    /// Keeps every job that finishes from now on in `history`, and learns from the runs in it which input owns
+    /// which output file. Only the first call counts.
+    pub fn keep_runs(&self, history: Arc<RunHistory>) {
+        let files = history.files();
+        if self.inner.history.set(history).is_ok() {
+            let mut st = lock(&self.inner.st);
+            for (spec, output) in &files {
+                st.names.learn(spec, output);
+            }
+        }
     }
 
     /// How many jobs run at once (default 1: each engine already uses every core).
@@ -121,6 +145,7 @@ impl Core {
             let mut st = lock(&self.inner.st);
             id = st.next_id;
             st.next_id += 1;
+            let output = st.names.take(&spec);
             let job = Job {
                 id,
                 kind: spec.kind(),
@@ -139,6 +164,7 @@ impl Core {
                 job,
                 cancel: Arc::new(AtomicBool::new(false)),
                 started: None,
+                output,
             });
         }
         self.emit(Event::Job(job_ev));
@@ -159,23 +185,24 @@ impl Core {
                 };
                 r.job.state = JobState::Running;
                 r.started = Some(Instant::now());
-                (r.job.clone(), r.cancel.clone())
+                (r.job.clone(), r.cancel.clone(), r.output.clone())
             };
             self.emit(Event::Job(start.0.clone()));
             let core = self.clone();
-            let (job, cancel) = start;
+            let (job, cancel, output) = start;
             std::thread::Builder::new()
                 .name(format!("job-{}", job.id))
                 .stack_size(8 << 20)
-                .spawn(move || core.work(job, cancel))
+                .spawn(move || core.work(job, cancel, output))
                 .expect("spawn worker");
         }
     }
 
-    fn work(&self, job: Job, cancel: Arc<AtomicBool>) {
+    fn work(&self, job: Job, cancel: Arc<AtomicBool>, output: Option<PathBuf>) {
         let id = job.id;
         let core = self.clone();
-        let ctx = Ctx::new(cancel, move |pct, msg| core.progress(id, pct, msg));
+        let mut ctx = Ctx::new(cancel, move |pct, msg| core.progress(id, pct, msg));
+        ctx.output = output;
         let spec = job.spec.clone();
         let ps3 = self.inner.ps3.clone();
         // This reads the user's file too: a parser that panics here only costs the speed figure, not the worker.
@@ -184,7 +211,7 @@ impl Core {
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_engine(&spec, &ctx, ps3.as_ref())));
         let r = match r {
             Ok(r) => r,
-            Err(_) => Err(EngineError::Failed("internal error (engine panicked)".into())),
+            Err(_) => Err(EngineError::Failed(crate::words::PANICKED.into())),
         };
         if let (Some(units), Ok(o)) = (units, &r) {
             self.learn_speed(&spec, units, t0.elapsed(), !o.outputs.is_empty());
@@ -255,6 +282,10 @@ impl Core {
 
     fn emit_end(&self, ended: Option<(Job, JobResult)>) {
         if let Some((job, result)) = ended {
+            // before the event: a shell that hears of the result finds the run in the list
+            if let Some(h) = self.inner.history.get() {
+                h.add(&job, &result);
+            }
             self.emit(Event::Job(job));
             self.emit(Event::Result(result));
         }
@@ -395,14 +426,19 @@ impl Core {
         engine::lookup::cancel(key);
     }
 
+    /// The output files given out so far, to look ahead without giving out more.
+    fn names(&self) -> Names {
+        lock(&self.inner.st).names.clone()
+    }
+
     /// How many of the files the jobs would write are there already. Waits for a running lookup of a disc,
     /// since the lookup decides the names.
     pub fn check_existing(&self, specs: &[JobSpec]) -> Result<ExistingCheck, String> {
+        let mut names = self.names();
         let mut paths: Vec<PathBuf> = Vec::new();
         for s in specs {
             match s {
-                JobSpec::Convert(c) => paths.push(engine::convert::output_path(c)),
-                JobSpec::Upsample(u) => paths.push(engine::upsample::output_path(u)),
+                JobSpec::Convert(_) | JobSpec::Upsample(_) => paths.extend(names.take(s)),
                 JobSpec::DiscIso(i) => paths.extend(engine::iso::plan(i).map_err(|e| e.to_string())?),
                 JobSpec::DiscPs3(p) => paths.extend(engine::ps3::plan(p).map_err(|e| e.to_string())?),
                 _ => {}
@@ -421,17 +457,23 @@ impl Core {
     /// the headers of the inputs. A job that would skip its file (`Existing::Skip`) counts as nothing.
     pub fn estimate(&self, specs: &[JobSpec]) -> Estimate {
         let speed = *lock(&self.inner.speed);
-        estimate::queue(specs, speed)
+        estimate::queue(specs, self.names(), speed)
     }
 
     /// Disk space and time for jobs that are about to be submitted, in words. Reads only the headers. Conversions
     /// are checked; other kinds of job are not, and give an empty text. Each conversion checks the disk again when
-    /// its turn comes, since the ones before it have used some.
+    /// its turn comes, since the ones before it have used some. A job that would skip its file (`Existing::Skip`)
+    /// needs nothing and cannot fail for its size: it is left out, and the text says how many there are.
     pub fn check_start(&self, specs: &[JobSpec]) -> StartCheck {
-        let mut needs = Vec::new();
+        let (mut needs, mut skipped, mut names) = (Vec::new(), 0, self.names());
         let (mut time, mut free) = (Some(0.0), None);
         for s in specs {
             let JobSpec::Convert(c) = s else { continue };
+            let output = names.take(s);
+            if c.existing == Existing::Skip && output.is_some_and(|p| p.exists()) {
+                skipped += 1;
+                continue;
+            }
             let need = engine::space::convert_need(c);
             if let Some(n) = &need {
                 let speed = lock(&self.inner.st).speed.get(&speed_key(c)).copied();
@@ -442,7 +484,9 @@ impl Core {
             }
             needs.push(need);
         }
-        engine::space::check_list(&needs, free, time)
+        let mut check = engine::space::check_list(&needs, free, time);
+        engine::space::add_skipped(&mut check.text, skipped);
+        check
     }
 
     /// Whether the PS3 backend is usable and whether `host:port` answers.
@@ -472,6 +516,18 @@ impl Core {
         self.inner.ps3.status()
     }
 
+    /// The DSD converters installed on this computer. It starts each one and waits a few seconds at most: call it off
+    /// the UI thread.
+    pub fn find_converters(&self) -> ConverterSearch {
+        converters::search(&converters::ThisMachine, converters::Limits::default())
+    }
+
+    /// The installed sacdfs and whether it is new enough. It starts it and waits some seconds at most: call it off the UI
+    /// thread.
+    pub fn find_sacdfs(&self) -> SacdfsSearch {
+        sacdfs::search(&converters::ThisMachine, sacdfs::VERSION_LIMIT)
+    }
+
     pub fn measure_status(&self) -> MeasureStatus {
         engine::measure::status()
     }
@@ -492,14 +548,17 @@ fn end(rec: &mut Rec, results: &mut Vec<JobResult>, r: Result<EngineOutput, Engi
     let (state, outcome, out) = match r {
         Ok(o) => (JobState::Done, Outcome::Done, o),
         Err(EngineError::Cancelled) => (JobState::Cancelled, Outcome::Cancelled, EngineOutput::default()),
-        Err(EngineError::Failed(m)) => (
-            JobState::Failed,
-            Outcome::Failed(m.clone()),
-            EngineOutput {
-                detail: m,
-                ..Default::default()
-            },
-        ),
+        Err(EngineError::Failed(m)) => {
+            let m = crate::words::plain_error(&m);
+            (
+                JobState::Failed,
+                Outcome::Failed(m.clone()),
+                EngineOutput {
+                    detail: m,
+                    ..Default::default()
+                },
+            )
+        }
     };
     rec.job.state = state;
     rec.job.elapsed_ms = dur;

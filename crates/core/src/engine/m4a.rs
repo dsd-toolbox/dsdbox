@@ -25,7 +25,7 @@ fn item(kind: &[u8; 4], text: &str) -> Vec<u8> {
     bx(kind, &bx(b"data", &d))
 }
 
-// DEDUP: no other MP4 writer yet; if the sacd crate or dsd-measure ever need .m4a output, share this one.
+// DEDUP: no other MP4 writer yet; if the sacd crate or audioproof ever need .m4a output, share this one.
 pub struct M4a<'a> {
     pub sample_rate: u32,
     pub channels: u16,
