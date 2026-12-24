@@ -29,7 +29,10 @@ one is tried. Free some space or choose another folder with **Change…**, then 
 
 One job runs at a time, across all pages. **Cancel** stops the list and removes the unfinished file. **Retry** runs
 failed and cancelled files again. A file that is already in the folder is never overwritten without asking.
+If another program puts a file of that name there while the job runs, the job fails and that file stays.
 Two files with the same name from different folders both get an output: the second one is `name (2)`.
+The desktop app and the terminal app remember which file belongs to which input for as long as the run is on
+the Results page.
 
 ## Measure the result
 

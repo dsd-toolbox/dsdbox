@@ -2,8 +2,11 @@
 //! applies the events that come back, and never blocks.
 
 use crate::engine::*;
+use crate::runs::{self, Again, Runs, RunsCall};
 use crate::upsample::{self, Key, Settings};
-use dsdbox_core::{Estimate, FileEstimate};
+use dsdbox_app::copy::{self, Choice, Effect, Intent, Reply, SourceKind, ViewModel};
+pub use dsdbox_core::JobState as State;
+use dsdbox_core::{AreaChoice, Estimate, Existing, FileEstimate, JobSpec, Run};
 use std::path::Path;
 
 pub const PAGES: [Page; 5] = [Page::Disc, Page::Convert, Page::Upsample, Page::Measure, Page::Results];
@@ -32,29 +35,8 @@ impl Page {
             Page::Disc => "Read a disc image, or a disc in a PS3 over the network.",
             Page::Convert => "Turn DSF and DFF files into PCM.",
             Page::Upsample => "Raise DSD or PCM files to a higher DSD rate, or turn DSD64 into PCM.",
-            Page::Results => "Jobs finished in this session.",
+            Page::Results => "Every finished job, kept until you remove it.",
             Page::Measure => "Check what a converter does to your files.",
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum State {
-    Queued,
-    Running,
-    Done,
-    Failed,
-    Cancelled,
-}
-
-impl State {
-    pub fn label(self) -> &'static str {
-        match self {
-            State::Queued => "Queued",
-            State::Running => "Running",
-            State::Done => "Done",
-            State::Failed => "Failed",
-            State::Cancelled => "Cancelled",
         }
     }
 }
@@ -82,14 +64,6 @@ pub struct Queue {
     pub preset: usize,
     pub running: bool,
     pub kind: &'static str,
-}
-
-pub struct DoneRecord {
-    pub name: String,
-    pub preset: String,
-    pub secs: f64,
-    pub dir: String,
-    pub out: String,
 }
 
 impl Queue {
@@ -186,23 +160,11 @@ pub struct Measure {
     pub err: Option<String>,
 }
 
+/// The Copy a disc page: `dsdbox_app::copy` decides, this side keeps the view it draws and the focus.
 pub struct Disc {
-    pub ps3: bool,
-    pub iso: String,
-    pub host: String,
-    pub port: String,
-    pub connecting: Option<JobId>,
-    pub info: Option<DiscInfo>,
-    pub fmt: usize,
-    pub area: usize,
-    pub copy: Option<(JobId, f64)>,
-    pub copy_ms: u64,
-    pub copied: Option<String>,
-    pub err: Option<String>,
-    /// What the running copy is doing, in words (from the engine).
-    pub note: String,
-    /// The MusicBrainz state of the loaded disc, in words; empty before a disc is loaded.
-    pub lookup: String,
+    state: copy::State,
+    /// What `state` looks like now.
+    pub view: ViewModel,
     /// The focused row on the page: Source (ISO or PS3), Output, Format, Area, Copy. Up and Down move it;
     /// Enter acts on it.
     pub row: DiscRow,
@@ -218,10 +180,24 @@ pub enum DiscRow {
 }
 
 impl Disc {
-    /// The rows that are shown now, in order (Area only for a disc with more than one area).
+    fn new(out_dir: String) -> Self {
+        let state = copy::State::new(out_dir.into());
+        Disc {
+            view: copy::view(&state),
+            state,
+            row: DiscRow::Source,
+        }
+    }
+    pub fn ps3(&self) -> bool {
+        self.view.sources.iter().any(|c| c.selected && c.value == SourceKind::Ps3)
+    }
+    pub fn areas(&self) -> &[Choice<AreaChoice>] {
+        self.view.disc.as_ref().map_or(&[], |d| &d.area_choices)
+    }
+    /// The rows that are shown now, in order (Area only when there is something to choose).
     pub fn rows(&self) -> Vec<DiscRow> {
         let mut r = vec![DiscRow::Source, DiscRow::Output, DiscRow::Format];
-        if self.info.as_ref().map(|i| i.area_names.len()).unwrap_or(0) > 1 {
+        if !self.areas().is_empty() {
             r.push(DiscRow::Area);
         }
         r.push(DiscRow::Copy);
@@ -234,51 +210,17 @@ impl Disc {
         let j = (i + d).clamp(0, rows.len() as i32 - 1) as usize;
         self.row = rows[j];
     }
+}
 
-    /// How many choices the Area row has: each area of the disc, and "Both" when it has two.
-    pub fn area_choices(&self) -> usize {
-        match self.info.as_ref().map_or(0, |i| i.area_names.len()) {
-            n if n > 1 => n + 1,
-            n => n,
-        }
-    }
-    /// The chosen area; "Both" after the last one.
-    pub fn area_name(&self) -> Option<&str> {
-        let names = &self.info.as_ref()?.area_names;
-        match names.get(self.area) {
-            Some(n) => Some(n),
-            None if names.len() > 1 => Some("Both"),
-            None => None,
-        }
-    }
-    /// What the copy is asked for: by name, since a disc can have a multichannel area alone.
-    pub fn area_pick(&self) -> AreaPick {
-        match self.area_name() {
-            Some("Both") => AreaPick::Both,
-            Some("Multichannel") => AreaPick::Multichannel,
-            _ => AreaPick::Stereo,
-        }
-    }
-    pub fn source(&self) -> Result<DiscSource, String> {
-        if self.ps3 {
-            let port: u16 = self
-                .port
-                .trim()
-                .parse()
-                .map_err(|_| "Port must be a number from 1 to 65535".to_string())?;
-            if port == 0 || self.host.trim().is_empty() {
-                return Err("Enter the PS3 address and port".into());
-            }
-            Ok(DiscSource::Ps3 {
-                host: self.host.trim().into(),
-                port,
-            })
-        } else if self.iso.is_empty() {
-            Err("Choose an ISO first".into())
-        } else {
-            Ok(DiscSource::Iso(self.iso.clone()))
-        }
-    }
+/// The label of the selected entry; empty when there is none.
+pub fn chosen<T>(all: &[Choice<T>]) -> &'static str {
+    all.iter().find(|c| c.selected).map_or("", |c| c.label)
+}
+
+/// The value `d` places after the selected one, round the ends; `None` when there is nothing to choose.
+fn step<T: Copy>(all: &[Choice<T>], d: i32) -> Option<T> {
+    let i = all.iter().position(|c| c.selected)? as i32;
+    Some(all[(i + d).rem_euclid(all.len() as i32) as usize].value)
 }
 
 /// Everything the figures of the waiting Upsample files depend on.
@@ -289,7 +231,7 @@ struct EstKey {
     set: Settings,
     out_dir: String,
     /// A finished job changes the free space and what the core knows about the speed.
-    results: usize,
+    finished: usize,
 }
 
 /// The newest question about size and time, and its answer. One question at a time: a change meanwhile is asked
@@ -304,8 +246,10 @@ struct Est {
 pub struct Model {
     pub engine: Box<dyn Engine>,
     pub page: Page,
-    pub out_dir: String,
-    pub results: Vec<DoneRecord>,
+    /// The Results page.
+    pub runs: Runs,
+    /// How many jobs ended well in this session.
+    pub finished: usize,
     pub convert: Queue,
     pub upsample: Queue,
     pub upsample_set: Settings,
@@ -313,8 +257,6 @@ pub struct Model {
     pub measure: Measure,
     pub disc: Disc,
     pub notice: Option<String>,
-    pub formats_iso: Vec<String>,
-    pub formats_ps3: Vec<String>,
     pub measure_note: Option<String>,
     pub profiles: Vec<String>,
     pub converters: Vec<String>,
@@ -322,10 +264,10 @@ pub struct Model {
 
 impl Model {
     pub fn new(engine: Box<dyn Engine>, out_dir: String) -> Self {
-        Model {
+        let mut m = Model {
             page: Page::Disc,
-            out_dir,
-            results: vec![],
+            runs: Runs::default(),
+            finished: 0,
             convert: Queue::new("Conversion", engine.convert_presets()),
             upsample: Queue {
                 preset: upsample::DEFAULT_PRESET,
@@ -341,30 +283,63 @@ impl Model {
                 result: None,
                 err: None,
             },
-            disc: Disc {
-                ps3: false,
-                iso: String::new(),
-                host: String::new(),
-                port: "2002".into(),
-                connecting: None,
-                info: None,
-                fmt: 0,
-                area: 0,
-                copy: None,
-                copy_ms: 0,
-                copied: None,
-                err: None,
-                note: String::new(),
-                lookup: String::new(),
-                row: DiscRow::Source,
-            },
+            disc: Disc::new(out_dir),
             notice: None,
-            formats_iso: engine.disc_formats(false),
-            formats_ps3: engine.disc_formats(true),
             measure_note: engine.measure_note(),
             profiles: engine.profiles(),
             converters: engine.converters(),
             engine,
+        };
+        m.call_runs(RunsCall::List);
+        m
+    }
+
+    // ---- the Results page
+
+    pub fn call_runs(&mut self, call: RunsCall) {
+        self.runs.waiting += 1;
+        self.engine.runs(call);
+    }
+    pub fn cycle_keep(&mut self) {
+        if let Some(n) = self.runs.next_keep() {
+            self.call_runs(RunsCall::SetKeep(n));
+        }
+    }
+
+    /// Runs a kept run's job again. First it looks whether the files are there already; then it may have to ask.
+    pub fn run_again(&mut self, run: &Run) {
+        if self.runs.asking.is_some() {
+            return;
+        }
+        self.runs.asking = Some((runs::title(run).to_string(), run.spec.clone()));
+        match &run.spec {
+            // these make no music files that could be there already
+            JobSpec::Measure(_) | JobSpec::Analyse(_) => self.start_again(Existing::default()),
+            spec => self.engine.check_again(spec.clone()),
+        }
+    }
+    /// The answer to the question about existing files; `None` runs nothing.
+    pub fn answer_again(&mut self, answer: Option<Existing>) {
+        self.runs.question = None;
+        match answer {
+            Some(e) => self.start_again(e),
+            None => self.runs.asking = None,
+        }
+    }
+    fn start_again(&mut self, e: Existing) {
+        if let Some((title, spec)) = self.runs.asking.take() {
+            let job = self.engine.run_again(runs::with_existing(spec, e));
+            self.notice = Some(format!("Started again: {title}"));
+            self.runs.again.push(Again { job, title, pct: 0.0 });
+        }
+    }
+    pub fn cancel_again(&mut self) {
+        let all = std::mem::take(&mut self.runs.again);
+        if !all.is_empty() {
+            self.notice = Some("Cancelled".into());
+        }
+        for a in all {
+            self.engine.cancel(a.job);
         }
     }
 
@@ -383,12 +358,12 @@ impl Model {
         }
     }
 
-    pub fn formats(&self) -> &[String] {
-        if self.disc.ps3 {
-            &self.formats_ps3
-        } else {
-            &self.formats_iso
-        }
+    /// Where every page writes to.
+    pub fn out_dir(&self) -> &str {
+        &self.disc.view.out_dir
+    }
+    pub fn set_out_dir(&mut self, dir: String) {
+        self.send(Intent::SetOutDir(dir.into()));
     }
 
     pub fn cycle_preset(&mut self, p: Page, d: i32) {
@@ -436,8 +411,8 @@ impl Model {
             files: waiting.map(|f| f.path.clone()).collect(),
             preset: self.upsample.preset,
             set: self.upsample_set,
-            out_dir: self.out_dir.clone(),
-            results: self.results.len(),
+            out_dir: self.out_dir().into(),
+            finished: self.finished,
         }
     }
     /// The page is open, files wait, and the last question was about something else.
@@ -499,46 +474,66 @@ impl Model {
         }
     }
 
-    /// Probe the chosen ISO or PS3. The disc info arrives as an event.
-    pub fn connect(&mut self) {
-        if self.disc.connecting.is_some() {
-            return;
+    // ---- the Copy a disc page
+
+    /// Tells the page's model what the user did, and has the engine do what follows from it.
+    pub fn send(&mut self, intent: Intent) {
+        let (state, effects) = copy::update(self.disc.state.clone(), intent);
+        self.disc.view = copy::view(&state);
+        self.disc.state = state;
+        if !self.disc.rows().contains(&self.disc.row) {
+            self.disc.row = DiscRow::Format; // the Area row is gone
         }
-        match self.disc.source() {
-            Ok(src) => {
-                self.disc.info = None;
-                self.disc.copied = None;
-                self.disc.err = None;
-                self.disc.lookup.clear();
-                self.disc.connecting = Some(self.engine.submit(Job::DiscProbe(src)));
+        for effect in effects {
+            match effect {
+                Effect::Notice(text) => self.notice = Some(text),
+                effect => self.engine.run(effect),
             }
-            Err(e) => self.notice = Some(e),
         }
     }
-    pub fn start_copy(&mut self) {
-        if self.disc.copy.is_some() || self.disc.info.is_none() {
+
+    /// Passes on what came back from the engine.
+    fn reply(&mut self, reply: Reply) {
+        let (loading, copying) = (self.disc.view.loading, self.disc.view.progress.is_some());
+        let done = matches!(&reply, Reply::Finished(r) if r.outcome == dsdbox_core::Outcome::Done);
+        self.send(Intent::Reply(reply));
+        let v = &self.disc.view;
+        if loading && !v.loading && v.disc.is_some() {
+            // the disc is listed: the next Enter copies
+            self.disc.row = DiscRow::Copy;
+        }
+        if copying && v.progress.is_none() {
+            self.finished += usize::from(done);
+        }
+    }
+
+    /// Reads the chosen ISO again, or connects to the PS3.
+    pub fn connect(&mut self) {
+        let v = &self.disc.view;
+        if v.loading {
             return;
         }
-        if let Ok(source) = self.disc.source() {
-            self.disc.copied = None;
-            self.disc.err = None;
-            let job = Job::DiscCopy {
-                source,
-                out_dir: self.out_dir.clone(),
-                format: self.disc.fmt,
-                area: self.disc.area_pick(),
-            };
-            self.disc.copy_ms = 0;
-            self.disc.note.clear();
-            self.disc.copy = Some((self.engine.submit(job), 0.0));
+        if self.disc.ps3() {
+            let (host, port) = (v.host.clone(), v.port.clone());
+            self.send(Intent::Connect { host, port });
+        } else if v.iso_path.is_empty() {
+            self.notice = Some("Choose an ISO first".into());
+        } else {
+            let path = v.iso_path.clone().into();
+            self.send(Intent::LoadIso(path));
         }
     }
-    pub fn cancel_copy(&mut self) {
-        if let Some((id, _)) = self.disc.copy.take() {
-            self.engine.cancel(id);
-            self.notice = Some("Disc copy cancelled".into());
+    pub fn cycle_format(&mut self, d: i32) {
+        if let Some(f) = step(&self.disc.view.formats, d) {
+            self.send(Intent::SetFormat(f));
         }
     }
+    pub fn cycle_area(&mut self, d: i32) {
+        if let Some(a) = step(self.disc.areas(), d) {
+            self.send(Intent::SetArea(a));
+        }
+    }
+
     pub fn run_measure(&mut self) {
         if self.measure.job.is_some() {
             return;
@@ -568,7 +563,7 @@ impl Model {
     }
 
     fn pump_queues(&mut self) {
-        let out = self.out_dir.clone();
+        let out = self.out_dir().to_string();
         let set = self.upsample_set;
         for page in [Page::Convert, Page::Upsample] {
             let q = self.queue_mut(page).unwrap();
@@ -615,11 +610,14 @@ impl Model {
         }
     }
 
-    pub fn tick(&mut self, dt: u64) {
+    /// Moves the work on by `dt` ms; true when there was news to show.
+    pub fn tick(&mut self, dt: u64) -> bool {
         self.pump_queues();
         self.ask_estimate();
-        for ev in self.engine.poll(dt) {
-            self.apply(ev, dt);
+        let news = self.engine.poll(dt);
+        let any = !news.is_empty();
+        for ev in news {
+            self.apply(ev);
         }
         self.pump_queues();
         for q in [&mut self.convert, &mut self.upsample] {
@@ -627,13 +625,15 @@ impl Model {
                 f.elapsed_ms += dt;
             }
         }
-        if self.disc.copy.is_some() {
-            self.disc.copy_ms += dt;
-        }
+        any
     }
 
-    fn apply(&mut self, ev: Ev, _dt: u64) {
+    fn apply(&mut self, ev: Ev) {
+        if matches!(ev, Ev::Finished(..) | Ev::Copy(Reply::Finished(_))) {
+            self.call_runs(RunsCall::List); // the core has added the run
+        }
         let (id, fin) = match &ev {
+            Ev::Copy(r) => return self.reply(r.clone()),
             Ev::Progress(id, p) => {
                 let (id, p) = (*id, *p);
                 for q in [&mut self.convert, &mut self.upsample] {
@@ -644,21 +644,27 @@ impl Model {
                 if self.measure.job == Some(id) {
                     self.measure.pct = Some(p);
                 }
-                if let Some((jid, pct)) = &mut self.disc.copy {
-                    if *jid == id {
-                        *pct = p;
-                    }
+                if let Some(a) = self.runs.again.iter_mut().find(|a| a.job == id) {
+                    a.pct = p;
                 }
                 return;
             }
-            Ev::Note(id, m) => {
-                if self.disc.copy.is_some_and(|(jid, _)| jid == *id) {
-                    self.disc.note = m.clone();
+            Ev::Runs { list, said } => {
+                self.runs.waiting = self.runs.waiting.saturating_sub(1);
+                self.runs.take(list.clone(), self.page == Page::Results);
+                if said.is_some() {
+                    self.notice.clone_from(said);
                 }
                 return;
             }
-            Ev::Lookup(m) => {
-                self.disc.lookup = m.clone();
+            Ev::Checked(Ok(c)) if c.existing > 0 => {
+                self.runs.question = Some(copy::existing_prompt(c));
+                return;
+            }
+            Ev::Checked(Ok(_)) => return self.start_again(Existing::default()),
+            Ev::Checked(Err(e)) => {
+                self.runs.asking = None;
+                self.notice = Some(e.clone());
                 return;
             }
             Ev::Estimate(e) => {
@@ -668,29 +674,27 @@ impl Model {
             }
             Ev::Finished(id, r) => (*id, r.clone()),
         };
+        if let Some(i) = self.runs.again.iter().position(|a| a.job == id) {
+            let a = self.runs.again.remove(i);
+            self.finished += usize::from(fin.is_ok());
+            self.notice = Some(match fin {
+                Ok(_) => format!("Finished: {}", a.title),
+                Err(e) => format!("{}: {e}", a.title),
+            });
+            return;
+        }
         // queue item?
         for page in [Page::Convert, Page::Upsample] {
-            let out_dir = self.out_dir.clone();
             let q = self.queue_mut(page).unwrap();
             if let Some(f) = q.files.iter_mut().find(|f| f.job == Some(id)) {
-                let preset = f.preset.clone().unwrap_or_default();
                 f.job = None;
                 match fin {
                     Ok(Outcome::File { path: p, counts }) => {
                         f.counts = counts;
                         f.state = State::Done;
                         f.pct = 100.0;
-                        f.out = Some(p.clone());
-                        let secs = f.elapsed_ms as f64 / 1000.0;
-                        let dir = Path::new(&p).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or(out_dir);
-                        let name = f.name.clone();
-                        self.results.push(DoneRecord {
-                            name,
-                            preset,
-                            secs,
-                            dir,
-                            out: p,
-                        });
+                        f.out = Some(p);
+                        self.finished += 1;
                     }
                     Ok(_) => {
                         f.state = State::Failed;
@@ -705,43 +709,7 @@ impl Model {
                 return;
             }
         }
-        if self.disc.connecting == Some(id) {
-            self.disc.connecting = None;
-            match fin {
-                Ok(Outcome::Disc(d)) => {
-                    self.disc.area = 0;
-                    self.disc.info = Some(d);
-                    // the disc is listed: the next Enter copies
-                    self.disc.row = DiscRow::Copy;
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    self.notice = Some(e.clone());
-                    self.disc.err = Some(e);
-                }
-            }
-        } else if matches!(self.disc.copy, Some((j, _)) if j == id) {
-            self.disc.copy = None;
-            match fin {
-                Ok(Outcome::Copied(p)) => {
-                    self.notice = Some("Disc copy finished".into());
-                    let fmts = if self.disc.ps3 { &self.formats_ps3 } else { &self.formats_iso };
-                    self.results.push(DoneRecord {
-                        name: self.disc.info.as_ref().map(|i| i.title.clone()).unwrap_or_else(|| "Disc".into()),
-                        preset: fmts.get(self.disc.fmt).cloned().unwrap_or_default(),
-                        secs: self.disc.copy_ms as f64 / 1000.0,
-                        dir: p.clone(),
-                        out: p.clone(),
-                    });
-                    self.disc.copied = Some(p);
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    self.notice = Some(e.clone());
-                    self.disc.err = Some(e);
-                }
-            }
-        } else if self.measure.job == Some(id) {
+        if self.measure.job == Some(id) {
             self.measure.job = None;
             self.measure.pct = None;
             match fin {
@@ -761,9 +729,11 @@ impl Model {
     pub fn busy(&self) -> bool {
         self.convert.running
             || self.upsample.running
-            || self.disc.connecting.is_some()
-            || self.disc.copy.is_some()
+            || self.disc.view.loading
+            || self.disc.view.progress.is_some()
             || self.measure.job.is_some()
+            || !self.runs.again.is_empty()
+            || (self.runs.asking.is_some() && self.runs.question.is_none())
             || self.estimating()
     }
 }

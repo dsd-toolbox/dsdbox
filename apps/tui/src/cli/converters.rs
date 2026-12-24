@@ -2,13 +2,13 @@
 
 use super::args::ConvertersArgs;
 use dsdbox_core::{Core, ReadsDsf};
-use dsdbox_sacd::text::for_terminal;
+use dsdbox_sacd::text::{for_terminal, json_for_terminal};
 
 /// Prints the list. Exit code 0 also when nothing is installed: that is an answer, not an error.
 pub fn list(a: &ConvertersArgs) -> i32 {
     let found = Core::new().0.find_converters();
     if a.json {
-        println!("{}", serde_json::to_string_pretty(&found).unwrap_or_default());
+        println!("{}", json_for_terminal(&serde_json::to_string_pretty(&found).unwrap_or_default()));
         return 0;
     }
     for c in &found.converters {

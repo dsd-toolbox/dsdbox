@@ -4,7 +4,7 @@
 use super::args::{CopyArgs, InfoArgs, IsrcArgs, Ps3simArgs};
 use super::prompt;
 use dsdbox_sacd::event::Event;
-use dsdbox_sacd::text::for_terminal;
+use dsdbox_sacd::text::{for_terminal, json_for_terminal};
 use dsdbox_sacd::{copy, from_spec, read_info, Areas, CancelToken, Container, DiscSource, Error, Options, Want};
 use std::io::Write;
 use std::path::PathBuf;
@@ -28,13 +28,13 @@ pub fn info(a: InfoArgs) -> i32 {
     let (json, images) = (a.json, a.images);
     let mut rc = 0;
     let mut out = Vec::new();
-    for spec in &images {
-        let spec = &normalise_spec(spec);
+    for given in &images {
+        let spec = &normalise_spec(given);
         let src = from_spec(spec);
         let cancel = CancelToken::new();
         let mut sink = |_: Event| {};
         let dir = std::env::temp_dir();
-        let r = src
+        let r: Result<serde_json::Value, String> = src
             .open(
                 Want::Toc,
                 &mut dsdbox_sacd::source::Ctx {
@@ -43,28 +43,45 @@ pub fn info(a: InfoArgs) -> i32 {
                     workdir: &dir,
                 },
             )
-            .and_then(|o| read_info(&o.image));
-        match r {
-            Ok(info) => {
+            .map_err(|e| e.to_string())
+            .and_then(|o| {
                 if json {
-                    out.push(serde_json::json!({"path": spec, "disc": info}));
+                    // `path` is the argument as given, not the normalised form used to open it.
+                    dsdbox_sacd::info_json::read_document(given, &o.image)
+                        .map_err(|e| e.to_string())
+                        .and_then(|d| serde_json::to_value(d).map_err(|e| e.to_string()))
                 } else {
-                    print_info(spec, &info);
+                    read_info(&o.image).map_err(|e| e.to_string()).map(|i| {
+                        print_info(spec, &i);
+                        serde_json::Value::Null
+                    })
+                }
+            });
+        match r {
+            Ok(v) => {
+                if json {
+                    out.push(v);
                 }
             }
             Err(e) => {
-                eprintln!("{}: {}", for_terminal(spec), for_terminal(&e.to_string()));
+                eprintln!("{}: {}", for_terminal(spec), for_terminal(&e));
                 rc = 1;
             }
         }
     }
     if json {
-        let v = if out.len() == 1 {
-            out.remove(0)
+        // One image given: its document, or nothing on standard output when it cannot be read. Several given:
+        // an array of the documents that could be read, in the order given (possibly empty).
+        if images.len() == 1 {
+            if let Some(v) = out.pop() {
+                println!("{}", json_for_terminal(&serde_json::to_string_pretty(&v).unwrap_or_default()));
+            }
         } else {
-            serde_json::Value::Array(out)
-        };
-        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+            println!(
+                "{}",
+                json_for_terminal(&serde_json::to_string_pretty(&serde_json::Value::Array(out)).unwrap_or_default())
+            );
+        }
     }
     rc
 }
@@ -116,7 +133,7 @@ fn print_info(path: &str, d: &dsdbox_sacd::DiscInfo) {
         }
     }
     for w in &d.warnings {
-        println!("  warning: {w}");
+        println!("  warning: {}", t(w));
     }
 }
 
@@ -214,7 +231,7 @@ pub fn copy_discs(a: CopyArgs) -> i32 {
         let mut last_pct = -1i64;
         let mut on = |e: Event| {
             if json {
-                println!("{}", e.to_json());
+                println!("{}", json_for_terminal(&e.to_json()));
                 let _ = std::io::stdout().flush();
             } else {
                 human(&e, &mut last_pct);
@@ -249,7 +266,8 @@ pub fn copy_discs(a: CopyArgs) -> i32 {
             }
             Err(e) => {
                 if json {
-                    println!("{}", serde_json::json!({"event": "error", "message": e.to_string()}));
+                    let line = serde_json::json!({"event": "error", "message": e.to_string()});
+                    println!("{}", json_for_terminal(&line.to_string()));
                 } else {
                     eprintln!("{}: {}", for_terminal(spec), for_terminal(&e.to_string()));
                 }
@@ -274,7 +292,7 @@ fn human(e: &Event, last: &mut i64) {
                 );
             }
         }
-        Event::Plan { area, tracks, dirs } => eprintln!("{area}: {tracks} tracks -> {}", dirs.join(", ")),
+        Event::Plan { area, tracks, dirs } => eprintln!("{area}: {tracks} tracks -> {}", for_terminal(&dirs.join(", "))),
         Event::TrackStart { .. } => {}
         Event::Progress { percent, message, .. } => {
             let p = *percent as i64;

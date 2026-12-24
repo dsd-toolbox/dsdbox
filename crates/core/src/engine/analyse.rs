@@ -112,7 +112,7 @@ fn analyse_pcm(path: &Path, ext: &str, name: Option<&str>, ctx: &Ctx) -> Result<
 pub fn run(spec: &AnalyseSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     ensure_dir(&spec.out_dir)?;
     let name = spec.input.file_name().map(|s| s.to_string_lossy().into_owned());
-    ctx.message(0.0, "Reading");
+    ctx.message(0.0, "Reading the file");
     let ext = spec
         .input
         .extension()

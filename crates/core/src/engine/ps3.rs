@@ -29,7 +29,7 @@ impl Ps3Backend for SacdPs3 {
         }
     }
     fn probe(&self, host: &str, port: u16) -> Result<DiscInfo, EngineError> {
-        disc::probe(&Ps3Source::new(host, port))
+        disc::probe(&Ps3Source::new(host, port), &super::lookup::key_ps3(host, port))
     }
     fn copy(&self, spec: &Ps3Spec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
         disc::copy(

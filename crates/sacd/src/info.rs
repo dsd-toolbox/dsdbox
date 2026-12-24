@@ -128,6 +128,15 @@ pub fn describe(toc: &Toc, warnings: Vec<String>) -> DiscInfo {
     }
 }
 
+/// Tells one disc from another: a digest of what the table of contents says (catalogue numbers, text, ISRCs, track
+/// positions). The same for the disc in the PS3 and for a copy of it; the size of the image does not count, since a
+/// temporary copy need not have the whole disc's.
+pub fn fingerprint(toc: &Toc) -> String {
+    let mut d = describe(toc, Vec::new());
+    d.sectors = 0;
+    format!("{:x}", md5::compute(format!("{d:?}")))
+}
+
 /// Reads the TOC of an image.
 pub fn read_info(image: &Image) -> Result<DiscInfo> {
     let disc = open_disc(image)?;

@@ -9,7 +9,7 @@ use std::path::Path;
 
 /// The areas and tracks of an ISO.
 pub fn probe(path: &Path) -> Result<DiscInfo, EngineError> {
-    disc::probe(&IsoSource(path.to_path_buf())).map_err(|e| match e {
+    disc::probe(&IsoSource(path.to_path_buf()), &super::lookup::key_iso(path)).map_err(|e| match e {
         EngineError::Failed(_) if !is_sacd_image(path) => EngineError::failed("This ISO is not an SACD image."),
         e => e,
     })

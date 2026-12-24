@@ -2,10 +2,12 @@
 //! and relies on bold/dim/reverse only. Gauges are plain block characters, no background colours.
 
 use crate::app::*;
-use crate::engine::TrackInfo;
 use crate::lineedit::LineEdit;
 use crate::model::*;
+use crate::runs;
 use crate::upsample::{self, Target, KEYS};
+use dsdbox_app::copy::PromptView;
+use dsdbox_core::{Outcome, Run};
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
@@ -24,6 +26,14 @@ impl Th {
             asc
         } else {
             uni
+        }
+    }
+    /// A text of the app model, for this terminal.
+    fn words(&self, s: &str) -> String {
+        if self.ascii {
+            s.replace('…', "...").replace('·', "-")
+        } else {
+            s.to_string()
         }
     }
     fn border(&self) -> ratatui::symbols::border::Set<'static> {
@@ -126,11 +136,18 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_nav(f, app, &th, cols[0]);
     draw_main(f, app, &th, cols[1]);
     draw_status(f, app, &th, rows[1]);
-    match &app.overlay {
+    match &mut app.overlay {
         Overlay::Help => draw_help(f, &app.model, &th, area),
+        Overlay::FirstSteps => draw_first_steps(f, app.model.out_dir(), &th, area),
+        Overlay::Details(d) => draw_details(f, d, &th, area),
+        Overlay::Name(e) => draw_name(f, e, &th, area),
+        Overlay::Sure(s) => draw_sure(f, s, &th, area),
         Overlay::Browser(b) => draw_browser(f, b, &th, area),
-        Overlay::Ps3(e) => draw_ps3(f, e, &th, area),
+        Overlay::Ps3(e) => draw_ps3(f, e, app.model.disc.view.ps3_note, &th, area),
         Overlay::None => {}
+    }
+    if let Some(p) = app.prompt() {
+        draw_prompt(f, p, app.marked_answer(p), &th, area);
     }
 }
 
@@ -152,27 +169,24 @@ fn input_line<'a>(th: &Th, label: &'a str, e: &LineEdit, active: bool) -> Line<'
     Line::from(v)
 }
 
-fn draw_ps3(f: &mut Frame, e: &Ps3Edit, th: &Th, area: Rect) {
+fn draw_ps3(f: &mut Frame, e: &Ps3Edit, note: &str, th: &Th, area: Rect) {
     let r = center(area, 50, 10);
     f.render_widget(Clear, r);
     let blk = th.block(th.accent()).title(" PS3 / SACD Ripper ");
     let inner = blk.inner(r);
     f.render_widget(blk, r);
-    f.render_widget(
-        Paragraph::new(vec![
-            input_line(th, "Address  ", &e.host, e.field == 0),
-            input_line(th, "Port     ", &e.port, e.field == 1),
-            Line::raw(""),
-            Line::styled(
-                format!("Tab switches field   {}{} move cursor", th.g("←", "<"), th.g("→", ">")),
-                th.dim(),
-            ),
-            Line::styled("Enter connect   Esc cancel", th.dim()),
-            Line::styled("No password or encryption: use it only on a", th.dim()),
-            Line::styled("network you trust.", th.dim()),
-        ]),
-        inner,
-    );
+    let mut lines = vec![
+        input_line(th, "Address  ", &e.host, e.field == 0),
+        input_line(th, "Port     ", &e.port, e.field == 1),
+        Line::raw(""),
+        Line::styled(
+            format!("Tab switches field   {}{} move cursor", th.g("←", "<"), th.g("→", ">")),
+            th.dim(),
+        ),
+        Line::styled("Enter connect   Esc cancel", th.dim()),
+    ];
+    lines.extend(wrap(note, inner.width as usize).into_iter().map(|l| Line::styled(l, th.dim())));
+    f.render_widget(Paragraph::new(lines), inner);
 }
 
 fn draw_nav(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
@@ -207,6 +221,7 @@ fn draw_nav(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
 fn draw_status(f: &mut Frame, app: &App, th: &Th, area: Rect) {
     let ud = th.g("↑↓", "Up/Dn");
     let hint: Vec<(&str, &str)> = match (&app.overlay, app.focus) {
+        _ if app.prompt().is_some() => vec![(ud, "move"), ("Enter", "choose"), ("Esc", "cancel")],
         (Overlay::Browser(b), _) if b.in_input => vec![("Tab", "complete"), ("Enter", "open/add"), ("Esc", "list")],
         (Overlay::Browser(b), _) if b.purpose.multi() => vec![
             ("type", "find"),
@@ -235,7 +250,11 @@ fn draw_status(f: &mut Frame, app: &App, th: &Th, area: Rect) {
             ("Esc", "clear/close"),
         ],
         (Overlay::Ps3(_), _) => vec![("Tab", "field"), ("Enter", "connect"), ("Esc", "cancel")],
-        (Overlay::Help, _) => vec![("any key", "close")],
+        (Overlay::Help, _) => vec![("f", "first steps"), ("any other key", "close")],
+        (Overlay::FirstSteps, _) => vec![("1-5", "go to page"), ("any other key", "close")],
+        (Overlay::Details(_), _) => vec![(ud, "scroll"), ("Esc", "close")],
+        (Overlay::Name(_), _) => vec![("Enter", "save"), ("Esc", "cancel")],
+        (Overlay::Sure(_), _) => vec![("y", "remove"), ("Esc", "keep")],
         (_, Focus::Nav) => vec![
             (ud, "page"),
             ("Tab/Enter", "to page"),
@@ -278,7 +297,15 @@ fn draw_status(f: &mut Frame, app: &App, th: &Th, area: Rect) {
                 ("x", "clear"),
                 ("?", "help"),
             ],
-            Page::Results => vec![(ud, "select"), ("o", "open folder"), ("Tab", "nav"), ("?", "help")],
+            Page::Results => vec![
+                (ud, "select"),
+                ("Enter", "details"),
+                ("n", "name"),
+                ("r", "run again"),
+                ("o", "folder"),
+                ("d", "remove"),
+                ("?", "help"),
+            ],
             Page::Measure => vec![
                 ("v", "converter"),
                 ("p", "profile"),
@@ -425,6 +452,16 @@ fn selected_text(m: &Model, row: usize) -> Option<String> {
     })
 }
 
+fn mark(th: &Th, s: State) -> &'static str {
+    match s {
+        State::Done => th.g("✓ ", "+ "),
+        State::Failed => th.g("✗ ", "x "),
+        State::Cancelled => th.g("– ", "- "),
+        State::Running => th.g("▶ ", "> "),
+        State::Queued => th.g("· ", ". "),
+    }
+}
+
 fn draw_queue(f: &mut Frame, app: &mut App, th: &Th, area: Rect, focused: bool) {
     let page = app.model.page;
     let si = if page == Page::Convert { 0 } else { 1 };
@@ -453,14 +490,13 @@ fn draw_queue(f: &mut Frame, app: &mut App, th: &Th, area: Rect, focused: bool) 
         }
     }
     {
-        let od = if app.model.out_dir.is_empty() {
-            "Not chosen (default used)".to_string()
-        } else {
-            app.model.out_dir.clone()
+        let od = match app.model.out_dir() {
+            "" => "Not chosen (default used)",
+            d => d,
         };
         head.push(Line::from(vec![
             Span::styled(format!("{:<lw$}", "Output"), th.dim()),
-            Span::raw(trunc(th, &od, w.saturating_sub(lw + if up { 6 } else { 4 }))),
+            Span::raw(trunc(th, od, w.saturating_sub(lw + if up { 6 } else { 4 }))),
             Span::styled("   (o)", th.dim()),
         ]));
     }
@@ -532,14 +568,7 @@ fn draw_queue(f: &mut Frame, app: &mut App, th: &Th, area: Rect, focused: bool) 
                     c.push(it.preset.clone().unwrap_or_else(|| q.preset_name().to_string()));
                 }
                 c.push(gauge(th, it.pct, gw as usize));
-                let mark = match it.state {
-                    State::Done => th.g("✓ ", "+ "),
-                    State::Failed => th.g("✗ ", "x "),
-                    State::Cancelled => th.g("– ", "- "),
-                    State::Running => th.g("▶ ", "> "),
-                    State::Queued => th.g("· ", ". "),
-                };
-                c.push(format!("{}{}", mark, it.state.label()));
+                c.push(format!("{}{}", mark(th, it.state), it.state.label()));
                 Row::new(c)
             })
             .collect();
@@ -569,6 +598,7 @@ fn kv<'a>(th: &Th, k: &'a str, v: Span<'a>) -> Line<'a> {
 
 fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
     let d = &app.model.disc;
+    let v = &d.view;
     // the focused row's label is highlighted, with a pointer, so Enter's target is visible
     let lab = |row: DiscRow, text: &'static str| -> Span<'static> {
         if d.row == row {
@@ -577,159 +607,131 @@ fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
             Span::styled(format!(" {}", text), th.dim())
         }
     };
-    let tab = |on: bool, s: &'static str| {
-        if on {
-            Span::styled(format!(" {} ", s), th.sel())
-        } else {
-            Span::styled(format!(" {} ", s), th.dim())
-        }
-    };
-    let mut head = vec![
-        Line::from(vec![
-            tab(!d.ps3, "ISO file"),
-            Span::raw(" "),
-            tab(d.ps3, "PS3 / SACD Ripper"),
-            Span::styled("   (t)", th.dim()),
-        ]),
-        Line::raw(""),
-    ];
+    let mut tabs = vec![];
+    for s in &v.sources {
+        tabs.push(Span::styled(format!(" {} ", s.label), if s.selected { th.sel() } else { th.dim() }));
+        tabs.push(Span::raw(" "));
+    }
+    tabs.push(Span::styled("  (t)", th.dim()));
+    let mut head = vec![Line::from(tabs), Line::raw("")];
     let w = area.width as usize;
-    if !d.ps3 {
+    let reading = vec![Span::styled(th.words(&v.hint), th.accent())];
+    if !d.ps3() {
         head.push(Line::from(vec![
             lab(DiscRow::Source, "ISO     "),
-            Span::raw(if d.iso.is_empty() {
+            Span::raw(if v.iso_path.is_empty() {
                 "No ISO chosen".to_string()
             } else {
-                trunc(th, &d.iso, w.saturating_sub(24))
+                trunc(th, &v.iso_path, w.saturating_sub(24))
             }),
             Span::styled("   (Enter or i) browse", th.dim()),
         ]));
-        head.push(Line::from(if d.connecting.is_some() {
-            vec![Span::styled("Reading the disc...", th.accent())]
+        head.push(Line::from(if v.loading {
+            reading
         } else {
-            btn(th, "c", "Read again", !d.iso.is_empty())
+            btn(th, "c", "Read again", !v.iso_path.is_empty())
         }));
     } else {
         head.push(Line::from(vec![
             lab(DiscRow::Source, "Address "),
-            Span::raw(if d.host.is_empty() {
+            Span::raw(if v.host.is_empty() {
                 "(not set)".to_string()
             } else {
-                d.host.clone()
+                v.host.clone()
             }),
             Span::styled("  Port ", th.dim()),
-            Span::raw(d.port.clone()),
+            Span::raw(v.port.clone()),
             Span::styled("   (e) edit", th.dim()),
         ]));
-        head.push(Line::from(if d.connecting.is_some() {
-            vec![Span::styled(format!("Connecting{}", th.g("…", "...")), th.accent())]
+        head.push(Line::from(if v.loading {
+            reading
         } else {
-            let mut v = btn(th, "c", "Connect", true);
-            if d.info.is_some() {
-                v.push(Span::styled(format!("{} connected", th.g("●", "*")), th.accent()));
+            let mut b = btn(th, "c", "Connect", true);
+            if v.disc.is_some() {
+                b.push(Span::styled(format!("{} connected", th.g("●", "*")), th.accent()));
             }
-            v
+            b
         }));
     }
-    let visible = d.info.is_some();
-    if visible && !d.lookup.is_empty() {
-        head.push(Line::styled(trunc(th, &d.lookup, w.saturating_sub(2)), th.dim()));
+    if let Some(l) = v.disc.as_ref().map(|i| &i.lookup).filter(|l| !l.is_empty()) {
+        head.push(Line::styled(trunc(th, &th.words(l), w.saturating_sub(2)), th.dim()));
     }
     head.push(Line::raw(""));
     let hh = head.len() as u16;
-    let foot_h = if d.copy.is_some() || d.copied.is_some() || d.err.is_some() {
-        4
-    } else {
-        3
-    };
+    let foot_h = if v.progress.is_some() || v.result.is_some() { 4 } else { 3 };
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(hh), Constraint::Min(0), Constraint::Length(foot_h)])
         .split(area);
     f.render_widget(Paragraph::new(head), rows[0]);
-    if let (Some(info), true) = (&d.info, rows[1].height >= 3) {
+    if let (Some(info), true) = (&v.disc, rows[1].height >= 3) {
         let blk = th.block(th.dim()).title(Span::styled(" Disc ", th.bold()));
         let inner = blk.inner(rows[1]);
         f.render_widget(blk, rows[1]);
-        let shown: Vec<&TrackInfo> = info
-            .tracks
-            .iter()
-            .filter(|t| info.area_names.len() < 2 || d.area_name() == Some("Both") || Some(t.area.as_str()) == d.area_name())
-            .collect();
+        let fact = |label: &str, text: &str| {
+            let text = trunc(th, text, (inner.width as usize).saturating_sub(9));
+            Line::from(vec![Span::styled(format!("{label:<9}"), th.dim()), Span::raw(text)])
+        };
         let mut lines = vec![Line::styled(info.title.clone(), th.bold())];
-        if !info.areas.is_empty() {
-            lines.push(kv(th, "Areas", Span::raw(info.areas.clone())));
+        if !info.artist.is_empty() {
+            lines.push(fact("Artist", &info.artist));
         }
-        if !info.tracks.is_empty() {
-            lines.push(kv(
-                th,
-                "Tracks",
-                Span::raw(if d.area_name() == Some("Both") {
-                    format!("{} in both areas", shown.len())
-                } else if info.area_names.len() > 1 {
-                    format!("{} in {}", shown.len(), d.area_name().unwrap_or(""))
-                } else {
-                    shown.len().to_string()
-                }),
-            ));
+        lines.push(fact("Areas", &info.areas));
+        if !info.shown.is_empty() {
+            let areas: Vec<String> = info
+                .shown
+                .iter()
+                .map(|a| format!("{}: {}, {}", a.name, a.count, a.length))
+                .collect();
+            lines.push(fact("To copy", &areas.join("; ")));
         }
         if !info.note.is_empty() {
-            lines.push(Line::styled(info.note.clone(), th.dim()));
+            lines.push(Line::styled(th.words(&info.note), th.dim()));
         }
-        let avail = inner.height as usize;
-        let tr_rows = avail.saturating_sub(lines.len() + 1);
-        if tr_rows >= 2 && !shown.is_empty() {
+        let tracks: Vec<_> = info.shown.iter().flat_map(|a| a.tracks.iter().map(move |t| (a.name, t))).collect();
+        let tr_rows = (inner.height as usize).saturating_sub(lines.len() + 1);
+        if tr_rows >= 2 && !tracks.is_empty() {
             lines.push(Line::styled(
                 format!("{:<3} {:<18} {:<13} {}", "#", "Title", "Area", "Length"),
                 th.accent(),
             ));
-            for t in shown.into_iter().take(tr_rows) {
+            for (name, t) in tracks.into_iter().take(tr_rows) {
                 lines.push(Line::raw(format!(
                     "{:<3} {:<18} {:<13} {}",
-                    t.no,
+                    t.number,
                     trunc(th, &t.title, 18),
-                    t.area,
-                    t.len
+                    name,
+                    t.length
                 )));
             }
         }
         f.render_widget(Paragraph::new(lines), inner);
-    } else if !visible {
-        let msg = match (&d.err, d.ps3) {
-            (Some(e), _) => format!("Could not read the disc: {}", e),
-            (None, true) => "Connect to see the disc.".to_string(),
-            (None, false) => "Choose an ISO to see the disc.".to_string(),
-        };
-        f.render_widget(Paragraph::new(Line::styled(msg, th.dim())).wrap(Wrap { trim: true }), rows[1]);
+    } else if v.disc.is_none() && !v.loading {
+        let style = if v.failed { th.accent() } else { th.dim() };
+        f.render_widget(
+            Paragraph::new(Line::styled(th.words(&v.hint), style)).wrap(Wrap { trim: true }),
+            rows[1],
+        );
     }
-    let od = if app.model.out_dir.is_empty() {
-        "default".to_string()
-    } else {
-        app.model.out_dir.clone()
-    };
-    let area_txt = match d.area_name() {
-        Some(a) if d.info.as_ref().map(|i| i.area_names.len()).unwrap_or(0) > 1 => {
-            format!(
-                "{}Area {}  (a)   ",
-                if d.row == DiscRow::Area { th.g("▸", ">") } else { "" },
-                pick(th, a)
-            )
-        }
-        _ => String::new(),
+    let od = if v.out_dir.is_empty() { "default" } else { &v.out_dir };
+    let area_txt = match chosen(d.areas()) {
+        "" => String::new(),
+        a => format!(
+            "{}Area {}  (a)   ",
+            if d.row == DiscRow::Area { th.g("▸", ">") } else { "" },
+            pick(th, a)
+        ),
     };
     let mut foot = vec![
         Line::from(vec![
             lab(DiscRow::Output, "Output  "),
-            Span::raw(trunc(th, &od, w.saturating_sub(12))),
+            Span::raw(trunc(th, od, w.saturating_sub(12))),
             Span::styled("   (o)", th.dim()),
         ]),
         Line::from(
             vec![
                 lab(DiscRow::Format, "Format  "),
-                Span::styled(
-                    pick(th, app.model.formats().get(d.fmt).map(|s| s.as_str()).unwrap_or("")),
-                    th.bold(),
-                ),
+                Span::styled(pick(th, chosen(&v.formats)), th.bold()),
                 Span::styled("  (f)    ", th.dim()),
             ]
             .into_iter()
@@ -742,69 +744,281 @@ fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
             } else {
                 Span::raw(" ")
             }))
-            .chain(btn(th, "y", "Copy", visible && d.copy.is_none()))
-            .chain(btn(th, "x", "Cancel", d.copy.is_some()))
+            .chain(btn(th, "y", "Copy", v.can_copy))
+            .chain(btn(th, "x", "Cancel", v.can_cancel))
             .collect::<Vec<_>>(),
         ),
     ];
-    if let Some((_, pct)) = d.copy {
-        foot.insert(0, {
-            // the gauge is always shown; before the first sector is written the status line (a wait for
-            // the MusicBrainz lookup, a busy service) follows it
-            let gw = w.saturating_sub(12).min(50);
-            let mut spans = vec![Span::styled("Copying  ", th.dim()), Span::raw(gauge(th, pct, gw))];
-            if pct < 0.5 && !d.note.is_empty() {
-                spans.push(Span::styled(
-                    format!("  {}", trunc(th, &d.note, w.saturating_sub(gw + 12))),
+    if let Some(p) = &v.progress {
+        // the gauge is always shown; what is going on follows it (the gauge has the percentage already)
+        let gw = if w >= 84 { 50 } else { w / 3 + 5 };
+        let label = if p.pct.is_none() || !v.can_cancel { p.label.as_str() } else { "" };
+        let words: Vec<&str> = [label, &p.message].into_iter().filter(|s| !s.is_empty()).collect();
+        foot.insert(
+            0,
+            Line::from(vec![
+                Span::styled("Copying  ", th.dim()),
+                Span::raw(gauge(th, p.pct.unwrap_or(0.0), gw)),
+                Span::styled(
+                    format!("  {}", trunc(th, &th.words(&words.join(" ")), w.saturating_sub(gw + 12))),
                     th.dim(),
-                ));
-            }
-            Line::from(spans)
-        });
-    } else if let Some(p) = &d.copied {
-        foot.insert(
-            0,
-            Line::styled(
-                format!("{} Copy finished: {}", th.g("✓", "+"), trunc(th, p, w.saturating_sub(18))),
-                th.accent(),
-            ),
+                ),
+            ]),
         );
-    } else if let Some(e) = &d.err {
-        foot.insert(
-            0,
-            Line::styled(format!("{} {}", th.g("✗", "x"), trunc(th, e, w.saturating_sub(4))), th.accent()),
-        );
+    } else if let Some(r) = &v.result {
+        let text = [r.text.as_str(), &r.folder]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+        let line = format!("{}{}: {}", mark(th, r.state), r.label, th.words(&text.join(" - ")));
+        foot.insert(0, Line::styled(trunc(th, &line, w), th.accent()));
     }
     f.render_widget(Paragraph::new(foot), rows[2]);
 }
 
+/// The question about files that are there already.
+fn draw_prompt(f: &mut Frame, p: &PromptView, marked: usize, th: &Th, area: Rect) {
+    let w = 64.min(area.width);
+    let tw = (w as usize).saturating_sub(4);
+    let mut lines: Vec<Line> = wrap(&th.words(&p.text), tw)
+        .into_iter()
+        .map(|l| Line::raw(format!(" {}", trunc(th, &l, tw))))
+        .collect();
+    lines.push(Line::raw(""));
+    for (i, c) in p.choices.iter().enumerate() {
+        lines.push(if i == marked {
+            Line::styled(format!(" {} {} ", th.g("▸", ">"), c.label), th.sel())
+        } else {
+            Line::raw(format!("   {}", c.label))
+        });
+    }
+    lines.push(Line::raw(""));
+    lines.extend(wrap(p.hint, tw).into_iter().map(|l| Line::styled(format!(" {l}"), th.dim())));
+    lines.push(Line::styled(format!(" Enter choose   Esc {}", p.cancel), th.dim()));
+    let r = center(area, w, lines.len() as u16 + 2);
+    f.render_widget(Clear, r);
+    let blk = th.block(th.accent()).title(Span::styled(format!(" {} ", p.title), th.accent()));
+    let inner = blk.inner(r);
+    f.render_widget(blk, r);
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
 fn draw_results(f: &mut Frame, app: &mut App, th: &Th, area: Rect, focused: bool) {
-    if app.model.results.is_empty() {
-        f.render_widget(
-            Paragraph::new(Line::styled("Nothing yet. Finished conversions show up here.", th.dim())),
-            area,
-        );
+    let r = &app.model.runs;
+    let w = area.width as usize;
+    let Some(list) = &r.list else {
+        f.render_widget(Paragraph::new(Line::styled(th.words("Loading…"), th.dim())), area);
+        return;
+    };
+    let mut head = vec![Line::from(vec![
+        Span::styled("Keep    ", th.dim()),
+        Span::styled(pick(th, &runs::keep_words(list.keep)), th.bold()),
+        Span::styled("   (m)   Runs you name stay.", th.dim()),
+    ])];
+    let mut warn = |s: &str| head.extend(wrap(s, w).into_iter().map(|l| Line::styled(l, th.accent())));
+    if list.over > 0 {
+        warn(&format!("{} Press t to remove the oldest.", list.over_text));
+    }
+    if !list.problem.is_empty() {
+        warn(&list.problem);
+    }
+    if let Some(a) = r.again.first() {
+        let more = match r.again.len() - 1 {
+            0 => String::new(),
+            n => format!(", {n} more waiting"),
+        };
+        let tail = format!(" {:.0}%{more}   (x cancels)", a.pct);
+        let title = trunc(th, &a.title, w.saturating_sub(tail.len() + 13));
+        head.push(Line::raw(format!("Running now: {title}{tail}")));
+    }
+    head.push(Line::raw(""));
+    let parts = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(head.len() as u16), Constraint::Min(2)])
+        .split(area);
+    f.render_widget(Paragraph::new(head), parts[0]);
+    if list.runs.is_empty() {
+        let text = "Nothing yet. When a job finishes, it shows up here: what it did, how long it took and where the files are.";
+        f.render_widget(Paragraph::new(Line::styled(text, th.dim())).wrap(Wrap { trim: true }), parts[1]);
         return;
     }
-    let rows: Vec<Row> = app
-        .model
-        .results
-        .iter()
-        .map(|r| Row::new(vec![r.name.clone(), r.preset.clone(), format!("{:.1} s", r.secs), r.dir.clone()]))
-        .collect();
-    let t = Table::new(
-        rows,
-        [
-            Constraint::Min(26),
-            Constraint::Length(23),
-            Constraint::Length(8),
-            Constraint::Min(14),
-        ],
-    )
-    .header(Row::new(vec!["Name", "Preset", "Time", "Folder (o opens)"]).style(th.accent()))
-    .row_highlight_style(if focused { th.sel() } else { Style::new() });
-    let mut ts = TableState::default().with_selected(Some(app.sel[2].min(app.model.results.len() - 1)));
-    f.render_stateful_widget(t, area, &mut ts);
+    let (settings, took) = (area.width >= 70, area.width >= 84);
+    let mut widths = vec![Constraint::Min(14)];
+    let mut hdr = vec!["Run"];
+    if settings {
+        widths.push(Constraint::Length(22));
+        hdr.push("Settings");
+    }
+    widths.push(Constraint::Length(13));
+    hdr.push("Finished");
+    if took {
+        widths.push(Constraint::Length(11));
+        hdr.push("Took");
+    }
+    widths.push(Constraint::Length(11));
+    hdr.push("Outcome");
+    let now = now();
+    let rows = list.runs.iter().map(|r| {
+        let mut c = vec![runs::title(r).to_string()];
+        if settings {
+            c.push(r.result.preset.clone());
+        }
+        c.push(runs::ago(r.ended, now));
+        if took {
+            c.push(runs::took(r.result.duration_ms));
+        }
+        c.push(outcome(th, r));
+        Row::new(c)
+    });
+    let t = Table::new(rows, widths)
+        .header(Row::new(hdr).style(th.accent()))
+        .row_highlight_style(if focused { th.sel() } else { Style::new() });
+    let mut ts = TableState::default().with_selected(Some(r.sel));
+    f.render_stateful_widget(t, parts[1], &mut ts);
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn outcome(th: &Th, r: &Run) -> String {
+    let s = match r.result.outcome {
+        Outcome::Done => State::Done,
+        Outcome::Failed(_) => State::Failed,
+        Outcome::Cancelled => State::Cancelled,
+    };
+    format!("{}{}", mark(th, s), s.label())
+}
+
+/// One kept run in full.
+fn draw_details(f: &mut Frame, d: &mut Details, th: &Th, area: Rect) {
+    let (run, res) = (&d.run, &d.run.result);
+    let w = 76.min(area.width);
+    let vw = (w as usize).saturating_sub(4 + 17).max(8);
+    let mut lines: Vec<Line> = vec![];
+    // long values go on in the next line; a path has no spaces to break at
+    let mut fact = |name: &str, value: &str| {
+        let mut name = name;
+        for part in wrap(value, vw) {
+            let chars: Vec<char> = part.chars().collect();
+            for piece in chars.chunks(vw) {
+                lines.push(Line::from(vec![
+                    Span::styled(format!(" {name:<17}"), th.dim()),
+                    Span::raw(piece.iter().collect::<String>()),
+                ]));
+                name = "";
+            }
+        }
+    };
+    if !run.name.is_empty() {
+        fact("File", &res.name);
+    }
+    fact("Job", res.kind.label());
+    fact("Input", &res.input);
+    fact("Outcome", &outcome(th, run));
+    fact("", runs::why(run));
+    let at = dsdbox_core::support_log::utc(std::time::UNIX_EPOCH + std::time::Duration::from_secs(run.ended));
+    let at = at.replace('T', " ");
+    let day = at.get(..16).unwrap_or(&at);
+    fact("Finished", &format!("{}, at {day} UTC", runs::ago(run.ended, now())));
+    fact("Took", &runs::took(res.duration_ms));
+    fact("Folder", &res.out_dir);
+    for (i, file) in res.outputs.iter().take(20).enumerate() {
+        let name = std::path::Path::new(file)
+            .file_name()
+            .map_or(file.clone(), |n| n.to_string_lossy().into_owned());
+        fact(if i == 0 { "Files" } else { "" }, &name);
+    }
+    if res.outputs.len() > 20 {
+        fact("", &format!("and {} more", res.outputs.len() - 20));
+    }
+    for (name, value) in runs::settings(&run.spec) {
+        fact(name, &value);
+    }
+    let r = center(area, w, lines.len() as u16 + 4);
+    f.render_widget(Clear, r);
+    let name = trunc(th, runs::title(run), (w as usize).saturating_sub(6));
+    let blk = th.block(th.accent()).title(Span::styled(format!(" {name} "), th.accent()));
+    let inner = blk.inner(r);
+    f.render_widget(blk, r);
+    let parts = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(1), Constraint::Length(2)])
+        .split(inner);
+    d.top = d.top.min((lines.len() as u16).saturating_sub(parts[0].height));
+    f.render_widget(Paragraph::new(lines).scroll((d.top, 0)), parts[0]);
+    let keys = " n name   r run again   o folder   d remove   Esc close";
+    f.render_widget(Paragraph::new(vec![Line::raw(""), Line::styled(keys, th.dim())]), parts[1]);
+}
+
+/// A small dialog: a title and lines.
+fn draw_box(f: &mut Frame, title: &str, lines: Vec<Line>, th: &Th, area: Rect) {
+    let r = center(area, 68, lines.len() as u16 + 2);
+    f.render_widget(Clear, r);
+    let blk = th.block(th.accent()).title(Span::styled(format!(" {title} "), th.accent()));
+    let inner = blk.inner(r);
+    f.render_widget(blk, r);
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_name(f: &mut Frame, e: &NameEdit, th: &Th, area: Rect) {
+    let lines = vec![
+        Line::styled(format!(" {}", trunc(th, &e.file, 62)), th.dim()),
+        input_line(th, " Name  ", &e.input, true),
+        Line::raw(""),
+        Line::styled(" Enter save   Esc cancel   An empty name takes the name away.", th.dim()),
+    ];
+    draw_box(f, "Name this run", lines, th, area);
+}
+
+fn draw_sure(f: &mut Frame, s: &Sure, th: &Th, area: Rect) {
+    let tw = 64.min(area.width as usize).saturating_sub(4);
+    let (title, yes) = match s {
+        Sure::Remove { title, .. } => (
+            format!("Remove {}?", trunc(th, title, tw.saturating_sub(10))),
+            "remove it".to_string(),
+        ),
+        Sure::Oldest(n) => (
+            format!("Remove the {} without a name?", runs::oldest_runs(*n)),
+            format!("remove {}", runs::some_runs(*n)),
+        ),
+    };
+    let text = "This takes the list entry away. The files that were made stay where they are.";
+    let mut lines: Vec<Line> = wrap(text, tw).into_iter().map(|l| Line::raw(format!(" {l}"))).collect();
+    lines.push(Line::raw(""));
+    lines.push(Line::styled(format!(" y {yes}   Esc keep"), th.dim()));
+    draw_box(f, &title, lines, th, area);
+}
+
+fn draw_first_steps(f: &mut Frame, out_dir: &str, th: &Th, area: Rect) {
+    let tw = 64.min(area.width as usize).saturating_sub(2);
+    let mut lines: Vec<Line> = vec![];
+    let mut text = |s: &str| {
+        lines.extend(wrap(s, tw).into_iter().map(|l| Line::raw(format!(" {l}"))));
+        lines.push(Line::raw(""));
+    };
+    text("dsdbox works with DSD, the sound format of Super Audio CDs. DSD files end in .dsf or .dff.");
+    text("Not sure? Press 2 for Convert, a to add your files and s to start. The files you add are only read.");
+    text(&format!("New files go to {out_dir}. Press o on a page to change that."));
+    let page = |key: &'static str, name: &'static str, what: &'static str| {
+        Line::from(vec![
+            Span::styled(format!(" {key} "), th.key()),
+            Span::styled(format!("{name:<12}"), th.bold()),
+            Span::raw(what),
+        ])
+    };
+    lines.extend([
+        page("1", "Copy a disc", "get the tracks out of an .iso, or a disc in a PS3"),
+        page("2", "Convert", "make FLAC, WAV or other files for ordinary players"),
+        page("3", "Upsample", "make DSD files with a higher rate"),
+        page("4", "Measure", "check what a converter does to your files"),
+        page("5", "Results", "every finished job, to look up or run again"),
+        Line::raw(""),
+        Line::styled(" Any other key closes this. To see it again, press ? and then f.", th.dim()),
+    ]);
+    draw_box(f, "What do you want to do?", lines, th, area);
 }
 
 fn draw_measure(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
@@ -884,7 +1098,7 @@ fn draw_help(f: &mut Frame, m: &Model, th: &Th, area: Rect) {
         k("Tab", "switch between page list and page"),
         k("arrows / hjkl", "move; left / right = back to list / into page"),
         k("Esc", "close dialog, or back to the page list"),
-        k("?", "this help"),
+        k("?", "this help; then f for the first steps"),
         k("q, Ctrl-C", "quit"),
         Line::raw(""),
         k("a / o / p", "queues: add files / output folder / preset"),
@@ -893,6 +1107,8 @@ fn draw_help(f: &mut Frame, m: &Model, th: &Th, area: Rect) {
         k("t i e c f a o", "disc: source, ISO, PS3, connect, format, area, output"),
         k("Enter", "disc: start the copy; x cancels"),
         k("v p r x", "Measure: converter, profile, run, cancel"),
+        k("Enter n r o d", "Results: details, name, run again, folder, remove"),
+        k("m t x", "Results: how many to keep, remove the oldest, cancel"),
         Line::raw(""),
         Line::styled("File browser: arrows/hjkl move, Enter opens a folder or adds a file.", th.dim()),
         Line::styled("Space marks files (A marks all, u clears), Enter adds every marked file.", th.dim()),

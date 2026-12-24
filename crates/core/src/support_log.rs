@@ -195,7 +195,7 @@ fn make_private(path: &Path) {
 }
 
 /// `2026-12-23T16:30:00Z`
-fn utc(t: SystemTime) -> String {
+pub fn utc(t: SystemTime) -> String {
     let s = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let (days, s) = (s / 86_400, s % 86_400);
     // civil date from days since 1970-01-01, with years that start in March

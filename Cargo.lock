@@ -1229,6 +1229,7 @@ dependencies = [
  "clap_complete",
  "clap_mangen",
  "dirs",
+ "dsdbox-app",
  "dsdbox-core",
  "dsdbox-sacd",
  "libc",
@@ -1236,6 +1237,16 @@ dependencies = [
  "rustix",
  "serde_json",
  "signal-hook",
+ "tempfile",
+]
+
+[[package]]
+name = "dsdbox-app"
+version = "0.1.0"
+dependencies = [
+ "dsdbox-core",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 
@@ -1264,6 +1275,7 @@ dependencies = [
 name = "dsdbox-gui"
 version = "0.1.0"
 dependencies = [
+ "dsdbox-app",
  "dsdbox-core",
  "futures-lite",
  "serde",

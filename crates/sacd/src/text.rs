@@ -13,6 +13,11 @@ fn invisible(c: char) -> bool {
     )
 }
 
+/// Whether `c` is one of the invisible characters (categories Cc, Cf, Cs, Co, Cn, Zl, Zp).
+pub fn is_invisible(c: char) -> bool {
+    invisible(c)
+}
+
 /// Controls and line/paragraph separators become a space (words stay apart); the other
 /// invisible characters vanish.
 fn drop_invisible(s: &str) -> String {
@@ -104,6 +109,23 @@ pub fn for_terminal(s: &str) -> String {
     o
 }
 
+/// JSON text for the terminal: DEL, the C1 controls, bidi overrides and every other invisible character become `\uXXXX`
+/// escapes (a surrogate pair above U+FFFF), which serde_json leaves raw. Such a character can only be inside a string of
+/// valid JSON, so the parsed value stays the same. Layout (line feeds) is kept; serde_json escapes the C0 controls itself.
+pub fn json_for_terminal(json: &str) -> String {
+    let mut o = String::with_capacity(json.len());
+    for c in json.chars() {
+        if c >= '\u{7f}' && invisible(c) {
+            for u in c.encode_utf16(&mut [0; 2]) {
+                o.push_str(&format!("\\u{u:04x}"));
+            }
+        } else {
+            o.push(c);
+        }
+    }
+    o
+}
+
 /// Windows device names, reserved with any extension: `CON`, `nul.txt`, `COM1`, `COM¹`.
 pub(crate) fn is_windows_device(s: &str) -> bool {
     let stem = s.split('.').next().unwrap_or("").trim_end_matches([' ', '.']);
@@ -134,6 +156,22 @@ mod tests {
         assert_eq!(name_component("a/b$"), "a-b_");
         assert_eq!(name_component(""), "_");
         assert_eq!(name_component("..."), "_");
+    }
+    #[test]
+    fn json_keeps_its_value_without_raw_invisible_characters() {
+        let v = serde_json::json!({
+            "title\u{85}": "a\u{9b}31m \u{7f}\u{202e}\\\u{9b} \"é\u{1b}\n \u{e0001} 音 \u{1f3b5}",
+            "n": [1, null],
+        });
+        for raw in [v.to_string(), serde_json::to_string_pretty(&v).unwrap()] {
+            assert!(raw.contains('\u{9b}'), "serde_json leaves C1 raw");
+            let safe = json_for_terminal(&raw);
+            assert!(!safe.chars().any(|c| c != '\n' && is_invisible(c)), "{safe:?}");
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&safe).unwrap(), v);
+            for e in ["\\u009b", "\\u007f", "\\u202e", "\\udb40\\udc01", "é", "音", "\u{1f3b5}"] {
+                assert!(safe.contains(e), "{e} in {safe}");
+            }
+        }
     }
     #[test]
     fn devices() {

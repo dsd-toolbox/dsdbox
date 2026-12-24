@@ -1489,7 +1489,7 @@ fn analyse_refuses_an_aiff_with_too_many_channels() {
             assert_eq!(state, JobState::Done, "{channels} channels: {outcome:?}");
         } else {
             assert_eq!(state, JobState::Failed, "{channels} channels");
-            let says = format!("the file says it has {channels} channels");
+            let says = format!("The file says it has {channels} channels");
             assert!(matches!(&outcome, Outcome::Failed(m) if m.contains(&says)), "{outcome:?}");
         }
     }

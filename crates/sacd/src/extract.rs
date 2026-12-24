@@ -7,7 +7,7 @@
 use crate::error::{Error, Result};
 use crate::event::{Event, Gap};
 use crate::id3;
-use crate::info::area_name;
+use crate::info::{area_name, fingerprint};
 use crate::musicbrainz::{self, Client, Fetch, Live};
 use crate::naming::{self, NamingOptions};
 use crate::ps3::CancelToken;
@@ -137,7 +137,8 @@ pub struct Options {
     pub cover_file: String,
     /// The network client for MusicBrainz and the Cover Art Archive (default: the live service).
     pub fetch: Option<FetchHandle>,
-    /// A lookup made earlier (see [`lookup_areas`]): the copy uses it and asks the service nothing.
+    /// A lookup made earlier (see [`lookup_areas`]): the copy uses it and asks the service nothing. One made for
+    /// another disc is left out, with a note; `musicbrainz` then says whether the service is asked.
     pub prefetched: Option<Arc<Prefetched>>,
     /// A file that is already there is kept and the new one gets ` (2)` (with `overwrite`, the file is
     /// replaced; with neither, it is skipped).
@@ -159,6 +160,8 @@ pub struct PrefetchedArea {
 /// The lookups of a disc, one per area.
 #[derive(Clone, Debug, Default)]
 pub struct Prefetched {
+    /// The disc that was looked up: its [`fingerprint`].
+    pub disc: String,
     pub areas: Vec<PrefetchedArea>,
 }
 
@@ -756,7 +759,10 @@ pub fn lookup_areas(src: &dyn DiscSource, o: &Options, cancel: &CancelToken, on_
     let toc = disc.toc().clone();
     let live = Live::new();
     let handle: Option<Arc<dyn Fetch>> = o.fetch.as_ref().map(|h| Arc::clone(&h.0));
-    let mut out = Prefetched::default();
+    let mut out = Prefetched {
+        disc: fingerprint(&toc),
+        areas: Vec::new(),
+    };
     for area in toc.areas.iter().filter(|a| match o.areas {
         Areas::Stereo => a.slot == Slot::TwoChannel,
         Areas::Multichannel => a.slot != Slot::TwoChannel,
@@ -853,9 +859,18 @@ pub fn copy(src: &dyn DiscSource, o: &Options, cancel: &CancelToken, on_event: &
     let live = Live::new();
     let handle: Option<Arc<dyn Fetch>> = o.fetch.as_ref().map(|h| Arc::clone(&h.0));
     let mut covers: Vec<(Slot, musicbrainz::Picture)> = Vec::new();
+    let prefetched = o.prefetched.as_ref().filter(|p| p.disc == fingerprint(&toc));
+    if o.prefetched.is_some() && prefetched.is_none() {
+        emit(
+            on_event,
+            Event::Note {
+                message: "this is not the disc that was looked up before; its MusicBrainz names are not used".into(),
+            },
+        );
+    }
     for area in &areas {
         let aname = area_name(area.slot);
-        let matched = if let Some(p) = o.prefetched.as_ref().and_then(|p| p.area(area.slot)) {
+        let matched = if let Some(p) = prefetched.and_then(|p| p.area(area.slot)) {
             for (warn, message) in &p.messages {
                 let message = message.clone();
                 emit(

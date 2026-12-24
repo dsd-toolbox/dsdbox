@@ -205,6 +205,63 @@ fn file_names_are_escaped_on_the_terminal() {
     }
 }
 
+/// The same for `--json`: serde_json leaves DEL, C1 controls and bidi overrides raw. The parsed text is unchanged.
+#[test]
+fn json_output_has_no_raw_terminal_controls() {
+    let raw = ['\u{7f}', '\u{9b}', '\u{202e}'];
+    let clean = |o: &Output| {
+        let t = String::from_utf8(o.stdout.clone()).expect("UTF-8");
+        assert!(!t.contains(raw), "{t:?}");
+        t
+    };
+    let dir = tempfile::tempdir().unwrap();
+
+    // Disc text: "Album title" in the three copies of the master text, ISO 8859-1.
+    let mut image = std::fs::read(testdata("full-text.iso")).unwrap();
+    let title = b"Album title";
+    let at: Vec<usize> = (0..image.len()).filter(|&i| image[i..].starts_with(title)).collect();
+    assert_eq!(at.len(), 3);
+    for i in at {
+        image[i..i + title.len()].copy_from_slice(b"Al\x9b\x7fm title");
+    }
+    let iso = dir.path().join("disc.iso");
+    std::fs::write(&iso, image).unwrap();
+    let iso = iso.to_str().unwrap();
+    let o = run(&mut dsdbox(&["info", "--json", iso]));
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let v: serde_json::Value = serde_json::from_str(&clean(&o)).expect("JSON");
+    assert_eq!(v["disc"]["text"]["album_title"], "Al\u{9b}\u{7f}m title");
+
+    // An event line of a copy: the plan names the output folder.
+    let name = "o\u{7f}\u{9b}31m\u{202e}x";
+    let out = dir.path().join(name);
+    let o = run(&mut dsdbox(&[
+        "copy",
+        "--json",
+        "--no-musicbrainz",
+        "-o",
+        out.to_str().unwrap(),
+        iso,
+    ]));
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let events: Vec<serde_json::Value> = clean(&o).lines().map(|l| serde_json::from_str(l).expect("JSON")).collect();
+    let plan = events.iter().find(|e| e["event"] == "plan").expect("a plan");
+    assert!(plan["dirs"][0].as_str().unwrap().contains(name), "{plan}");
+
+    // The error line of a copy, and a failed job: both name the input.
+    let gone = dir.path().join(format!("{name}.iso"));
+    let o = run(&mut dsdbox(&["copy", "--json", gone.to_str().unwrap()]));
+    assert_eq!(o.status.code(), Some(1));
+    let v: serde_json::Value = serde_json::from_str(clean(&o).lines().last().unwrap()).expect("JSON");
+    assert_eq!(v["event"], "error");
+    assert!(v["message"].as_str().unwrap().contains(name), "{v}");
+    let gone = dir.path().join(format!("{name}.dsf"));
+    let o = run(&mut dsdbox(&["measure", "--json", gone.to_str().unwrap()]));
+    assert_eq!(o.status.code(), Some(1));
+    let v: serde_json::Value = serde_json::from_str(clean(&o).lines().next().unwrap()).expect("JSON");
+    assert!(v["input"].as_str().unwrap().contains(name), "{v}");
+}
+
 #[test]
 fn converters_are_listed_as_text_and_json() {
     let empty = tempfile::tempdir().unwrap();

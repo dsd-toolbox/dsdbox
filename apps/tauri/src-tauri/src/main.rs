@@ -1,18 +1,23 @@
 // dsdbox desktop app. GPL-3.0-or-later. A thin shell over dsdbox-core.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod copy_page;
+mod library_page;
 mod open_folder;
 
+use copy_page::CopyPage;
+use dsdbox_app::copy::{Intent, ViewModel};
+use dsdbox_app::library;
 use dsdbox_core::added_converters::CHECK_LIMIT;
 use dsdbox_core::launch::file_arg;
-use dsdbox_core::settings::added_converters_path;
+use dsdbox_core::settings::{added_converters_path, runs_path};
 use dsdbox_core::support_log::{log_panics, SupportLog};
 use dsdbox_core::{
-    AddedCheck, AddedConverters, AddedList, ConverterSearch, Core, DiscInfo, Estimate, Event, ExistingCheck, Job, JobId, JobResult,
-    JobSpec, MeasureStatus, Ps3Status, StartCheck, ToolKind,
+    AddedCheck, AddedConverters, AddedList, ConverterSearch, Core, Estimate, Event, ExistingCheck, Job, JobId, JobResult, JobSpec,
+    MeasureStatus, Run, RunHistory, RunList, StartCheck, ToolKind,
 };
+use library_page::LibraryPage;
 use serde::Serialize;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 #[cfg(target_os = "macos")]
@@ -24,7 +29,10 @@ mod window_size;
 
 struct App {
     core: Core,
+    copy: CopyPage,
+    library: LibraryPage,
     added: Arc<AddedConverters>,
+    runs: Arc<RunHistory>,
     /// A file named on the command line, until the web view has asked for it.
     open: Mutex<Option<String>>,
 }
@@ -129,24 +137,36 @@ fn retry(app: State<App>, id: JobId) -> Option<JobId> {
     app.core.retry(id)
 }
 
+// The Copy a disc page: the web view sends what the user did and draws the view it gets back (event `copy-view`).
+
 #[tauri::command]
-fn probe_iso(app: State<App>, path: String) -> Result<DiscInfo, String> {
-    app.core.probe_iso(&PathBuf::from(path))
+fn copy_view(app: State<App>) -> ViewModel {
+    app.copy.view()
 }
 
 #[tauri::command]
-fn lookup_iso(app: State<App>, path: String) {
-    app.core.lookup_iso(&PathBuf::from(path));
+fn dispatch(handle: tauri::AppHandle, app: State<App>, intent: Intent) -> Result<(), String> {
+    if matches!(intent, Intent::Reply(_)) {
+        return Err("Only the engine answers.".into());
+    }
+    app.copy.send(&handle, intent);
+    Ok(())
+}
+
+// The Library page, in the same way (event `library-view`).
+
+#[tauri::command]
+fn library_view(app: State<App>) -> library::ViewModel {
+    app.library.view()
 }
 
 #[tauri::command]
-fn lookup_ps3(app: State<App>, host: String, port: u16) {
-    app.core.lookup_ps3(&host, port);
-}
-
-#[tauri::command]
-fn lookup_cancel(app: State<App>, key: String) {
-    app.core.lookup_cancel(&key);
+fn library_dispatch(handle: tauri::AppHandle, app: State<App>, intent: library::Intent) -> Result<(), String> {
+    if matches!(intent, library::Intent::Reply(_)) {
+        return Err("Only the engine answers.".into());
+    }
+    app.library.send(&handle, intent);
+    Ok(())
 }
 
 #[tauri::command]
@@ -171,19 +191,6 @@ async fn check_start(app: State<'_, App>, specs: Vec<JobSpec>) -> Result<StartCh
     tauri::async_runtime::spawn_blocking(move || core.check_start(&specs))
         .await
         .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn ps3_status(app: State<App>, host: String, port: u16) -> Ps3Status {
-    app.core.ps3_status(&host, port)
-}
-
-#[tauri::command]
-async fn probe_ps3(app: State<'_, App>, host: String, port: u16) -> Result<DiscInfo, String> {
-    let core = app.core.clone();
-    tauri::async_runtime::spawn_blocking(move || core.probe_ps3(&host, port))
-        .await
-        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -243,6 +250,59 @@ async fn check_converter(app: State<'_, App>, id: u32) -> Result<AddedCheck, Str
 #[tauri::command]
 async fn remove_converter(app: State<'_, App>, id: u32) -> Result<(), String> {
     with_added(app, move |a| a.remove(id)).await
+}
+
+// The kept runs. A run is named by its number; the page sends no path.
+
+/// Runs `f` off the UI thread: a change writes the whole list to the disk.
+async fn with_runs<T: Send + 'static>(
+    app: State<'_, App>,
+    f: impl FnOnce(&RunHistory) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let runs = app.runs.clone();
+    tauri::async_runtime::spawn_blocking(move || f(&runs))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn runs(app: State<'_, App>) -> Result<RunList, String> {
+    with_runs(app, |r| Ok(r.list())).await
+}
+
+#[tauri::command]
+async fn run(app: State<'_, App>, id: u64) -> Result<Run, String> {
+    with_runs(app, move |r| r.get(id)).await
+}
+
+#[tauri::command]
+async fn open_run_folder(app: State<'_, App>, id: u64) -> Result<(), String> {
+    with_runs(app, move |r| open_folder::open_folder(&r.get(id)?.result.out_dir)).await
+}
+
+#[tauri::command]
+async fn rename_run(app: State<'_, App>, id: u64, name: String) -> Result<String, String> {
+    with_runs(app, move |r| r.rename(id, &name)).await
+}
+
+#[tauri::command]
+async fn remove_run(app: State<'_, App>, id: u64) -> Result<(), String> {
+    with_runs(app, move |r| r.remove(id)).await
+}
+
+#[tauri::command]
+async fn set_keep_runs(app: State<'_, App>, keep: u32) -> Result<(), String> {
+    with_runs(app, move |r| r.set_keep(keep)).await
+}
+
+#[tauri::command]
+async fn remove_old_runs(app: State<'_, App>, agreed: usize) -> Result<usize, String> {
+    with_runs(app, move |r| r.remove_oldest(agreed)).await
+}
+
+#[tauri::command]
+async fn set_welcomed(app: State<'_, App>) -> Result<(), String> {
+    with_runs(app, |r| r.set_welcomed()).await
 }
 
 #[tauri::command]
@@ -388,6 +448,8 @@ fn main() {
     #[cfg(target_os = "linux")]
     nvidia_dmabuf_guard();
     let (core, rx) = Core::new();
+    let history = Arc::new(RunHistory::open(runs_path()));
+    core.keep_runs(history.clone());
     // args_os: a file name that is not Unicode must not end the app before it has a window
     let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -420,7 +482,10 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(App {
             core,
+            copy: CopyPage::new(dsdbox_core::default_output_dir()),
+            library: LibraryPage::default(),
             added: Arc::new(AddedConverters::new(added_converters_path())),
+            runs: history,
             open: Mutex::new(open),
         })
         .invoke_handler(tauri::generate_handler![
@@ -436,23 +501,29 @@ fn main() {
             cancel_all,
             remove_job,
             retry,
-            probe_iso,
-            probe_ps3,
+            copy_view,
+            dispatch,
+            library_view,
+            library_dispatch,
             take_open_file,
-            lookup_iso,
-            lookup_ps3,
-            lookup_cancel,
             check_existing,
             estimate,
             check_start,
-            ps3_status,
             measure_status,
             find_converters,
             added_converters,
             add_converter,
             allow_converter,
             check_converter,
-            remove_converter
+            remove_converter,
+            runs,
+            run,
+            open_run_folder,
+            rename_run,
+            remove_run,
+            set_keep_runs,
+            remove_old_runs,
+            set_welcomed
         ])
         .setup(move |app| {
             let l = app.path().app_log_dir().ok().and_then(|d| SupportLog::open(&d).ok()).map(Arc::new);
@@ -502,13 +573,19 @@ fn main() {
                         if let Some(l) = &l {
                             l.event(&ev);
                         }
+                        let copy_news = copy_page::reply(&ev);
                         let name = match &ev {
-                            Event::Job(_) => "job",
-                            Event::Result(_) => "result",
-                            Event::Removed(_) => "removed",
-                            Event::Lookup(_) => "lookup",
+                            Event::Job(_) => Some("job"),
+                            Event::Result(_) => Some("result"),
+                            Event::Removed(_) => Some("removed"),
+                            Event::Lookup(_) => None, // only the Copy a disc page asks for lookups
                         };
-                        let _ = handle.emit(name, ev);
+                        if let Some(name) = name {
+                            let _ = handle.emit(name, ev);
+                        }
+                        if let Some(news) = copy_news {
+                            handle.state::<App>().copy.send(&handle, Intent::Reply(news));
+                        }
                     }
                 });
                 let _ = std::panic::catch_unwind(forward);

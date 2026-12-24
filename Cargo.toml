@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/sacd", "apps/tauri/src-tauri", "apps/tui"]
+members = ["crates/app", "crates/core", "crates/sacd", "apps/tauri/src-tauri", "apps/tui"]
 # Vendored snapshots are not linted here (see vendor/VENDORED.md).
 exclude = ["vendor/audioproof", "vendor/dsd-signal"]
 # apps/tui adds itself here when it has a Cargo.toml.
