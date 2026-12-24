@@ -11,11 +11,14 @@ app=io.github.dsd_toolbox.dsdbox
 
 if [[ ${1:-} != --inside ]]; then
   export CARGO_PROFILE_DEV_DEBUG=0
-  ci/desktop-shell-tests.sh cargo build --locked -p dsdbox -p dsdbox-gui
   target=${CARGO_TARGET_DIR:-target}
   work=$(mktemp -d)
-  trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
+  build=
+  trap '[[ -z $build ]] || kill "$build" 2>/dev/null || true; chmod -R u+w "$work"; rm -rf "$work"' EXIT
   mkdir "$work"/{rpms,root,home,keys,etc}
+  # The programs compile while the tools download.
+  ci/desktop-shell-tests.sh cargo build --locked -p dsdbox -p dsdbox-gui > "$work/build.log" 2>&1 &
+  build=$!
   mkdir -m 700 "$work/run"
   packages=(flatpak bubblewrap xdg-dbus-proxy dbus-daemon dbus-tools glycin-loaders shared-mime-info python3 bash coreutils
     findutils gawk grep sed procps-ng xorg-x11-server-Xvfb xkbcomp xwininfo)
@@ -45,8 +48,11 @@ if [[ ${1:-} != --inside ]]; then
   }
   # What the packages' install scripts would have done.
   tools --bind sh -c 'gdk-pixbuf-query-loaders-64 --update-cache && update-mime-database /usr/share/mime'
-  packaging/stage.sh "$target/debug"
   echo "tools ready after $SECONDS s"
+  wait "$build" || { build=; tail -n 60 "$work/build.log"; exit 1; }
+  build=
+  echo "programs ready after $SECONDS s"
+  packaging/stage.sh "$target/debug"
   tools --ro-bind "$PWD/ci/flatpak-test.sh" --inside "$work"
   exit
 fi
