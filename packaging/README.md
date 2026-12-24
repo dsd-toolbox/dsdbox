@@ -58,12 +58,14 @@ to the GitHub release of dsd-toolbox/dsdbox. Users then run:
 The default installs to `~/.local`; `--system` installs to `/usr/local` with sudo. The installer says what it will do, verifies
 the tarball against `SHA256SUMS` and installs nothing on a mismatch. `test-install.sh ../target/release` packs a build and
 tests the installer with it (install, start, one measurement, uninstall, every refusal); CI runs it on every pull request with
-a stand-in for the desktop app. By hand, against a local server:
+a stand-in for the desktop app. `test-clean-install.sh DIR` takes the finished archive and its `SHA256SUMS` to a clean Debian 13 or
+Ubuntu 24.04 container, installs for all users, measures a file, starts the real desktop app and uninstalls; the CI of the `.deb`
+files (section 4) runs it. By hand, against a local server:
 
     cd dist && python3 -m http.server 8765 --bind 127.0.0.1
     DSDTB_BASE_URL=http://127.0.0.1:8765 ./install.sh
 
-Check the scripts with `shellcheck install.sh test-install.sh stage.sh tarball.sh build-*.sh rpm/build.sh deb/*.sh flatpak/build.sh`.
+Check the scripts with `shellcheck install.sh test-*.sh stage.sh tarball.sh build-*.sh rpm/build.sh deb/*.sh flatpak/build.sh`.
 
 ## 3. RPM (Fedora 45)
 

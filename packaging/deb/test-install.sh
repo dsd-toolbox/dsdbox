@@ -9,9 +9,7 @@ dir=$(cd "$1" && pwd)
 here=$(cd "$(dirname "$0")" && pwd)
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 t=$(mktemp -d)
-gui=
-stop_gui() { [[ -z $gui ]] || { kill -- "-$gui" 2>/dev/null || :; wait "$gui" 2>/dev/null || :; gui=; }; }
-trap 'stop_gui; rm -rf "$t"' EXIT
+trap 'rm -rf "$t"' EXIT
 ok() { echo "ok: $1"; }
 bad() { echo "NOT OK: $1"; [[ ! -f $t/out ]] || tail -n 40 "$t/out" | sed 's/^/    /'; exit 1; }
 quiet() { "$@" > "$t/out" 2>&1; }
@@ -51,29 +49,8 @@ dpkg -L dsdbox dsdbox-cli | sort -u | while IFS= read -r f; do [[ -d $f ]] || ec
 grep -qx /usr/bin/dsdbox-gui "$t/files" || bad "the list of installed files"
 
 quiet apt-get install -y --no-install-recommends dbus xvfb xauth x11-utils x11-apps || bad "tools for the virtual screen"
-mkdir "$t/home"
-cat > "$t/window.sh" <<'W'
-# Waits up to 40 s for the window, then for its page: an empty window has a handful of colours, the page has more.
-# Only the end of the picture is read (960x600 points of 4 bytes): the file starts with a colour table.
-dsdbox-gui & app=$!
-for ((i = 0; i < 40; i++)); do
-    sleep 1
-    kill -0 "$app" 2>/dev/null || { echo "dsdbox-gui ended"; exit 1; }
-    xwininfo -name dsdbox > /dev/null 2>&1 || continue
-    colours=$(xwd -silent -name dsdbox 2>/dev/null | tail -c 2304000 | od -An -v -tx4 -w4 | sort -u | wc -l)
-    echo "window after $((i + 1)) s, $colours colours"
-    [[ $colours -lt 100 ]] || { kill "$app"; exit 0; }
-done
-exit 1
-W
-# Its own process group, so that nothing of it is left when the packages are removed.
-set -m
-env HOME="$t/home" XDG_RUNTIME_DIR="$t/home" timeout 90 dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" \
-    bash "$t/window.sh" > "$t/out" 2>&1 & gui=$!
-set +m
-wait "$gui" || bad "dsdbox-gui shows its page"
+quiet "$here/test-window.sh" dsdbox-gui || bad "dsdbox-gui shows its page"
 ok "dsdbox-gui starts and draws its page: $(grep '^window after' "$t/out" | tail -n 1)"
-stop_gui
 
 quiet apt-get remove -y dsdbox dsdbox-cli || bad "removes"
 while IFS= read -r f; do [[ ! -e $f ]] || { rm -f "$t/out"; bad "left after the removal: $f"; }; done < "$t/files"
