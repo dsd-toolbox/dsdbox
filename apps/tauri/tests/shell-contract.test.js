@@ -46,3 +46,21 @@ test('esc() leaves no character that can open a tag or end an attribute', () => 
   assert.equal(esc('<img src=x onerror="a()"> & b'), '&lt;img src=x onerror=&quot;a()&quot;&gt; &amp; b');
   assert.equal(esc(7), '7');
 });
+
+test('the page sends no path for the converters the user adds', async () => {
+  const calls = [];
+  const shell = loadShell({ core: { invoke: async (cmd, args) => { calls.push([cmd, Object.keys(args || {})]); } } });
+  await shell.addedConverters();
+  await shell.addConverter('ffmpeg');
+  await shell.allowConverter(1, 'ab');
+  await shell.checkConverter(1);
+  await shell.removeConverter(1);
+  assert.deepEqual(calls, [['added_converters', []], ['add_converter', ['kind']], ['allow_converter', ['id', 'sha256']], ['check_converter', ['id']], ['remove_converter', ['id']]]);
+  // The commands themselves take nothing else either.
+  for (const [cmd, sent] of calls) {
+    const sig = mainRs.match(new RegExp(`async fn ${cmd}\\(([^)]*)\\)`));
+    assert.ok(sig, `no command ${cmd}`);
+    const taken = names(sig[1], /(\w+): /g).filter(n => !['app', 'window'].includes(n));
+    assert.deepEqual(taken, sent, cmd);
+  }
+});
