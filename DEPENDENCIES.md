@@ -26,7 +26,9 @@ Shared versions live in the root `[workspace.dependencies]` table; `cargo deny` 
   toolchain we vendor it; ALAC output can be dropped without touching the other formats.
 - **chrono** (crates/sacd): flagged unmaintained (RUSTSEC-2026-0543); one local-date use. Moves to jiff or time when
   the sacd crate next changes.
-- **dsd-measure, dsd-signal**: vendored snapshots until published, see `vendor/VENDORED.md`.
+- **audioproof, dsd-signal**: vendored snapshots until published, see `vendor/VENDORED.md`. Used without default features
+  (no command line, no plots). audioproof brings md-5 0.10 (MIT or Apache-2.0, RustCrypto, on the digest 0.10 we already
+  have) and makes tempfile a dependency of the app, not only of the tests.
 - **fs4 1.1** (crates/core): free disk space of the output folder, which std does not offer. Vetted 23 Dec 2026: MIT OR
   Apache-2.0, 93 million downloads, 535 dependants, last release 2 Dec 2026, one owner. Only `available_space` is used,
   without default features; it adds no other new package (rustix and windows-sys are in the tree already). Not chosen:
@@ -159,7 +161,7 @@ For these only licence, use, releases and OSV were checked, plus the open issue 
 | md5 0.8.1 | Apache-2.0 or MIT | 220 M | Jul 2026 | MusicBrainz's digest login, which requires MD5 |
 | chrono 0.4.46 | MIT or Apache-2.0 | 1.1 G | Dec 2026 | see "Risks we accept" |
 | dsd2pcm 0.2.1, dsd-upsample 0.2.0 | MIT or Apache-2.0 | 39 k, 15 k | Nov and Dec 2026 | conversion; our own projects |
-| tempfile 3.27.0 (tests) | MIT or Apache-2.0 | 1.2 G | Mar 2026 | temporary folders |
+| tempfile 3.27.0 (tests, and through audioproof) | MIT or Apache-2.0 | 1.2 G | Mar 2026 | temporary folders |
 | libfuzzer-sys 0.4 (fuzzing) | MIT or Apache-2.0, and NCSA | 94.1 M | Jun 2026 | fuzz target |
 | claxon 0.4.3 (tests) | Apache-2.0 | 6.6 M | Aug 2020 | second FLAC decoder in tests |
 

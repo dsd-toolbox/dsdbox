@@ -79,12 +79,23 @@ flatpak run io.github.dsd_toolbox.dsdbox
 ```
 
 The terminal app is in the same Flatpak: `flatpak run --command=dsdbox io.github.dsd_toolbox.dsdbox --version`.
-Files are opened through the desktop portal (KDE and GNOME); the app also reads the Music folder.
+Files are opened through the desktop portal (KDE and GNOME); the app also reads and writes the Music folder.
+
+The Flatpak has no network access. Measuring, converting, upsampling and copying from an ISO file do not need it. Copying from
+a PS3 stops with a message that says so, and the MusicBrainz lookup of names and cover art is left out: a copy then uses the
+disc's own text. To use both, give the app network access and start it again:
+
+```sh
+flatpak override --user --share=network io.github.dsd_toolbox.dsdbox
+```
+
+`flatpak override --user --unshare=network io.github.dsd_toolbox.dsdbox` takes it back.
 
 ## Any Linux: archive and installer
 
 Installs into `~/.local`. It prints what it will do, then checks the archive against `SHA256SUMS` and installs nothing when they
 differ. The desktop app needs WebKitGTK 4.1 and GTK 3 from your distribution; the installer says so when they are missing.
+On Debian 13 and Ubuntu 24.04, `sudo apt install libwebkit2gtk-4.1-0` brings both.
 
 ```sh
 curl -fsSL https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/install.sh | sh
@@ -135,6 +146,9 @@ dsdbox measure track.dsf
 dsdbox converters
 dsdbox settings path
 ```
+
+An argument that is neither a command nor an existing file is an error (exit status 2), and so is starting the terminal app
+without a terminal, for example from a script.
 
 `dsdbox --help` lists everything. The packages install the man pages (`man dsdbox`) and the completions for bash, zsh and fish;
 the PowerShell completion is `share/dsdbox/completions/_dsdbox.ps1`.

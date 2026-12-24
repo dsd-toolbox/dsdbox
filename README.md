@@ -13,7 +13,7 @@ a terminal UI with no arguments, and the subcommands `copy`, `convert`, `upsampl
 | Upsample | DSD or PCM to DSD64 (PCM input only), DSD128, DSD256 and up (`dsd-upsample`) |
 | Copy a disc | List an SACD ISO, or a disc in a PS3 running SACD Ripper, and copy its tracks to DSF or DFF (`scarletbook`), with names and cover from MusicBrainz |
 | Results | Every finished job: input, output, time, outcome |
-| Measure | Quick check of a DSD or PCM file: levels and dynamic range, for DSD also the spectrum (`dsd-measure`). Measuring a converter comes in a later beta |
+| Measure | Quick check of a DSD or PCM file: levels and dynamic range, for DSD also the spectrum (`audioproof`). Measuring a converter comes in a later beta |
 
 The three ways to use it do not offer the same yet:
 

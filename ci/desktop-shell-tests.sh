@@ -3,6 +3,7 @@
 # gtk3 development packages. The job's user is not root and cannot install them, so they are downloaded, their
 # signatures checked, and unpacked in a temporary folder. On a machine that has the packages (see
 # apps/tauri/NOTES.md) run `cargo test --locked -p dsdbox-gui` instead.
+# With arguments it runs that command in place of the tests: ci/desktop-shell-tests.sh cargo build -p dsdbox-gui
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -56,4 +57,4 @@ core=
 echo "engine ready after ${SECONDS} s"
 
 export LIBRARY_PATH="$lib" LD_LIBRARY_PATH="$lib"
-cargo test --locked -p dsdbox-gui
+if [ $# -gt 0 ]; then "$@"; else cargo test --locked -p dsdbox-gui; fi

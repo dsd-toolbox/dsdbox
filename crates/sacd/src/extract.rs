@@ -1266,7 +1266,10 @@ pub fn copy(src: &dyn DiscSource, o: &Options, cancel: &CancelToken, on_event: &
         }
         run_audio += stats.audio;
         run_silence += stats.silence();
-        std::fs::rename(tmp, &item.path)?;
+        if let Err(e) = std::fs::rename(tmp, &item.path) {
+            cleanup(&[tmp.as_path()]);
+            return Err(e.into());
+        }
         done += layout.size();
         for (a, b, kind) in stats.runs.iter().filter(|_| o.salvage) {
             let gap = Gap {

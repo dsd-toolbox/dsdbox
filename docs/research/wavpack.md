@@ -12,7 +12,7 @@ DSD, tags carried over). Convert, Upsample and the other tools then accept `.wv`
 ## Crate boundary
 
 Working name `wavpack-rs`; it lives with the shared DSF/DFF format code once that consolidation
-happens (until then in its own directory of this workspace, no dependency on `dsd-toolbox-core`).
+happens (until then in its own directory of this workspace, no dependency on `dsdbox-core`).
 
 In the crate:
 - block and sub-block parsing (32-byte block header, metadata sub-blocks, `.wvc` block pairing);

@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/core", "crates/sacd", "apps/tauri/src-tauri", "apps/tui"]
-# Vendored snapshots are neither formatted nor linted here (see vendor/VENDORED.md).
-exclude = ["vendor/dsd-measure", "vendor/dsd-signal"]
+# Vendored snapshots are not linted here (see vendor/VENDORED.md).
+exclude = ["vendor/audioproof", "vendor/dsd-signal"]
 # apps/tui adds itself here when it has a Cargo.toml.
 
 [workspace.package]
@@ -27,6 +27,8 @@ codegen-units = 1
 strip = true
 
 [profile.release.package.dsdbox-gui]
+# Cargo does not pass `strip` of [profile.release] on to a package with a section of its own: without this the symbols ship.
+strip = true
 opt-level = "s"
 
 [profile.dev.package.scarletbook]

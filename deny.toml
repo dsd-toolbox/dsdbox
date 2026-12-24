@@ -26,7 +26,7 @@ multiple-versions = "deny"
 skip = [
     # dsd-upsample 0.2.0 depends on dsd2pcm ^0.1.2 while the app uses 0.2.1; goes away with a dsd-upsample release on 0.2.
     { crate = "dsd2pcm", reason = "dsd-upsample 0.2.0 pins dsd2pcm 0.1" },
-    # sha2 0.10 (dsd-measure, ureq chain, scarletbook) next to 0.11 and the RustCrypto crates under them.
+    # sha2 0.10 (audioproof, ureq chain, scarletbook) next to 0.11 and the RustCrypto crates under them.
     { crate = "sha2", reason = "RustCrypto 0.10 and 0.11 generations" },
     { crate = "digest", reason = "RustCrypto 0.10 and 0.11 generations" },
     { crate = "block-buffer", reason = "RustCrypto 0.10 and 0.11 generations" },
