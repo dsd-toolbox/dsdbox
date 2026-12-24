@@ -114,7 +114,7 @@ fn a_conversion_cancelled_while_it_writes_the_final_format_keeps_the_old_file() 
 fn a_cancelled_upsampling_keeps_the_old_file() {
     let src = tempfile::tempdir().unwrap();
     let aiff = aiff(src.path());
-    for (input, at) in [(dsf(), "Upsampling"), (aiff.clone(), "Decoding"), (aiff, "Upsampling")] {
+    for (input, at) in [(dsf(), "Upsampling"), (aiff.clone(), "Unpacking"), (aiff, "Upsampling")] {
         let what = format!("{} at {at}", input.display());
         let dir = tempfile::tempdir().unwrap();
         let spec = upsample_spec(input, dir.path());

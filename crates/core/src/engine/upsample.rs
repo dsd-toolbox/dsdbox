@@ -46,7 +46,7 @@ fn decode_to_wav(input: &Path, tmp: &Path, ctx: &Ctx) -> Result<(), EngineError>
         writer.as_mut().unwrap().write_raw(&bytes).map_err(EngineError::failed)?;
         frames += (b.samples.len() / b.channels) as u64;
         if b.total > 0 {
-            ctx.progress((frames as f64 / b.total as f64 * 30.0).min(30.0), "Decoding");
+            ctx.progress((frames as f64 / b.total as f64 * 30.0).min(30.0), "Unpacking the audio");
         }
         Ok(())
     })?;

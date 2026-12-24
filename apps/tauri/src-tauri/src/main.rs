@@ -5,11 +5,11 @@ mod open_folder;
 
 use dsdbox_core::added_converters::CHECK_LIMIT;
 use dsdbox_core::launch::file_arg;
-use dsdbox_core::settings::added_converters_path;
+use dsdbox_core::settings::{added_converters_path, runs_path};
 use dsdbox_core::support_log::{log_panics, SupportLog};
 use dsdbox_core::{
     AddedCheck, AddedConverters, AddedList, ConverterSearch, Core, DiscInfo, Estimate, Event, ExistingCheck, Job, JobId, JobResult,
-    JobSpec, MeasureStatus, Ps3Status, StartCheck, ToolKind,
+    JobSpec, MeasureStatus, Ps3Status, Run, RunHistory, RunList, StartCheck, ToolKind,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -25,6 +25,7 @@ mod window_size;
 struct App {
     core: Core,
     added: Arc<AddedConverters>,
+    runs: Arc<RunHistory>,
     /// A file named on the command line, until the web view has asked for it.
     open: Mutex<Option<String>>,
 }
@@ -245,6 +246,59 @@ async fn remove_converter(app: State<'_, App>, id: u32) -> Result<(), String> {
     with_added(app, move |a| a.remove(id)).await
 }
 
+// The kept runs. A run is named by its number; the page sends no path.
+
+/// Runs `f` off the UI thread: a change writes the whole list to the disk.
+async fn with_runs<T: Send + 'static>(
+    app: State<'_, App>,
+    f: impl FnOnce(&RunHistory) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let runs = app.runs.clone();
+    tauri::async_runtime::spawn_blocking(move || f(&runs))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn runs(app: State<'_, App>) -> Result<RunList, String> {
+    with_runs(app, |r| Ok(r.list())).await
+}
+
+#[tauri::command]
+async fn run(app: State<'_, App>, id: u64) -> Result<Run, String> {
+    with_runs(app, move |r| r.get(id)).await
+}
+
+#[tauri::command]
+async fn open_run_folder(app: State<'_, App>, id: u64) -> Result<(), String> {
+    with_runs(app, move |r| open_folder::open_folder(&r.get(id)?.result.out_dir)).await
+}
+
+#[tauri::command]
+async fn rename_run(app: State<'_, App>, id: u64, name: String) -> Result<String, String> {
+    with_runs(app, move |r| r.rename(id, &name)).await
+}
+
+#[tauri::command]
+async fn remove_run(app: State<'_, App>, id: u64) -> Result<(), String> {
+    with_runs(app, move |r| r.remove(id)).await
+}
+
+#[tauri::command]
+async fn set_keep_runs(app: State<'_, App>, keep: u32) -> Result<(), String> {
+    with_runs(app, move |r| r.set_keep(keep)).await
+}
+
+#[tauri::command]
+async fn remove_old_runs(app: State<'_, App>, agreed: usize) -> Result<usize, String> {
+    with_runs(app, move |r| r.remove_oldest(agreed)).await
+}
+
+#[tauri::command]
+async fn set_welcomed(app: State<'_, App>) -> Result<(), String> {
+    with_runs(app, |r| r.set_welcomed()).await
+}
+
 #[tauri::command]
 fn measure_status(app: State<App>) -> MeasureStatus {
     app.core.measure_status()
@@ -388,6 +442,8 @@ fn main() {
     #[cfg(target_os = "linux")]
     nvidia_dmabuf_guard();
     let (core, rx) = Core::new();
+    let history = Arc::new(RunHistory::open(runs_path()));
+    core.keep_runs(history.clone());
     // args_os: a file name that is not Unicode must not end the app before it has a window
     let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -421,6 +477,7 @@ fn main() {
         .manage(App {
             core,
             added: Arc::new(AddedConverters::new(added_converters_path())),
+            runs: history,
             open: Mutex::new(open),
         })
         .invoke_handler(tauri::generate_handler![
@@ -452,7 +509,15 @@ fn main() {
             add_converter,
             allow_converter,
             check_converter,
-            remove_converter
+            remove_converter,
+            runs,
+            run,
+            open_run_folder,
+            rename_run,
+            remove_run,
+            set_keep_runs,
+            remove_old_runs,
+            set_welcomed
         ])
         .setup(move |app| {
             let l = app.path().app_log_dir().ok().and_then(|d| SupportLog::open(&d).ok()).map(Arc::new);

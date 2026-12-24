@@ -74,9 +74,10 @@ const LATER = 'Coming in a later beta';
 
 const st = {
   page: 'Convert', outDir: '', results: [], jobs: {},
+  runs: { list: null, error: '', busy: false, asked: 0 },
   convert: { files: [], preset: CONVERT_PRESETS[0][0] },
   upsample: { files: [], preset: 'DSD128', est: null, estKey: '', set: { dsd: { format: 'dsf', order: 6, low_pass: 'auto', gain_db: -6 }, pcm: { format: 'flac', low_pass: 'auto', gain_db: 0 } } },
-  measure: { status: null, file: '', spectrum: true, jobId: null, found: null, findError: '', finding: false, helpOpen: false, added: null, adding: false, addError: '', addKind: '', checks: {} },
+  measure: { status: null, file: '', spectrum: true, jobId: null, kept: null, found: null, findError: '', finding: false, helpOpen: false, added: null, adding: false, addError: '', addKind: '', checks: {} },
   disc: { tab: 'iso', iso: '', info: null, area: 'stereo', host: '', port: 2002, ps3info: null, connecting: false, lookup: true, fmt: 'dsf', jobId: null, err: '', lk: null, checking: false },
 };
 
@@ -93,7 +94,7 @@ const openFolderAction = window.openFolderUi.createOpenFolderHandler({
   },
   notify: toast,
 });
-const openFolder = path => openFolderAction.open(path);
+const openFolder = (path, show) => openFolderAction.open(path, show);
 
 // ---- navigation
 function buildNav() {
@@ -108,7 +109,7 @@ function updateBadge() {
 }
 function go(p) {
   st.page = p;
-  if (p === 'Results') st.unseen = 0;
+  if (p === 'Results') { st.unseen = 0; loadRuns(); }
   updateBadge();
   if (p === 'Measure' && !st.measure.found) findConverters();
   if (p === 'Measure') changeAdded();
@@ -206,7 +207,7 @@ const summaryText = s => `${s.written} written, ${s.skipped} skipped (already th
 const resOf = f => f.jobId && st.results.find(r => r.id === f.jobId);
 
 // ---- what the waiting files will take (Upsample page)
-const fmtLong = s => (s < 60 ? 'less than a minute' : s < 5400 ? `about ${Math.round(s / 60)} min` : `about ${(s / 3600).toFixed(1)} h`);
+const fmtLong = window.resultsUi.about;
 const freshOf = q => q.files.filter(f => !f.jobId);
 // Asks the core for the figures when the files, the settings or the folder changed. Files that exist are counted
 // as if they were replaced; Start asks again with the user's choice.
@@ -340,7 +341,7 @@ function nowText(q) {
 const madeBy = f => { const r = resOf(f); return r && r.outcome === 'done' && r.outputs && r.outputs.length === 1 ? r.outputs[0] : ''; };
 async function measureResult(r) {
   const m = st.measure;
-  m.file = r.outputs[0];
+  m.file = r.outputs[0]; m.kept = null;
   // the spectrum of a DSD256 file needs too much memory for now
   if (/\.(dsf|dff)$/i.test(m.file)) m.spectrum = false;
   m.jobId = await shell.submit({ kind: 'analyse', input: m.file, out_dir: r.out_dir, spectrum: m.spectrum });
@@ -424,6 +425,7 @@ function onJob(j) {
     if (prev && !q._busy && q === st.convert) refreshCheck(q, 'Convert');
   } else if (st.page === 'Copy a disc' && st.disc.jobId === j.id) render();
   else if (st.page === 'Measure' && st.measure.jobId === j.id) render();
+  else if (st.page === 'Results' && $('#running')) $('#running').textContent = runningText();
 }
 
 // ---- pages
@@ -450,8 +452,6 @@ async function loadIso(path) {
   try { d.info = await shell.probeIso(path); pickArea(d.info); await startLookup(d); } catch (e) { d.err = String(e); }
   render();
 }
-const kindName = { analyse: 'Measure', convert: 'Convert', upsample: 'Upsample', disc_iso: 'Copy a disc', disc_ps3: 'Copy a disc (PS3)', measure: 'Measure' };
-const fmtDur = ms => (ms / 1000).toFixed(1) + ' s';
 const fmtSecs = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
 
 // The converters on this computer: looked for when the Measure page is opened first, and on "Check again".
@@ -501,7 +501,7 @@ const pages = {
   Measure() {
     const m = st.measure;
     const job = m.jobId && st.jobs[m.jobId];
-    const res = m.jobId && st.results.find(r => r.id === m.jobId);
+    const res = m.kept || (m.jobId && st.results.find(r => r.id === m.jobId));
     const running = job && ['queued', 'running'].includes(job.state);
     const d = res && res.outcome === 'done' && res.data;
     const pcm = d && d.kind === 'pcm_file';
@@ -534,7 +534,7 @@ const pages = {
     ${window.convertersUi.addedCard(m, esc)}
     <div class="card"><div class="empty">Measuring a converter (tone, noise, linearity, null test) is coming in a later beta.</div></div>`,
     () => {
-      $('#mfile').onclick = async () => { const sel = await shell.openFiles(EXTS.Measure); if (sel.length) { m.file = sel[0]; m.jobId = null; render(); } };
+      $('#mfile').onclick = async () => { const sel = await shell.openFiles(EXTS.Measure); if (sel.length) { m.file = sel[0]; m.jobId = null; m.kept = null; render(); } };
       $('#mspec').onchange = e => { m.spectrum = e.target.checked; };
       $('#mfind').onclick = findConverters;
       if ($('#akind')) $('#akind').onchange = e => { m.addKind = e.target.value; };
@@ -542,7 +542,7 @@ const pages = {
       document.querySelectorAll('[data-added]').forEach(b => b.onclick = () => onAdded(b.dataset.added, +b.dataset.id));
       if ($('#mhelp')) $('#mhelp').ontoggle = e => { m.helpOpen = e.target.open; };
       if ($('#mstop')) $('#mstop').onclick = () => shell.cancel(m.jobId);
-      $('#mrun').onclick = async () => { m.jobId = await shell.submit({ kind: 'analyse', input: m.file, out_dir: st.outDir, spectrum: m.spectrum }); render(); };
+      $('#mrun').onclick = async () => { m.kept = null; m.jobId = await shell.submit({ kind: 'analyse', input: m.file, out_dir: st.outDir, spectrum: m.spectrum }); render(); };
     }];
   },
   'Copy a disc'() {
@@ -636,16 +636,108 @@ const pages = {
     }];
   },
   Results() {
-    const rows = st.results.slice().reverse().map(r => {
-      const i = st.results.indexOf(r);
-      const out = r.outcome === 'done' ? 'Done' : r.outcome === 'cancelled' ? 'Cancelled' : 'Failed';
-      const why = r.outcome === 'failed' ? r.error || r.detail : r.detail;
-      return `<tr><td title="${esc(r.input)}">${esc(r.name)}</td><td>${esc(kindName[r.kind] || r.kind)}</td><td>${esc(r.preset)}</td><td title="${esc(r.output)}">${esc(base(r.output))}</td><td>${fmtDur(r.duration_ms)}</td><td><span class="state ${r.outcome}" title="${esc(why)}">${out}</span></td><td><button class="btn small" data-i="${i}" aria-label="Open folder for ${esc(r.name)}">Open folder</button></td></tr>`;
-    }).join('');
-    return [`<h1>Results</h1><p class="sub">Jobs finished in this session.</p><div class="card grow"><div class="list">${st.results.length ? `<table><thead><tr><th>Input</th><th>Job</th><th>Preset</th><th>Output</th><th>Time</th><th>Outcome</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">Nothing yet. Finished jobs show up here.</div>'}</div></div>`,
-    () => document.querySelectorAll('[data-i]').forEach(b => b.onclick = () => openFolder(st.results[+b.dataset.i].out_dir))];
+    const v = st.runs;
+    return [window.resultsUi.resultsPage({ ...v, now: runningText() }, esc), () => {
+      if (!v.list) return;
+      const by = name => id => v.list.runs.find(r => r.id === +id[name]);
+      const wire = (sel, key, act) => document.querySelectorAll(sel).forEach(b => b.onclick = () => { const r = by(key)(b.dataset); if (r) act(r); });
+      wire('[data-run]', 'run', showRun);
+      wire('[data-openrun]', 'openrun', openRun);
+      wire('[data-again]', 'again', runAgain);
+      if ($('#keep')) $('#keep').onchange = e => changeRuns(() => shell.setKeepRuns(+e.target.value));
+      if ($('#trim')) $('#trim').onclick = trimRuns;
+    }];
   },
 };
+
+// ---- the kept runs
+// The jobs that are not finished yet: they come into the list when they are.
+function runningText() {
+  const jobs = Object.values(st.jobs), j = jobs.find(x => x.state === 'running'), waiting = jobs.filter(x => x.state === 'queued').length;
+  if (!j) return waiting ? `${waiting} waiting to start.` : '';
+  return `Running now: ${j.name}, ${Math.round(j.pct)}%${j.left ? `, ${j.left}` : ''}.${waiting ? ` ${waiting} more waiting.` : ''}`;
+}
+// Asked again whenever the list may have changed; only the newest answer counts.
+async function loadRuns() {
+  const v = st.runs, n = ++v.asked;
+  let list = null, error = '';
+  try { list = await shell.runs(); } catch (e) { error = String(e); }
+  if (n !== v.asked) return;
+  v.list = list; v.error = error;
+  showRuns();
+}
+// Draws the page again where the user had scrolled to.
+function showRuns() {
+  if (st.page !== 'Results') return;
+  const at = $('#runs') ? $('#runs').scrollTop : 0;
+  render();
+  if ($('#runs')) $('#runs').scrollTop = at;
+}
+async function changeRuns(act) {
+  try { await act(); } catch (e) { toast(String(e)); }
+  await loadRuns();
+}
+const openRun = r => openFolder(r.result.out_dir, () => shell.openRunFolder(r.id));
+// Asks before something goes away. True: yes.
+function sure(title, text, yes) {
+  return new Promise(resolve => {
+    const dlg = $('#sure');
+    $('#sure-t').textContent = title; $('#sure-msg').textContent = text; $('#sure-yes').textContent = yes;
+    dlg.returnValue = '';
+    dlg.onclose = () => resolve(dlg.returnValue === 'yes');
+    dlg.showModal();
+  });
+}
+async function trimRuns() {
+  const n = st.runs.list.over;
+  const what = n === 1 ? 'the oldest run' : `the ${n} oldest runs`;
+  if (await sure(`Remove ${what}?`, `This takes ${what} without a name off the list. The files they made stay where they are.`, 'Remove')) await changeRuns(() => shell.removeOldRuns(n));
+}
+// The same settings again. Files that are there are asked about as for a new job.
+async function runAgain(r) {
+  const v = st.runs;
+  if (v.busy) return;
+  v.busy = true; showRuns();
+  try {
+    const existing = r.spec.kind === 'analyse' ? undefined : await chooseExisting([r.spec]);
+    if (existing !== null) {
+      await shell.submit(existing ? { ...r.spec, existing } : r.spec);
+      toast(`Started again: ${window.resultsUi.title(r)}. It comes into this list when it has finished.`);
+    }
+  } catch (e) { toast(String(e)); }
+  v.busy = false; showRuns();
+}
+function showRun(r) {
+  const dlg = $('#run');
+  $('#run-body').innerHTML = window.resultsUi.runDetails(r, st.runs.busy, esc);
+  $('#run-close').onclick = () => dlg.close();
+  $('#run-open').onclick = () => { dlg.close(); openRun(r); };  // an error would sit behind the dialog
+  $('#run-again').onclick = () => { dlg.close(); runAgain(r); };
+  const save = async () => { const name = $('#run-name').value; dlg.close(); await changeRuns(() => shell.renameRun(r.id, name)); };
+  $('#run-save').onclick = save;
+  $('#run-name').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); save(); } };
+  $('#run-delete').onclick = async () => {
+    dlg.close();
+    if (await sure(`Remove “${window.resultsUi.title(r)}”?`, 'This takes the run off the list. The files it made stay where they are.', 'Remove')) await changeRuns(() => shell.removeRun(r.id));
+  };
+  if ($('#run-show')) $('#run-show').onclick = async () => {
+    dlg.close();
+    try {
+      const full = await shell.run(r.id);
+      Object.assign(st.measure, { kept: full.result, jobId: null, file: full.result.input });
+      go('Measure');
+    } catch (e) { toast(String(e)); }
+  };
+  dlg.showModal();
+}
+
+// ---- first steps: shown once by itself, later from the sidebar
+function firstSteps() {
+  const dlg = $('#first');
+  $('#first-dir').textContent = shortPath(st.outDir);
+  document.querySelectorAll('[data-first]').forEach(b => b.onclick = () => { dlg.close(); go(b.dataset.first); });
+  dlg.showModal();
+}
 
 function render() {
   if (st.stopped) return;
@@ -662,6 +754,7 @@ function render() {
   buildNav();
   $('#quitbtn').onclick = quit;
   $('#logbtn').onclick = () => { $('#about').close(); showLog(); };  // an error toast would sit behind the dialog
+  $('#firstbtn').onclick = firstSteps;
   shell.onStopped(() => stopped());
   st.outDir = await shell.defaultOutput();
   HOME = st.outDir.replace(/[\\/]Music[\\/](?:dsdbox|DSD Toolbox)$/, '');
@@ -671,7 +764,7 @@ function render() {
   st.measure.status = await shell.measureStatus();
   go(PAGES[0]);
   shell.onJob(onJob);
-  shell.onResult(r => { st.results.push(r); if (st.page !== 'Results') { st.unseen = (st.unseen || 0) + 1; updateBadge(); } if (['Results', 'Measure', 'Convert', 'Upsample', 'Copy a disc'].includes(st.page)) render(); });
+  shell.onResult(r => { st.results.push(r); if (st.page !== 'Results') { st.unseen = (st.unseen || 0) + 1; updateBadge(); } else loadRuns(); if (['Measure', 'Convert', 'Upsample', 'Copy a disc'].includes(st.page)) render(); });
   shell.onLookup(i => {
     const d = st.disc;
     if (!d.lookup || i.key !== discKey(d)) return;
@@ -702,4 +795,8 @@ function render() {
   });
   const demo = await shell.demoFiles();
   if (demo.length) { await addFiles(st.convert, demo); await addFiles(st.upsample, demo); }
+  // not in front of a file the user has just opened
+  if (first || demo.length) return;
+  const kept = await shell.runs().catch(() => null);
+  if (kept && !kept.welcomed) { firstSteps(); shell.setWelcomed().catch(e => console.warn(e)); }
 })().catch(e => stopped(String(e)));

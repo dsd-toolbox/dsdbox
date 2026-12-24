@@ -7,12 +7,13 @@ use crate::engine::estimate::{self, Speed};
 use crate::engine::names::Names;
 use crate::engine::ps3::{self, Ps3Backend, SacdPs3};
 use crate::engine::{self, Ctx, EngineError, EngineOutput};
+use crate::history::RunHistory;
 use crate::model::*;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 struct Rec {
@@ -47,6 +48,8 @@ struct Inner {
     max_parallel: AtomicUsize,
     /// How fast this computer was at the last job of each kind; used by `estimate`.
     speed: Mutex<Speed>,
+    /// Where finished jobs are kept, when the shell asked for it.
+    history: OnceLock<Arc<RunHistory>>,
 }
 
 /// Cheap to clone; every clone is the same core.
@@ -98,8 +101,14 @@ impl Core {
             ps3,
             max_parallel: AtomicUsize::new(1),
             speed: Mutex::new(Speed::default()),
+            history: OnceLock::new(),
         };
         (Core { inner: Arc::new(inner) }, rx)
+    }
+
+    /// Keeps every job that finishes from now on in `history`. Only the first call counts.
+    pub fn keep_runs(&self, history: Arc<RunHistory>) {
+        let _ = self.inner.history.set(history);
     }
 
     /// How many jobs run at once (default 1: each engine already uses every core).
@@ -194,7 +203,7 @@ impl Core {
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_engine(&spec, &ctx, ps3.as_ref())));
         let r = match r {
             Ok(r) => r,
-            Err(_) => Err(EngineError::Failed("internal error (engine panicked)".into())),
+            Err(_) => Err(EngineError::Failed(crate::words::PANICKED.into())),
         };
         if let (Some(units), Ok(o)) = (units, &r) {
             self.learn_speed(&spec, units, t0.elapsed(), !o.outputs.is_empty());
@@ -265,6 +274,10 @@ impl Core {
 
     fn emit_end(&self, ended: Option<(Job, JobResult)>) {
         if let Some((job, result)) = ended {
+            // before the event: a shell that hears of the result finds the run in the list
+            if let Some(h) = self.inner.history.get() {
+                h.add(&job, &result);
+            }
             self.emit(Event::Job(job));
             self.emit(Event::Result(result));
         }
@@ -521,14 +534,17 @@ fn end(rec: &mut Rec, results: &mut Vec<JobResult>, r: Result<EngineOutput, Engi
     let (state, outcome, out) = match r {
         Ok(o) => (JobState::Done, Outcome::Done, o),
         Err(EngineError::Cancelled) => (JobState::Cancelled, Outcome::Cancelled, EngineOutput::default()),
-        Err(EngineError::Failed(m)) => (
-            JobState::Failed,
-            Outcome::Failed(m.clone()),
-            EngineOutput {
-                detail: m,
-                ..Default::default()
-            },
-        ),
+        Err(EngineError::Failed(m)) => {
+            let m = crate::words::plain_error(&m);
+            (
+                JobState::Failed,
+                Outcome::Failed(m.clone()),
+                EngineOutput {
+                    detail: m,
+                    ..Default::default()
+                },
+            )
+        }
     };
     rec.job.state = state;
     rec.job.elapsed_ms = dur;
