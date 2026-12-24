@@ -1,6 +1,6 @@
 {
   "desktop_linux_binary": {"bytes": 22154200, "reason": "19 Dec 2026 baseline after flac-codec, sacd crate, audioproof and symphonia inputs (was 17.4 MB before)"},
-  "terminal_linux_binary": {"bytes": 11905624, "reason": "19 Dec 2026 baseline, dynamic glibc build (no static build exists yet)"},
+  "terminal_linux_binary": {"bytes": 13343048, "reason": "24 Dec 2026: the shared app model, the pages drawn from it and other work since 19 Dec (11.9 to 13.1 MB), then the Results page with the kept runs (0.26 MB); dynamic glibc build"},
   "flatpak_bundle": {"bytes": 6015464, "reason": "19 Dec 2026 baseline (was 4.6 MB before the sacd crate and audioproof)"},
   "windows_setup_exe": {"bytes": null, "reason": "recorded when the desktop workflow first runs"},
   "windows_zip": {"bytes": null, "reason": "recorded when the desktop workflow first runs"}
