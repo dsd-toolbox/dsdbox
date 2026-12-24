@@ -51,7 +51,8 @@ Settings are in `~/.config/dsdbox/settings.toml`; the default output folder is `
 The desktop app also needs the webkit2gtk-4.1 and gtk3 development packages; `apps/tauri/NOTES.md` has the
 container build and the Flatpak. Packages (Flatpak, RPM, DEB, tarball) are built from `packaging/`.
 
-`crates/core/API.md` describes the engine's API for anyone writing another shell. Test files and their origin:
+`crates/core/API.md` describes the engine's API for anyone writing another shell. `crates/app` is the app model the shells
+are moving to (state, intents, effects and texts of a page; the Copy a disc page so far). Test files and their origin:
 `testdata/README.md`.
 
 ## Licence
