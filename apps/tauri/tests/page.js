@@ -53,6 +53,10 @@ class El {
 
 const parity = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../crates/app/tests/parity/copy.json'), 'utf8'));
 
+// The Library page as crates/app/src/library.rs shows it, before it has looked for sacdfs.
+const library = (more = {}) => ({ title: 'Library', subtitle: 'With sacdfs.', check_label: 'Check again', can_check: true, ready: false,
+  status: 'Looking for sacdfs…', note: '', path: '', install_title: '', install: [], install_note: '', ...more });
+
 const settle = () => new Promise(r => setImmediate(r));
 
 // Starts the page. `core` replaces functions of the stub shell.
@@ -85,6 +89,9 @@ async function start(core = {}) {
       if (intent.type === 'set_out_dir') on.copy(copy = { ...copy, out_dir: intent.data });
     },
     async onCopyView(f) { on.copy = f; }, async onCopyProgress(f) { on.progress = f; }, async onNotice(f) { on.notice = f; },
+    libraryView: async () => library(), libraryDispatch: async intent => { calls.push(['libraryDispatch', plain(intent)]); },
+    async onLibraryView(f) { on.library = f; },
+    copyText: async text => { calls.push(['copyText', text]); },
     onStopped() {}, onOpenFile() {}, onMenu() {}, onRemoved() {},
     onJob(f) { on.job = f; }, onResult(f) { on.result = f; }, onDrop(f) { on.drop = f; },
     ...core,
@@ -112,4 +119,4 @@ async function start(core = {}) {
   return page;
 }
 
-module.exports = { parity, start, settle };
+module.exports = { library, parity, start, settle };

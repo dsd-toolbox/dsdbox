@@ -127,7 +127,7 @@ impl Machine for ThisMachine {
 }
 
 /// The folders package managers put programs in, which `PATH` may lack.
-fn usual_dirs(m: &dyn Machine) -> Vec<PathBuf> {
+pub(crate) fn usual_dirs(m: &dyn Machine) -> Vec<PathBuf> {
     match m.os() {
         Os::Linux => Vec::new(),
         Os::MacOs => {
@@ -157,7 +157,7 @@ fn usual_dirs(m: &dyn Machine) -> Vec<PathBuf> {
 
 /// `C:\Program Files\<folder that starts with the program's name>`, with or without `bin`; the last name first,
 /// which is usually the newest version.
-fn program_files_dirs(m: &dyn Machine, program: &str) -> Vec<PathBuf> {
+pub(crate) fn program_files_dirs(m: &dyn Machine, program: &str) -> Vec<PathBuf> {
     if m.os() != Os::Windows {
         return Vec::new();
     }
@@ -344,7 +344,7 @@ pub(crate) fn try_convert(program: &Path, args: impl Fn(&Path, &Path) -> Vec<OsS
 
 /// The version in the first line of a program's answer: the word after "version", else the first word that starts
 /// like a number, else the whole line.
-fn version_in(out: &str) -> String {
+pub(crate) fn version_in(out: &str) -> String {
     let line: String = out.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").into();
     let words: Vec<&str> = line.split_whitespace().collect();
     let numbered = |w: &&&str| w.strip_prefix('v').unwrap_or(w).starts_with(|c: char| c.is_ascii_digit());
@@ -359,13 +359,13 @@ fn version_in(out: &str) -> String {
 
 // ---- running a program
 
-enum Ran {
+pub(crate) enum Ran {
     Ended { ok: bool, out: String },
     TimedOut,
     NotStarted(std::io::Error),
 }
 
-fn run(program: &Path, args: &[OsString], dir: &Path, limit: Duration) -> Ran {
+pub(crate) fn run(program: &Path, args: &[OsString], dir: &Path, limit: Duration) -> Ran {
     let mut cmd = Command::new(program);
     // The working folder is our own: on Windows a program may load libraries from it.
     cmd.args(args)
@@ -414,13 +414,13 @@ fn run(program: &Path, args: &[OsString], dir: &Path, limit: Duration) -> Ran {
 // ---- the test file
 
 /// A folder of our own with a tiny DSF file in it, removed at the end.
-struct ProbeDir {
-    dir: PathBuf,
+pub(crate) struct ProbeDir {
+    pub(crate) dir: PathBuf,
     dsf: PathBuf,
 }
 
 impl ProbeDir {
-    fn new() -> std::io::Result<ProbeDir> {
+    pub(crate) fn new() -> std::io::Result<ProbeDir> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

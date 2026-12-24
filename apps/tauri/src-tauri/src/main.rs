@@ -2,10 +2,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod copy_page;
+mod library_page;
 mod open_folder;
 
 use copy_page::CopyPage;
 use dsdbox_app::copy::{Intent, ViewModel};
+use dsdbox_app::library;
 use dsdbox_core::added_converters::CHECK_LIMIT;
 use dsdbox_core::launch::file_arg;
 use dsdbox_core::settings::{added_converters_path, runs_path};
@@ -14,6 +16,7 @@ use dsdbox_core::{
     AddedCheck, AddedConverters, AddedList, ConverterSearch, Core, Estimate, Event, ExistingCheck, Job, JobId, JobResult, JobSpec,
     MeasureStatus, Run, RunHistory, RunList, StartCheck, ToolKind,
 };
+use library_page::LibraryPage;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -27,6 +30,7 @@ mod window_size;
 struct App {
     core: Core,
     copy: CopyPage,
+    library: LibraryPage,
     added: Arc<AddedConverters>,
     runs: Arc<RunHistory>,
     /// A file named on the command line, until the web view has asked for it.
@@ -146,6 +150,22 @@ fn dispatch(handle: tauri::AppHandle, app: State<App>, intent: Intent) -> Result
         return Err("Only the engine answers.".into());
     }
     app.copy.send(&handle, intent);
+    Ok(())
+}
+
+// The Library page, in the same way (event `library-view`).
+
+#[tauri::command]
+fn library_view(app: State<App>) -> library::ViewModel {
+    app.library.view()
+}
+
+#[tauri::command]
+fn library_dispatch(handle: tauri::AppHandle, app: State<App>, intent: library::Intent) -> Result<(), String> {
+    if matches!(intent, library::Intent::Reply(_)) {
+        return Err("Only the engine answers.".into());
+    }
+    app.library.send(&handle, intent);
     Ok(())
 }
 
@@ -463,6 +483,7 @@ fn main() {
         .manage(App {
             core,
             copy: CopyPage::new(dsdbox_core::default_output_dir()),
+            library: LibraryPage::default(),
             added: Arc::new(AddedConverters::new(added_converters_path())),
             runs: history,
             open: Mutex::new(open),
@@ -482,6 +503,8 @@ fn main() {
             retry,
             copy_view,
             dispatch,
+            library_view,
+            library_dispatch,
             take_open_file,
             check_existing,
             estimate,

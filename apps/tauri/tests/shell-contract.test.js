@@ -12,7 +12,7 @@ const read = p => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 const appJs = read('ui/app.js');
 const shellJs = read('ui/shell.js');
 const mainRs = read('src-tauri/src/main.rs');
-const copyPageRs = read('src-tauri/src/copy_page.rs');
+const pagesRs = read('src-tauri/src/copy_page.rs') + read('src-tauri/src/library_page.rs');
 const names = (text, re) => [...new Set([...text.matchAll(re)].map(m => m[1]))];
 
 // Runs shell.js as the page does and returns window.shell.
@@ -44,7 +44,7 @@ test('every command of main.rs is registered, and shell.js invokes each of them 
 });
 
 test('every event Rust sends is listened to, and app.js takes each of them', () => {
-  const rust = mainRs + copyPageRs;
+  const rust = mainRs + pagesRs;
   // The engine's events are sent as emit(name, ev), with the name from a match: Event::Job(_) => Some("job").
   const sent = [...names(rust, /\bemit\(\s*"([\w-]+)"/g), ...names(mainRs, /\bEvent::\w+\(_\) => Some\("([\w-]+)"\)/g)];
   const heard = [...shellJs.matchAll(/\b(on\w+)(?::| *\()[^\n]*\blisten\('([\w-]+)'/g)];

@@ -5,7 +5,14 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// The pages of the app, in navigation order.
-pub const PAGES: [Page; 5] = [Page::Disc, Page::Convert, Page::Upsample, Page::Measure, Page::Results];
+pub const PAGES: [Page; 6] = [
+    Page::Disc,
+    Page::Convert,
+    Page::Upsample,
+    Page::Measure,
+    Page::Library,
+    Page::Results,
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -15,6 +22,7 @@ pub enum Page {
     Upsample,
     Results,
     Measure,
+    Library,
 }
 
 impl Page {
@@ -25,6 +33,7 @@ impl Page {
             Page::Upsample => "Upsample",
             Page::Results => "Results",
             Page::Measure => "Measure",
+            Page::Library => "Library",
         }
     }
     pub fn subtitle(self) -> &'static str {
@@ -34,6 +43,7 @@ impl Page {
             Page::Upsample => "Raise DSD files to a higher DSD rate.",
             Page::Results => "Jobs finished in this session.",
             Page::Measure => "Check what a converter does to your files.",
+            Page::Library => "Show your disc images as folders of tracks, with sacdfs.",
         }
     }
 }
