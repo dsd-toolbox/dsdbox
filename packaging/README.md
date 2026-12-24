@@ -53,7 +53,7 @@ a stand-in for the desktop app. By hand, against a local server:
     cd dist && python3 -m http.server 8765 --bind 127.0.0.1
     DSDTB_BASE_URL=http://127.0.0.1:8765 ./install.sh
 
-Check the scripts with `shellcheck install.sh test-install.sh stage.sh tarball.sh rpm/*.sh deb/build.sh flatpak/build.sh`.
+Check the scripts with `shellcheck install.sh test-install.sh stage.sh tarball.sh build-*.sh rpm/build.sh deb/*.sh flatpak/build.sh`.
 
 ## 3. RPM (Fedora 45)
 
@@ -67,7 +67,8 @@ Runs `rpm/package.sh` (rpmbuild) in a fedora:45 container and writes `dist/rpm/d
 It installs `dsdbox-cli`, measures a file up to the report, installs `dsdbox`, starts it on a virtual screen until its page is
 drawn, and removes both. CI (`.forgejo/workflows/rpm.yml`) builds both files and runs this test on Fedora 45, and builds and
 tests the source package (`rpm/make-srpm.sh`) on CentOS Stream 9 and 10, where `dsdbox` holds no program: on a pull request that
-changes the packaging, every week, and by hand.
+changes the packaging, every week, and by hand. Check the scripts with
+`shellcheck rpm/*.sh`.
 
 ## 4. DEB (Debian 13, Ubuntu 24.04)
 
