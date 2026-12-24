@@ -166,6 +166,10 @@ fn options_for(a: &CopyArgs, ctx: &Ctx, dry_run: bool) -> Options {
                 options.musicbrainz = false;
                 ctx.message(0.0, "MusicBrainz was busy or unreachable; using the disc's own text");
             }
+            Cached::NoNetwork => {
+                options.musicbrainz = false;
+                ctx.message(0.0, "No network access in this Flatpak; using the disc's own text");
+            }
             Cached::TimedOut => {
                 options.musicbrainz = false;
                 ctx.message(0.0, "The MusicBrainz lookup took too long; using the disc's own text");

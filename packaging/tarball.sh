@@ -14,6 +14,7 @@ cp -r "$here"/stage/share/. "$out/$name/share/"
 install -m644 "$here/data/io.github.dsd_toolbox.dsdbox.desktop" "$out/$name/share/applications/"
 cp -r "$here/data/icons/hicolor" "$out/$name/share/icons/"
 install -m644 "$here/data/io.github.dsd_toolbox.dsdbox.metainfo.xml" "$out/$name/share/metainfo/"
+install -Dm644 "$here/stage/third-party-notices.md" "$out/$name/share/doc/dsdbox/third-party-notices.md"
 tar -C "$out" --owner=0 --group=0 -czf "$out/$name.tar.gz" "$name"
 rm -rf "${out:?}/$name"
 (cd "$out" && sha256sum "$name.tar.gz" >> SHA256SUMS && sort -u -k2 SHA256SUMS -o SHA256SUMS)
