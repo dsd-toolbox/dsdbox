@@ -95,6 +95,7 @@ flatpak override --user --share=network io.github.dsd_toolbox.dsdbox
 
 Installs into `~/.local`. It prints what it will do, then checks the archive against `SHA256SUMS` and installs nothing when they
 differ. The desktop app needs WebKitGTK 4.1 and GTK 3 from your distribution; the installer says so when they are missing.
+On Debian 13 and Ubuntu 24.04, `sudo apt install libwebkit2gtk-4.1-0` brings both.
 
 ```sh
 curl -fsSL https://github.com/dsd-toolbox/dsdbox/releases/download/v0.1.0-beta.1/install.sh | sh
