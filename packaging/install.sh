@@ -51,10 +51,11 @@ main() {
     files="$files share/icons/hicolor/scalable/apps/io.github.dsd_toolbox.dsdbox.svg"
     files="$files share/man/man1/dsdbox.1 share/bash-completion/completions/dsdbox share/zsh/site-functions/_dsdbox"
     files="$files share/fish/vendor_completions.d/dsdbox.fish share/dsdbox/completions/_dsdbox.ps1"
-    for c in copy upsample convert measure info isrc-submit settings; do files="$files share/man/man1/dsdbox-$c.1"; done
+    files="$files share/doc/dsdbox/third-party-notices.md"
+    for c in copy upsample convert measure converters info isrc-submit settings; do files="$files share/man/man1/dsdbox-$c.1"; done
 
     if [ "$action" = uninstall ]; then
-        echo "This removes the dsdbox programs, icons, man pages and shell completions from $prefix${sudo:+ with sudo}. Settings and music stay."
+        echo "This removes the dsdbox programs, icons, man pages, shell completions and licence notices from $prefix${sudo:+ with sudo}. Settings and music stay."
         for f in $files; do $sudo rm -f "$prefix/$f"; done
         echo "Removed dsdbox from $prefix"
         exit 0
@@ -88,7 +89,7 @@ main() {
     echo "This installs dsdbox ($version) into $prefix:"
     echo "  1. download the archive and SHA256SUMS from $base"
     echo "  2. check the archive against SHA256SUMS; stop if it differs"
-    echo "  3. copy two programs, icons, man pages and shell completions to $prefix/bin and $prefix/share${sudo:+ with sudo, which may ask for your password}"
+    echo "  3. copy two programs, icons, man pages, shell completions and licence notices to $prefix/bin and $prefix/share${sudo:+ with sudo, which may ask for your password}"
 
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT

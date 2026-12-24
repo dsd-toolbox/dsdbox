@@ -24,6 +24,24 @@ For each converter you see:
 On Windows only `.exe` files count. The Flatpak runs in a sandbox and does not see the programs of the system; use
 another [package](install.md) to find them.
 
+## Add another converter
+
+For a converter that is not in the list, or is in an unusual folder:
+
+1. On the Measure page, under **Converters you added**, choose how the program is started: like FFmpeg, like SoX, or with
+   the input and output file in one of three usual orders. You cannot type a command.
+2. Press **Choose a program…** and pick the program itself (on Windows an `.exe` file).
+3. Read the warning, then press **Allow and check**. dsdbox lets the program convert a tiny DSF file it makes itself and
+   says whether that worked. The program runs with your rights: allow only programs you trust.
+
+dsdbox stores the size and the SHA-256 hash of the program you allowed and compares them before each run. After an update
+the list says **This program has changed since you allowed it**, and the program does not start until you allow it again.
+The comparison covers the program file, not the libraries it loads.
+
+**Remove** takes a program off the list and leaves the program itself alone. The list is in `added-converters.json`,
+beside `settings.toml` (`dsdbox settings path` shows where); only your user can read it. The Flatpak cannot start other programs, so
+nothing can be added there. `dsdbox converters` in a terminal does not show added programs.
+
 ## Install a converter on macOS
 
 ```sh

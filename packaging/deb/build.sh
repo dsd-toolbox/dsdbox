@@ -19,7 +19,11 @@ install -Dm644 data/io.github.dsd_toolbox.dsdbox.metainfo.xml \$b/gui/usr/share/
 desktop-file-validate \$b/gui/usr/share/applications/io.github.dsd_toolbox.dsdbox.desktop
 mkdir -p \$b/tui/usr/share/doc/dsdbox-cli \$b/gui/usr/share/doc/dsdbox
 printf 'Licence: GPL-3.0-or-later\nSee /usr/share/common-licenses/GPL-3\n' > \$b/tui/usr/share/doc/dsdbox-cli/copyright
+# The texts are in the copyright file too: minimal systems leave out every other file of /usr/share/doc.
+(echo; cat stage/third-party-notices.md) >> \$b/tui/usr/share/doc/dsdbox-cli/copyright
 cp \$b/tui/usr/share/doc/dsdbox-cli/copyright \$b/gui/usr/share/doc/dsdbox/copyright
+install -m644 stage/third-party-notices.md \$b/tui/usr/share/doc/dsdbox-cli/
+install -m644 stage/third-party-notices.md \$b/gui/usr/share/doc/dsdbox/
 cat > \$b/tui/DEBIAN/control <<C
 Package: dsdbox-cli
 Version: $ver-1

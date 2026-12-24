@@ -17,6 +17,8 @@ bad() { echo "NOT OK: $1"; [[ ! -f $t/out ]] || sed 's/^/    /' "$t/out"; rc=1; 
 
 mkdir "$t/pkg" "$t/bins"
 cp -r "$here"/{VERSION,install.sh,stage.sh,tarball.sh,data} "$t/pkg/"
+mkdir "$t/docs"
+cp "$here/../docs/third-party-notices.md" "$t/docs/"  # stage.sh takes it from there
 cp "$bins/dsdbox" "$t/bins/"
 cp -r "$bins/dsdbox-extras" "$t/bins/"
 if [[ -f $bins/dsdbox-gui ]]; then cp "$bins/dsdbox-gui" "$t/bins/"
@@ -50,6 +52,8 @@ if run; then ok "installs"; else bad "installs"; fi
 if [[ $(head -n 1 "$t/out") == "This installs dsdbox"* ]]; then ok "says first what it will do"; else bad "says first what it will do"; fi
 tar -tzf "$rel/$name.tar.gz" | grep -v '/$' | sed "s|^$name|.|" | sort > "$t/want"
 if diff "$t/want" <(installed); then ok "every file of the archive is installed, and no other"; else bad "installed files differ from the archive"; fi
+if cmp "$here/../docs/third-party-notices.md" "$home/.local/share/doc/dsdbox/third-party-notices.md" > "$t/out" 2>&1
+then ok "the licence texts of libFLAC and libogg are installed"; else bad "third-party-notices.md"; fi
 cmd=(env -i HOME="$home" PATH="$path" LC_ALL=C.UTF-8 "$home/.local/bin/dsdbox")
 if "${cmd[@]}" --version > "$t/out" 2>&1 && grep -q '^dsdbox ' "$t/out"; then ok "starts: $(cat "$t/out")"; else bad "--version"; fi
 if "${cmd[@]}" --dump "$t/pages" > "$t/out" 2>&1 && [[ -n $(ls -A "$t/pages") ]]; then ok "the terminal app draws its pages"; else bad "--dump"; fi
