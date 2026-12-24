@@ -1,7 +1,5 @@
 'use strict';
 // Every page and state of the app, by name: how to get there from a fresh start. A new state of a page belongs here.
-const { setTimeout: sleep } = require('node:timers/promises');
-
 const nav = name => async p => { await p.locator(`button[data-p="${name}"]`).click(); };
 const set = (p, answers) => p.evaluate(a => Object.assign(window.fake.answers, a), answers);
 const refuse = (p, cmd, text) => p.evaluate(([c, t]) => { window.fake.answers[c] = new Error(t); }, [cmd, text]);
@@ -14,7 +12,7 @@ const M = '/home/user/Music/';
 const COUNTS = { written: 1, skipped: 0, replaced: 0, failed: 0 };
 
 // The Copy a disc page: the app model's views from the script that both shells are held to, by the intent (or the reply)
-// they follow. The first has a disc with more tracks than fit, so that the list has to scroll.
+// they follow. `long` gives a disc more tracks than fit, so that the list has to scroll.
 const parity = require('../../../crates/app/tests/parity/copy.json');
 const V = {};
 {
@@ -76,7 +74,7 @@ async function library(p, change) {
 
 module.exports = {
   parity,
-  helpers: { nav, set, refuse, choose, job, finish, emit, sleep, convertTwo, start },
+  helpers: { nav, set, refuse, choose, job, finish, emit, convertTwo, start },
   states: {
     'disc: no file': async () => {},
     'disc: reading': disc(V.load_iso[0], '#hint'),
