@@ -80,7 +80,7 @@ async function start(core = {}) {
     onJob(f) { on.job = f; }, onResult(f) { on.result = f; }, onDrop(f) { on.drop = f; },
     ...core,
   };
-  const window = { shell, openFolderUi: { createOpenFolderHandler: () => ({ open() {} }) } };
+  const window = { shell, openFolderUi: require('../ui/open-folder.js') };
   const context = vm.createContext({ window, document: root, console, setTimeout: () => 0 });
   vm.runInContext(read('converters.js'), context); // the Measure page draws its cards
   vm.runInContext(read('results.js'), context);
