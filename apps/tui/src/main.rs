@@ -14,6 +14,7 @@ use app::App;
 use cli::args::Cli;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind};
 use ratatui::crossterm::execute;
+use std::io::IsTerminal;
 use std::time::{Duration, Instant};
 
 pub fn default_out() -> String {
@@ -63,6 +64,19 @@ pub fn make_engine(demo: bool) -> Box<dyn engine::Engine> {
     }
 }
 
+/// The first argument that names nothing: neither a command (clap has taken those out) nor a file. A path that
+/// cannot be looked at (no permission) is not called missing; the page that opens it says why.
+fn missing_file(files: &[String]) -> Option<&String> {
+    let denied = std::io::ErrorKind::PermissionDenied;
+    files.iter().find(|f| std::fs::metadata(f).is_err_and(|e| e.kind() != denied))
+}
+
+/// A call that cannot be carried out: one line on standard error, exit status 2 as for clap's own errors.
+fn usage_error(message: &str) -> ! {
+    eprintln!("dsdbox: {message}");
+    std::process::exit(2);
+}
+
 fn main() -> std::io::Result<()> {
     let cli = <Cli as clap::Parser>::parse();
     if let Some(cmd) = cli.cmd {
@@ -70,15 +84,29 @@ fn main() -> std::io::Result<()> {
     }
     let (dump, out, args, ascii_flag, demo) = (cli.dump, cli.out, cli.files, cli.ascii, cli.demo);
     let ascii = ascii_flag || locale_is_ascii();
+    // The simulation takes made-up names.
+    if let Some(f) = missing_file(&args).filter(|_| !demo) {
+        let name = dsdbox_sacd::text::for_terminal(f);
+        usage_error(&format!("'{name}' is neither a command nor an existing file (see dsdbox --help)"));
+    }
     if let Some(dir) = dump {
         return snapshot::dump(&dir, &args, ascii_flag, demo);
+    }
+    if !std::io::stdout().is_terminal() {
+        usage_error("the terminal app needs a terminal on standard output (dsdbox --help lists the commands for scripts)");
     }
     let mut app = build_app(make_engine(demo), &args, ascii);
     if let Some(o) = out {
         app.model.out_dir = o;
     }
     app.open_enabled = true;
-    let mut term = ratatui::init();
+    let mut term = match ratatui::try_init() {
+        Ok(t) => t,
+        Err(e) => {
+            let _ = ratatui::try_restore();
+            usage_error(&format!("cannot start the terminal app on this terminal: {e}"));
+        }
+    };
     let _ = execute!(std::io::stdout(), EnableMouseCapture);
     let res = run(&mut term, &mut app);
     let _ = execute!(std::io::stdout(), DisableMouseCapture);
