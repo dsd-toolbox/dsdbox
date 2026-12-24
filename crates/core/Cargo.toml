@@ -27,8 +27,8 @@ serde_json.workspace = true
 libflac-sys = { version = "0.3", default-features = false }
 libc = "0.2"
 dirs.workspace = true
-# free disk space of the output folder (vetting note in DEPENDENCIES.md)
-fs4 = { version = "1.1", default-features = false }
+# free disk space of the output folder, and the lock on the list of runs (vetting note in DEPENDENCIES.md)
+fs4 = { version = "1.1", default-features = false, features = ["sync"] }
 # alac-encoder: niche crate (about 42 k downloads, 3 dependants, last release 2022, one owner), but there is no
 # popular ALAC encoder or MP4 muxer to use instead. Risk recorded in DEPENDENCIES.md.
 alac-encoder = "0.3"

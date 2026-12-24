@@ -1,6 +1,7 @@
 //! The narrow adapter between the UI and whatever does the work. The UI and `model` only know this trait;
 //! `FakeEngine` (timers, used by `--dump` and UI tests) and `CoreEngine` (dsdbox_core) implement it.
 
+use crate::runs::RunsCall;
 use crate::upsample::{self, Settings, Target};
 use dsdbox_app::copy::{Effect, Reply, RequestId};
 use dsdbox_core::{self as c, Estimate, FileEstimate};
@@ -56,6 +57,13 @@ pub enum Ev {
     Copy(Reply),
     /// The answer to `Engine::estimate`; `None` when there is none.
     Estimate(Option<Estimate>),
+    /// The answer to `Engine::runs`: the list as it is now, and what to tell the user.
+    Runs {
+        list: c::RunList,
+        said: Option<String>,
+    },
+    /// The answer to `Engine::check_again`.
+    Checked(Result<c::ExistingCheck, String>),
 }
 
 pub trait Engine {
@@ -64,6 +72,12 @@ pub trait Engine {
     fn run(&mut self, effect: Effect);
     /// Asks what these `Job::Upsample`s will write and take. Never waits: the answer is one `Ev::Estimate`.
     fn estimate(&mut self, jobs: Vec<Job>);
+    /// Reads or changes the kept runs. Never waits: the answer is one `Ev::Runs`, in the order of the calls.
+    fn runs(&mut self, call: RunsCall);
+    /// Looks which files of a kept run are there already. Never waits: the answer is one `Ev::Checked`.
+    fn check_again(&mut self, spec: c::JobSpec);
+    /// Runs a kept run's job again. Its news are `Ev::Progress` and `Ev::Finished`, also for a disc.
+    fn run_again(&mut self, spec: c::JobSpec) -> JobId;
     fn cancel(&mut self, id: JobId);
     /// Collect events. `dt_ms` is the time since the last call (only the fake engine uses it).
     fn poll(&mut self, dt_ms: u64) -> Vec<Ev>;
@@ -83,6 +97,7 @@ enum Work {
     Job(Job),
     Probe(RequestId),
     Copy(c::JobSpec),
+    Again(c::JobSpec),
 }
 
 struct FakeJob {
@@ -91,7 +106,6 @@ struct FakeJob {
     total: u64,
 }
 
-#[derive(Default)]
 pub struct FakeEngine {
     next: JobId,
     jobs: HashMap<JobId, FakeJob>,
@@ -99,17 +113,67 @@ pub struct FakeEngine {
     news: Vec<Ev>,
     /// How many of a copy's files are there already.
     pub existing: usize,
+    pub history: c::RunHistory,
 }
 
 impl FakeEngine {
     pub fn new() -> Self {
-        FakeEngine::default()
+        FakeEngine {
+            next: 0,
+            jobs: HashMap::new(),
+            news: vec![],
+            existing: 0,
+            history: c::RunHistory::in_memory(),
+        }
+    }
+    /// What the simulated job would be on the core.
+    fn spec(&self, job: &Job) -> c::JobSpec {
+        match job.clone() {
+            Job::Convert { input, out_dir, preset } => {
+                let (format, bits, rate_hz) = FAKE_CONVERT[preset];
+                c::JobSpec::Convert(c::ConvertSpec {
+                    input: input.into(),
+                    out_dir: out_dir.into(),
+                    rate_hz,
+                    format,
+                    bits,
+                    existing: Default::default(),
+                    low_pass: Default::default(),
+                    gain_db: 0,
+                })
+            }
+            Job::Upsample {
+                input,
+                out_dir,
+                preset,
+                set,
+            } => set.spec(upsample::target(preset), input, out_dir),
+            Job::Measure { converter, .. } => c::JobSpec::Measure(c::MeasureSpec {
+                converter: self.converters()[converter].clone(),
+                profile: Default::default(),
+                out_dir: "/music".into(),
+            }),
+        }
+    }
+    fn keep(&self, id: JobId, spec: &c::JobSpec, outcome: c::Outcome) {
+        self.history.add(&fake_copy(id, spec, 100.0, 8000), &fake_result(id, spec, outcome));
     }
     fn start(&mut self, work: Work, total: u64) -> JobId {
         self.next += 1;
         self.jobs.insert(self.next, FakeJob { work, ms: 0, total });
         self.next
     }
+}
+
+const FAKE_CONVERT: [(c::PcmFormat, u32, u32); 3] = [
+    (c::PcmFormat::Wav, 24, 88_200),
+    (c::PcmFormat::Flac, 24, 176_400),
+    (c::PcmFormat::Wav, 24, 44_100),
+];
+
+fn fake_name(spec: &c::JobSpec) -> String {
+    let input = spec.input_label();
+    input.rsplit(['/', '\\']).next().unwrap_or_default().to_string()
 }
 
 pub fn fake_disc() -> c::DiscInfo {
@@ -143,7 +207,7 @@ fn fake_copy(id: JobId, spec: &c::JobSpec, pct: f64, elapsed_ms: u64) -> c::Job 
         id,
         kind: spec.kind(),
         spec: spec.clone(),
-        name: spec.input_label(),
+        name: fake_name(spec),
         input: spec.input_label(),
         preset: spec.preset_label(),
         state: c::JobState::Running,
@@ -159,7 +223,7 @@ fn fake_result(id: JobId, spec: &c::JobSpec, outcome: c::Outcome) -> c::JobResul
     c::JobResult {
         id,
         kind: spec.kind(),
-        name: spec.input_label(),
+        name: fake_name(spec),
         input: spec.input_label(),
         preset: spec.preset_label(),
         output: folder.clone(),
@@ -206,7 +270,10 @@ impl Engine for FakeEngine {
             },
             Effect::Submit(spec) => Reply::Submitted(self.start(Work::Copy(spec), 8000)),
             Effect::Cancel(id) => match self.jobs.remove(&id).map(|j| j.work) {
-                Some(Work::Copy(spec)) => Reply::Finished(fake_result(id, &spec, c::Outcome::Cancelled)),
+                Some(Work::Copy(spec)) => {
+                    self.keep(id, &spec, c::Outcome::Cancelled);
+                    Reply::Finished(fake_result(id, &spec, c::Outcome::Cancelled))
+                }
                 _ => return,
             },
             Effect::CancelLookup(_) | Effect::Notice(_) => return,
@@ -242,6 +309,20 @@ impl Engine for FakeEngine {
             files,
         })));
     }
+    fn runs(&mut self, call: RunsCall) {
+        let answer = call.apply(&self.history);
+        self.news.push(answer);
+    }
+    fn check_again(&mut self, spec: c::JobSpec) {
+        self.news.push(Ev::Checked(Ok(c::ExistingCheck {
+            total: 1,
+            existing: self.existing.min(1),
+            folder: spec.out_dir().display().to_string(),
+        })));
+    }
+    fn run_again(&mut self, spec: c::JobSpec) -> JobId {
+        self.start(Work::Again(spec), 4000)
+    }
     fn cancel(&mut self, id: JobId) {
         self.jobs.remove(&id);
     }
@@ -251,15 +332,30 @@ impl Engine for FakeEngine {
         let mut ids: Vec<JobId> = self.jobs.keys().copied().collect();
         ids.sort();
         for id in ids {
-            let j = self.jobs.get_mut(&id).unwrap();
-            j.ms += dt;
+            self.jobs.get_mut(&id).unwrap().ms += dt;
+            let j = &self.jobs[&id];
             let pct = (j.ms as f64 / j.total as f64 * 100.0).min(100.0);
             let ended = pct >= 100.0;
             if ended {
                 done.push(id);
             }
+            if ended {
+                match &j.work {
+                    Work::Job(job) => self.keep(id, &self.spec(job), c::Outcome::Done),
+                    Work::Copy(spec) | Work::Again(spec) => self.keep(id, spec, c::Outcome::Done),
+                    Work::Probe(_) => {}
+                }
+            }
             let job = match &j.work {
                 Work::Job(job) => job,
+                Work::Again(spec) => {
+                    out.push(Ev::Progress(id, pct));
+                    if ended {
+                        let path = spec.out_dir().display().to_string();
+                        out.push(Ev::Finished(id, Ok(Outcome::File { path, counts: None })));
+                    }
+                    continue;
+                }
                 Work::Probe(request) => {
                     if ended {
                         let (request, result) = (*request, Ok(fake_disc()));

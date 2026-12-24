@@ -2,10 +2,11 @@
 //! applies the events that come back, and never blocks.
 
 use crate::engine::*;
+use crate::runs::{self, Again, Runs, RunsCall};
 use crate::upsample::{self, Key, Settings};
 use dsdbox_app::copy::{self, Choice, Effect, Intent, Reply, SourceKind, ViewModel};
 pub use dsdbox_core::JobState as State;
-use dsdbox_core::{AreaChoice, Estimate, FileEstimate};
+use dsdbox_core::{AreaChoice, Estimate, Existing, FileEstimate, JobSpec, Run};
 use std::path::Path;
 
 pub const PAGES: [Page; 5] = [Page::Disc, Page::Convert, Page::Upsample, Page::Measure, Page::Results];
@@ -34,7 +35,7 @@ impl Page {
             Page::Disc => "Read a disc image, or a disc in a PS3 over the network.",
             Page::Convert => "Turn DSF and DFF files into PCM.",
             Page::Upsample => "Raise DSD or PCM files to a higher DSD rate, or turn DSD64 into PCM.",
-            Page::Results => "Jobs finished in this session.",
+            Page::Results => "Every finished job, kept until you remove it.",
             Page::Measure => "Check what a converter does to your files.",
         }
     }
@@ -63,14 +64,6 @@ pub struct Queue {
     pub preset: usize,
     pub running: bool,
     pub kind: &'static str,
-}
-
-pub struct DoneRecord {
-    pub name: String,
-    pub preset: String,
-    pub secs: f64,
-    pub dir: String,
-    pub out: String,
 }
 
 impl Queue {
@@ -175,8 +168,6 @@ pub struct Disc {
     /// The focused row on the page: Source (ISO or PS3), Output, Format, Area, Copy. Up and Down move it;
     /// Enter acts on it.
     pub row: DiscRow,
-    /// The title of the disc that is copied, for Results.
-    copying: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -195,7 +186,6 @@ impl Disc {
             view: copy::view(&state),
             state,
             row: DiscRow::Source,
-            copying: String::new(),
         }
     }
     pub fn ps3(&self) -> bool {
@@ -241,7 +231,7 @@ struct EstKey {
     set: Settings,
     out_dir: String,
     /// A finished job changes the free space and what the core knows about the speed.
-    results: usize,
+    finished: usize,
 }
 
 /// The newest question about size and time, and its answer. One question at a time: a change meanwhile is asked
@@ -256,7 +246,10 @@ struct Est {
 pub struct Model {
     pub engine: Box<dyn Engine>,
     pub page: Page,
-    pub results: Vec<DoneRecord>,
+    /// The Results page.
+    pub runs: Runs,
+    /// How many jobs ended well in this session.
+    pub finished: usize,
     pub convert: Queue,
     pub upsample: Queue,
     pub upsample_set: Settings,
@@ -271,9 +264,10 @@ pub struct Model {
 
 impl Model {
     pub fn new(engine: Box<dyn Engine>, out_dir: String) -> Self {
-        Model {
+        let mut m = Model {
             page: Page::Disc,
-            results: vec![],
+            runs: Runs::default(),
+            finished: 0,
             convert: Queue::new("Conversion", engine.convert_presets()),
             upsample: Queue {
                 preset: upsample::DEFAULT_PRESET,
@@ -295,6 +289,57 @@ impl Model {
             profiles: engine.profiles(),
             converters: engine.converters(),
             engine,
+        };
+        m.call_runs(RunsCall::List);
+        m
+    }
+
+    // ---- the Results page
+
+    pub fn call_runs(&mut self, call: RunsCall) {
+        self.runs.waiting += 1;
+        self.engine.runs(call);
+    }
+    pub fn cycle_keep(&mut self) {
+        if let Some(n) = self.runs.next_keep() {
+            self.call_runs(RunsCall::SetKeep(n));
+        }
+    }
+
+    /// Runs a kept run's job again. First it looks whether the files are there already; then it may have to ask.
+    pub fn run_again(&mut self, run: &Run) {
+        if self.runs.asking.is_some() {
+            return;
+        }
+        self.runs.asking = Some((runs::title(run).to_string(), run.spec.clone()));
+        match &run.spec {
+            // these make no music files that could be there already
+            JobSpec::Measure(_) | JobSpec::Analyse(_) => self.start_again(Existing::default()),
+            spec => self.engine.check_again(spec.clone()),
+        }
+    }
+    /// The answer to the question about existing files; `None` runs nothing.
+    pub fn answer_again(&mut self, answer: Option<Existing>) {
+        self.runs.question = None;
+        match answer {
+            Some(e) => self.start_again(e),
+            None => self.runs.asking = None,
+        }
+    }
+    fn start_again(&mut self, e: Existing) {
+        if let Some((title, spec)) = self.runs.asking.take() {
+            let job = self.engine.run_again(runs::with_existing(spec, e));
+            self.notice = Some(format!("Started again: {title}"));
+            self.runs.again.push(Again { job, title, pct: 0.0 });
+        }
+    }
+    pub fn cancel_again(&mut self) {
+        let all = std::mem::take(&mut self.runs.again);
+        if !all.is_empty() {
+            self.notice = Some("Cancelled".into());
+        }
+        for a in all {
+            self.engine.cancel(a.job);
         }
     }
 
@@ -367,7 +412,7 @@ impl Model {
             preset: self.upsample.preset,
             set: self.upsample_set,
             out_dir: self.out_dir().into(),
-            results: self.results.len(),
+            finished: self.finished,
         }
     }
     /// The page is open, files wait, and the last question was about something else.
@@ -442,12 +487,7 @@ impl Model {
         for effect in effects {
             match effect {
                 Effect::Notice(text) => self.notice = Some(text),
-                effect => {
-                    if let (Effect::CheckExisting { .. }, Some(d)) = (&effect, &self.disc.view.disc) {
-                        self.disc.copying = d.title.clone();
-                    }
-                    self.engine.run(effect);
-                }
+                effect => self.engine.run(effect),
             }
         }
     }
@@ -455,16 +495,7 @@ impl Model {
     /// Passes on what came back from the engine.
     fn reply(&mut self, reply: Reply) {
         let (loading, copying) = (self.disc.view.loading, self.disc.view.progress.is_some());
-        let done = match &reply {
-            Reply::Finished(r) if r.outcome == dsdbox_core::Outcome::Done => Some(DoneRecord {
-                name: self.disc.copying.clone(),
-                preset: r.preset.clone(),
-                secs: r.duration_ms as f64 / 1000.0,
-                dir: r.out_dir.clone(),
-                out: r.out_dir.clone(),
-            }),
-            _ => None,
-        };
+        let done = matches!(&reply, Reply::Finished(r) if r.outcome == dsdbox_core::Outcome::Done);
         self.send(Intent::Reply(reply));
         let v = &self.disc.view;
         if loading && !v.loading && v.disc.is_some() {
@@ -472,7 +503,7 @@ impl Model {
             self.disc.row = DiscRow::Copy;
         }
         if copying && v.progress.is_none() {
-            self.results.extend(done);
+            self.finished += usize::from(done);
         }
     }
 
@@ -598,6 +629,9 @@ impl Model {
     }
 
     fn apply(&mut self, ev: Ev) {
+        if matches!(ev, Ev::Finished(..) | Ev::Copy(Reply::Finished(_))) {
+            self.call_runs(RunsCall::List); // the core has added the run
+        }
         let (id, fin) = match &ev {
             Ev::Copy(r) => return self.reply(r.clone()),
             Ev::Progress(id, p) => {
@@ -610,6 +644,27 @@ impl Model {
                 if self.measure.job == Some(id) {
                     self.measure.pct = Some(p);
                 }
+                if let Some(a) = self.runs.again.iter_mut().find(|a| a.job == id) {
+                    a.pct = p;
+                }
+                return;
+            }
+            Ev::Runs { list, said } => {
+                self.runs.waiting = self.runs.waiting.saturating_sub(1);
+                self.runs.take(list.clone(), self.page == Page::Results);
+                if said.is_some() {
+                    self.notice.clone_from(said);
+                }
+                return;
+            }
+            Ev::Checked(Ok(c)) if c.existing > 0 => {
+                self.runs.question = Some(copy::existing_prompt(c));
+                return;
+            }
+            Ev::Checked(Ok(_)) => return self.start_again(Existing::default()),
+            Ev::Checked(Err(e)) => {
+                self.runs.asking = None;
+                self.notice = Some(e.clone());
                 return;
             }
             Ev::Estimate(e) => {
@@ -619,29 +674,27 @@ impl Model {
             }
             Ev::Finished(id, r) => (*id, r.clone()),
         };
+        if let Some(i) = self.runs.again.iter().position(|a| a.job == id) {
+            let a = self.runs.again.remove(i);
+            self.finished += usize::from(fin.is_ok());
+            self.notice = Some(match fin {
+                Ok(_) => format!("Finished: {}", a.title),
+                Err(e) => format!("{}: {e}", a.title),
+            });
+            return;
+        }
         // queue item?
         for page in [Page::Convert, Page::Upsample] {
-            let out_dir = self.out_dir().to_string();
             let q = self.queue_mut(page).unwrap();
             if let Some(f) = q.files.iter_mut().find(|f| f.job == Some(id)) {
-                let preset = f.preset.clone().unwrap_or_default();
                 f.job = None;
                 match fin {
                     Ok(Outcome::File { path: p, counts }) => {
                         f.counts = counts;
                         f.state = State::Done;
                         f.pct = 100.0;
-                        f.out = Some(p.clone());
-                        let secs = f.elapsed_ms as f64 / 1000.0;
-                        let dir = Path::new(&p).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or(out_dir);
-                        let name = f.name.clone();
-                        self.results.push(DoneRecord {
-                            name,
-                            preset,
-                            secs,
-                            dir,
-                            out: p,
-                        });
+                        f.out = Some(p);
+                        self.finished += 1;
                     }
                     Ok(_) => {
                         f.state = State::Failed;
@@ -679,6 +732,8 @@ impl Model {
             || self.disc.view.loading
             || self.disc.view.progress.is_some()
             || self.measure.job.is_some()
+            || !self.runs.again.is_empty()
+            || (self.runs.asking.is_some() && self.runs.question.is_none())
             || self.estimating()
     }
 }
