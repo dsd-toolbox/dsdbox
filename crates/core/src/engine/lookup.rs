@@ -12,10 +12,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+/// The key of the disc in an ISO: `LookupInfo::key`, `Core::lookup_cancel`.
 pub fn key_iso(path: &Path) -> String {
     format!("iso:{}", path.display())
 }
 
+/// The key of the disc in a PS3.
 pub fn key_ps3(host: &str, port: u16) -> String {
     format!("ps3:{host}:{port}")
 }
