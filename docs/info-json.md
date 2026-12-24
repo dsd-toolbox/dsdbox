@@ -4,8 +4,12 @@
 editors and other tools that need to know what is on a disc. The machine-readable definition is
 [info-json.schema.json](info-json.schema.json) (JSON Schema, draft 2020-12).
 
-One image gives one document. Several images give a JSON array of documents, in the order given. An image that cannot
-be read prints its error on standard error, is left out, and makes the exit status 1. With `--json` the plain text
+The form of the output depends on how many images were given, not on how many could be read. One image given: its
+document (a JSON object); if it cannot be read, nothing is printed on standard output. Several images given: a JSON
+array of the documents of the images that could be read, in the order given (an empty array `[]` when none could).
+An image that cannot be read prints its error on standard error, is left out, and makes the exit status 1. `path` in
+each document is the argument as given (for a PS3, `ps3://HOST` stays `ps3://HOST`, although it is opened as
+`HOST:2002`). With `--json` the plain text
 listing is not printed.
 
 ## Versioning
@@ -17,7 +21,7 @@ document with an unknown member is not schema 1. Readers should check `schema` f
 know.
 
 All SACD reading is done by scarletbook; this document only reports what it decoded. Text the disc stores may contain
-control characters; JSON escapes them, and a program that prints a value should filter it for its output.
+control characters; JSON escapes U+0000 to U+001F, and `dsdbox info --json` also writes DEL, the C1 controls, bidirectional and other invisible format characters as `\\uXXXX` escapes (the decoded value is the same, so the data is not changed); a program that prints a value should still filter it for its own output.
 
 ## Document
 
@@ -39,7 +43,7 @@ control characters; JSON escapes them, and a program that prints a value should 
 | `album_genres` | array of genre | The four album genre entries. |
 | `disc_catalog_number` | string | Disc catalogue number, trimmed; may be empty. |
 | `disc_genres` | array of genre | The four disc genre entries. |
-| `barcode` | string or null | The album catalogue number when it is 12 to 14 digits and not all zeros, else null. |
+| `barcode` | string or null | The album catalogue number with spaces removed, when it is 12 to 14 digits and not all zeros, else null. |
 | `hybrid` | boolean | The disc also has a CD layer. |
 | `date` | object | `year`, `month`, `day` (integers); all zero when unset. |
 | `locales` | array of locale | Text languages of the disc. |

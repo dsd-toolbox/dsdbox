@@ -13,6 +13,11 @@ fn invisible(c: char) -> bool {
     )
 }
 
+/// Whether `c` is one of the invisible characters (categories Cc, Cf, Cs, Co, Cn, Zl, Zp).
+pub fn is_invisible(c: char) -> bool {
+    invisible(c)
+}
+
 /// Controls and line/paragraph separators become a space (words stay apart); the other
 /// invisible characters vanish.
 fn drop_invisible(s: &str) -> String {

@@ -214,3 +214,42 @@ fn info_json_of_the_test_iso_is_the_golden_file() {
         "run with DSDBOX_BLESS=1 to rewrite the golden file after a deliberate change (and bump the schema if the shape changed)"
     );
 }
+
+fn run_info(args: &[&str]) -> (std::process::ExitStatus, String) {
+    let o = Command::new(env!("CARGO_BIN_EXE_dsdbox"))
+        .arg("info")
+        .arg("--json")
+        .args(args)
+        .output()
+        .unwrap();
+    (o.status, String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+#[test]
+fn several_images_given_always_give_an_array_even_when_only_one_can_be_read() {
+    let good = root().join("testdata/full-text.iso");
+    let good = good.to_str().unwrap();
+    let (st, out) = run_info(&[good, "/no/such/image.iso"]);
+    assert_eq!(st.code(), Some(1));
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v.as_array().map(Vec::len), Some(1), "{out}");
+    let (st, out) = run_info(&[good, good]);
+    assert!(st.success());
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap().as_array().map(Vec::len), Some(2));
+    let (st, out) = run_info(&["/no/such/image.iso", "/no/such/other.iso"]);
+    assert_eq!(st.code(), Some(1));
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap().as_array().map(Vec::len), Some(0));
+}
+
+#[test]
+fn one_image_given_gives_an_object_or_nothing() {
+    let good = root().join("testdata/full-text.iso");
+    let (st, out) = run_info(&[good.to_str().unwrap()]);
+    assert!(st.success());
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert!(v.is_object());
+    assert_eq!(v["path"], good.to_str().unwrap());
+    let (st, out) = run_info(&["/no/such/image.iso"]);
+    assert_eq!(st.code(), Some(1));
+    assert!(out.trim().is_empty(), "{out}");
+}
