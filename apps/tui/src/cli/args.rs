@@ -180,7 +180,7 @@ pub struct UpsampleArgs {
     /// Output folder (default ~/Music/dsdbox)
     #[arg(short = 'o', long, value_name = "DIR")]
     pub out: Option<PathBuf>,
-    /// What to do with a file that is already there: skip, replace or keep-both
+    /// What to do with a file of an earlier run that is already there: skip, replace or keep-both
     #[arg(long, default_value = "skip")]
     pub existing: String,
     /// One JSON object per finished file on standard output
@@ -205,7 +205,7 @@ pub struct ConvertArgs {
     /// Output folder (default ~/Music/dsdbox)
     #[arg(short = 'o', long, value_name = "DIR")]
     pub out: Option<PathBuf>,
-    /// What to do with a file that is already there: skip, replace or keep-both
+    /// What to do with a file of an earlier run that is already there: skip, replace or keep-both
     #[arg(long, default_value = "skip")]
     pub existing: String,
     /// One JSON object per finished file on standard output

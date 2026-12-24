@@ -60,7 +60,7 @@ fn decode_to_wav(input: &Path, tmp: &Path, ctx: &Ctx) -> Result<(), EngineError>
 pub fn run(spec: &UpsampleSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     let opts = options(spec)?;
     ensure_dir(&spec.out_dir)?;
-    let (want, replaces) = match super::resolve(output_path(spec), spec.existing) {
+    let (want, replaces) = match super::resolve(ctx.output.clone().unwrap_or_else(|| output_path(spec)), spec.existing) {
         super::Target::Write(p, r) => (p, r),
         super::Target::Skip => {
             ctx.progress(100.0, "Skipped: the file is already there");

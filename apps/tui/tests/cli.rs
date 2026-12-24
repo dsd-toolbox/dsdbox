@@ -223,6 +223,28 @@ fn converters_are_listed_as_text_and_json() {
     assert!(t.contains("Not found") && v["converters"][0]["installed"] == false, "{t}");
 }
 
+/// The stereo and the multichannel folder of one disc have the same file names.
+#[test]
+fn convert_writes_every_input_of_a_run() {
+    let t = tempfile::tempdir().unwrap();
+    let mut args: Vec<String> = ["convert", "--to", "wav", "--pcm-rate", "88200", "-o"].map(String::from).into();
+    let out = t.path().join("out");
+    args.push(out.display().to_string());
+    for album in ["Album [SACD]", "Album [SACD 5.1]"] {
+        std::fs::create_dir(t.path().join(album)).unwrap();
+        for name in ["01 - First.dsf", "02 - Second.dsf", "03 - Third.dsf"] {
+            let input = t.path().join(album).join(name);
+            std::fs::copy(testdata("test-stereo-dsd64-1khz.dsf"), &input).unwrap();
+            args.push(input.display().to_string());
+        }
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let o = run(&mut dsdbox(&args));
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(!text(&o.stderr).contains("1 skipped"), "{}", text(&o.stderr));
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 6);
+}
+
 /// A usage error of the terminal app: exit status 2 and one line on standard error, no panic.
 fn usage_error(c: &mut Command) -> String {
     let o = run(c.stdin(Stdio::null()).stdout(Stdio::null()));

@@ -1069,6 +1069,70 @@ fn an_existing_output_is_skipped_replaced_or_kept_as_the_user_chose() {
     assert_eq!(&std::fs::read(&out).unwrap()[..4], b"RIFF");
 }
 
+#[test]
+fn inputs_with_one_name_get_files_of_their_own() {
+    use dsdbox_core::{Existing, Summary};
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let inputs = ["[SACD]", "[SACD 5.1]"].map(|album| {
+        let input = dir.path().join(album).join("01 - First.dsf");
+        std::fs::create_dir_all(input.parent().unwrap()).unwrap();
+        std::fs::copy(testdata("test-stereo-dsd64-1khz.dsf"), &input).unwrap();
+        input
+    });
+    let specs = |upsample: bool, existing: Existing| {
+        inputs.clone().map(|input| {
+            if upsample {
+                JobSpec::Upsample(UpsampleSpec {
+                    input,
+                    out_dir: out.clone(),
+                    mult: 128,
+                    container: Default::default(),
+                    existing,
+                    low_pass: Default::default(),
+                    gain_db: dsdbox_core::UPSAMPLE_GAIN_DB,
+                    order: dsdbox_core::UPSAMPLE_ORDER,
+                })
+            } else {
+                let mut s = convert_spec(input, &out, PcmFormat::Wav, 24);
+                if let JobSpec::Convert(c) = &mut s {
+                    c.existing = existing;
+                }
+                s
+            }
+        })
+    };
+    for (upsample, names) in [
+        (false, ["01 - First-88200.wav", "01 - First-88200 (2).wav"]),
+        (true, ["01 - First-DSD128.dsf", "01 - First-DSD128 (2).dsf"]),
+    ] {
+        let run = |core: &Core, existing| {
+            let ids = specs(upsample, existing).map(|s| core.submit(s));
+            ids.map(|id| {
+                assert_eq!(core.wait(id, T).unwrap().state, JobState::Done);
+                let r = core.results().into_iter().find(|r| r.id == id).unwrap();
+                let s: Summary = serde_json::from_value(r.data.unwrap()).unwrap();
+                (r.outputs, (s.written, s.skipped, s.replaced))
+            })
+        };
+        let files = names.map(|n| vec![out.join(n).display().to_string()]);
+        let (core, _rx) = Core::new();
+        let [first, second] = run(&core, Existing::Skip);
+        assert_eq!(first, (files[0].clone(), (1, 0, 0)));
+        assert_eq!(second, (files[1].clone(), (1, 0, 0)));
+        // a later run finds both, and says so before it starts
+        let (core, _rx) = Core::new();
+        let chk = core.check_existing(&specs(upsample, Existing::Skip)).unwrap();
+        assert_eq!((chk.total, chk.existing), (2, 2));
+        assert_eq!(core.estimate(&specs(upsample, Existing::Skip)).bytes, 0);
+        assert_eq!(run(&core, Existing::Skip).map(|r| r.1), [(0, 1, 0); 2]);
+        // and replaces each file by its own input
+        let [first, second] = run(&core, Existing::Replace);
+        assert_eq!(first, (files[0].clone(), (0, 0, 1)));
+        assert_eq!(second, (files[1].clone(), (0, 0, 1)));
+    }
+}
+
 fn convert_spec(input: PathBuf, out_dir: &Path, format: PcmFormat, bits: u32) -> JobSpec {
     JobSpec::Convert(ConvertSpec {
         existing: Default::default(),
