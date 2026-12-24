@@ -1,0 +1,21 @@
+[package]
+name = "dsdbox-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The app model behind every dsdbox front end: state, intents, effects and texts, without UI or I/O"
+
+[lib]
+name = "dsdbox_app"
+
+[features]
+default = ["bundled-flac"]
+# Off for distro packages, which link the system libFLAC.
+bundled-flac = ["dsdbox-core/bundled-flac"]
+
+[dependencies]
+dsdbox-core = { path = "../core", default-features = false }
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

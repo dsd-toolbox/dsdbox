@@ -1240,6 +1240,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsdbox-app"
+version = "0.1.0"
+dependencies = [
+ "dsdbox-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dsdbox-core"
 version = "0.1.0"
 dependencies = [
