@@ -354,6 +354,16 @@ impl RunHistory {
         }
     }
 
+    /// The settings and the output file of every run that wrote one file, oldest first.
+    pub(crate) fn files(&self) -> Vec<(JobSpec, PathBuf)> {
+        let st = self.locked();
+        let one = |r: &Run| match r.result.outputs.as_slice() {
+            [file] => Some((r.spec.clone(), PathBuf::from(file))),
+            _ => None,
+        };
+        st.kept.runs.iter().filter_map(one).collect()
+    }
+
     /// One run with everything it has.
     pub fn get(&self, id: u64) -> Result<Run, String> {
         let mut st = self.locked();

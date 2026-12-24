@@ -266,3 +266,55 @@ fn a_finished_job_is_in_the_list_when_its_event_comes_and_can_run_again() {
     };
     assert!(m.starts_with("A file or folder was not found."), "{m}");
 }
+
+#[test]
+fn after_a_restart_the_second_of_two_inputs_with_one_name_replaces_its_own_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let signal = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/test-stereo-dsd64-1khz.dsf");
+    let out = dir.path().join("out");
+    let runs = dir.path().join("runs.jsonl");
+    let specs = ["Stereo", "Multichannel"].map(|album| {
+        let input = dir.path().join(album).join("01.dsf");
+        std::fs::create_dir_all(input.parent().unwrap()).unwrap();
+        std::fs::copy(&signal, &input).unwrap();
+        ConvertSpec {
+            input,
+            out_dir: out.clone(),
+            rate_hz: 88_200,
+            format: PcmFormat::Flac,
+            bits: 24,
+            existing: Existing::Skip,
+            low_pass: Default::default(),
+            gain_db: 0,
+        }
+    });
+    let session = || {
+        let (core, _rx) = Core::new();
+        core.keep_runs(Arc::new(RunHistory::open(runs.clone())));
+        core
+    };
+    let run = |core: &Core, spec: &ConvertSpec| {
+        let id = core.submit(JobSpec::Convert(spec.clone()));
+        let j = core.wait(id, Duration::from_secs(300)).expect("the job ends");
+        assert_eq!(j.state, JobState::Done, "{}", j.message);
+    };
+    let core = session();
+    specs.iter().for_each(|s| run(&core, s));
+    // the run is kept just after the job ends
+    let t0 = std::time::Instant::now();
+    while RunHistory::open(runs.clone()).list().runs.len() < 2 {
+        assert!(t0.elapsed() < Duration::from_secs(30), "both runs are kept");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let files = ["01-88200.flac", "01-88200 (2).flac"].map(|n| out.join(n));
+    for f in &files {
+        assert!(f.is_file(), "{}", f.display());
+        std::fs::write(f, "old").unwrap();
+    }
+
+    let mut again = specs[1].clone();
+    again.existing = Existing::Replace;
+    run(&session(), &again);
+    assert_eq!(std::fs::read(&files[0]).unwrap(), b"old");
+    assert!(std::fs::read(&files[1]).unwrap().starts_with(b"fLaC"));
+}
