@@ -172,7 +172,13 @@ fn lock_list(list: &Path) -> Result<Option<ListLock>, String> {
     let open = || {
         std::fs::create_dir_all(list.parent().unwrap_or(Path::new(".")))?;
         let mut o = std::fs::OpenOptions::new();
-        o.create(true).truncate(false).write(true).open(list.with_extension("lock"))
+        o.create(true).truncate(false).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(0o600); // another user who can open it could hold the lock
+        }
+        o.open(list.with_extension("lock"))
     };
     let Ok(f) = open() else { return Ok(None) };
     let t0 = Instant::now();
@@ -356,7 +362,8 @@ impl RunHistory {
 
     /// The settings and the output file of every run that wrote one file, oldest first.
     pub(crate) fn files(&self) -> Vec<(JobSpec, PathBuf)> {
-        let st = self.locked();
+        let mut st = self.locked();
+        let _ = self.fresh(&mut st); // opening the list does not read it
         let one = |r: &Run| match r.result.outputs.as_slice() {
             [file] => Some((r.spec.clone(), PathBuf::from(file))),
             _ => None,
