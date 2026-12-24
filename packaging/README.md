@@ -24,8 +24,8 @@ in `Contents/Resources/` and the Windows installer beside the program. The COPR 
     ./build-binaries.sh
 
 It builds both release binaries in an Ubuntu 24.04 container (the oldest glibc of the Linux targets, so one build
-serves every package: Debian 13, Ubuntu 24.04, Fedora 45 and the GNOME 51 Flatpak runtime) and stages them in
-`packaging/stage/bin`. To stage binaries built some other way: `./stage.sh <folder holding both binaries>`.
+serves every package: Debian 13, Ubuntu 24.04, Fedora 45 and the GNOME 51 Flatpak runtime) with `build-in-ubuntu.sh` and
+stages them in `packaging/stage/bin`. To stage binaries built some other way: `./stage.sh <folder holding both binaries>`.
 
 ## 1. Flatpak
 
@@ -63,16 +63,22 @@ a stand-in for the desktop app. By hand, against a local server:
     cd dist && python3 -m http.server 8765 --bind 127.0.0.1
     DSDTB_BASE_URL=http://127.0.0.1:8765 ./install.sh
 
-Check the scripts with `shellcheck install.sh test-install.sh stage.sh tarball.sh rpm/build.sh deb/build.sh flatpak/build.sh`.
+Check the scripts with `shellcheck install.sh test-install.sh stage.sh tarball.sh build-*.sh rpm/build.sh deb/*.sh flatpak/build.sh`.
 
 ## 3. RPM (Fedora 45)
 
     rpm/build.sh
 
-Builds in a fedora:45 container (3 CPUs, 6 GB) and writes `dist/rpm/dsdbox-0.1.0~beta.1-1.fc45.x86_64.rpm` and
-`dist/rpm/dsdbox-cli-0.1.0~beta.1-1.fc45.x86_64.rpm`. Install test:
+Runs `rpm/package.sh` (rpmbuild) in a fedora:45 container and writes `dist/rpm/dsdbox-0.1.0~beta.1-1.fc45.x86_64.rpm` and
+`dist/rpm/dsdbox-cli-0.1.0~beta.1-1.fc45.x86_64.rpm`. Install test, in a clean container because it installs and removes packages:
 
-    podman run --rm -v packaging/dist/rpm:/r:Z registry.fedoraproject.org/fedora:45 sh -c 'dnf -y install /r/*.rpm && dsdbox --version'
+    podman run --rm -v ..:/src:ro,z registry.fedoraproject.org/fedora:45 /src/packaging/rpm/test-rpm.sh /src/packaging/dist/rpm
+
+It installs `dsdbox-cli`, measures a file up to the report, installs `dsdbox`, starts it on a virtual screen until its page is
+drawn, and removes both. CI (`.forgejo/workflows/rpm.yml`) builds both files and runs this test on Fedora 45, and builds and
+tests the source package (`rpm/make-srpm.sh`) on CentOS Stream 9 and 10, where `dsdbox` holds no program: on a pull request that
+changes the packaging, every week, and by hand. Check the scripts with
+`shellcheck rpm/*.sh`.
 
 ## 4. DEB (Debian 13, Ubuntu 24.04)
 
