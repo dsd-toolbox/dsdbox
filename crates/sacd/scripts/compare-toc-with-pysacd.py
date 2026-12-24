@@ -247,11 +247,11 @@ def main():
     for n, (iso, (c, message)) in enumerate(zip(images, results), 1):
         if c == "both":
             neither += 1
-            print(f"{n} {ascii(iso.name)} | neither program reads it: {ascii(message)}")
+            print(f"{n} {iso.name!a} | neither program reads it: {message!a}")
             continue
         if c is None:
             failed += 1
-            print(f"{n} {ascii(iso.name)} | NOT COMPARED: {ascii(message)}")
+            print(f"{n} {iso.name!a} | NOT COMPARED: {message!a}")
             continue
         compared += 1
         values += c.values
@@ -260,7 +260,7 @@ def main():
         for where, name, want, got, reason in c.rows:
             if reason is None:
                 unexplained += 1
-                print(f"{n} {ascii(iso.name)} | {where} | {name} | {shown(want)} | {shown(got)} | UNEXPLAINED")
+                print(f"{n} {iso.name!a} | {where} | {name} | {shown(want)} | {shown(got)} | UNEXPLAINED")
             else:
                 explained[name, reason] += 1
                 explained_images[name, reason].add(n)
