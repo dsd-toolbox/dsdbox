@@ -1,5 +1,6 @@
 //! "Replace" touches the file that is there only once the new one is complete: a job that is cancelled or fails
-//! leaves the old file as it was, and no temporary file beside it.
+//! leaves the old file as it was, and no temporary file beside it. "Skip" and "Keep both" never replace a file, also
+//! not one that appears while the job runs.
 //!
 //! The engines are called directly, with a context that cancels at a known message, so nothing depends on timing.
 
@@ -180,4 +181,71 @@ fn an_output_that_cannot_be_replaced_leaves_no_temporary_file() {
         assert_eq!(names(dir.path()), [out.as_path()], "{input:?}");
         only_the_old_file(&out.join("inside"), "the folder");
     }
+}
+
+/// A context that puts the user's file at `out` with the first message that starts with `at`: after the engine has
+/// looked for a file of that name.
+fn appears_at(at: &'static str, out: &Path) -> Ctx {
+    let out = out.to_path_buf();
+    Ctx::new(Arc::default(), move |_, msg| {
+        if msg.starts_with(at) && !out.exists() {
+            std::fs::write(&out, OLD).unwrap();
+        }
+    })
+}
+
+#[test]
+fn a_file_that_appears_while_the_job_runs_is_replaced_only_by_replace() {
+    let src = tempfile::tempdir().unwrap();
+    let aiff = aiff(src.path());
+    for existing in [Existing::Skip, Existing::KeepBoth, Existing::Replace] {
+        let check = |r: Result<EngineOutput, EngineError>, out: &Path, what: &str| {
+            let what = format!("{what} {existing:?}: {r:?}");
+            if existing == Existing::Replace {
+                assert!(r.is_ok(), "{what}");
+                assert_eq!(names(out.parent().unwrap()), [out], "{what}");
+                assert_ne!(std::fs::read(out).unwrap(), OLD, "{what}");
+            } else {
+                assert!(matches!(r, Err(EngineError::Failed(_))), "{what}");
+                only_the_old_file(out, &what);
+            }
+        };
+        for (format, bits) in OUTPUTS {
+            let dir = tempfile::tempdir().unwrap();
+            let mut spec = convert_spec(dsf(), dir.path(), format, bits);
+            spec.existing = existing;
+            let out = convert::output_path(&spec);
+            let r = convert::run(&spec, &appears_at("Converting", &out));
+            check(r, &out, &format!("{format:?} {bits}"));
+        }
+        for input in [dsf(), aiff.clone()] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut spec = upsample_spec(input.clone(), dir.path());
+            spec.existing = existing;
+            let out = upsample::output_path(&spec);
+            let r = upsample::run(&spec, &appears_at("Upsampling", &out));
+            check(r, &out, &input.display().to_string());
+        }
+    }
+}
+
+/// An input that is a link to the very file the job would replace.
+#[cfg(unix)]
+#[test]
+fn an_output_that_is_the_input_is_refused() {
+    let src = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let link = src.path().join("song.aiff");
+    let spec = upsample_spec(link.clone(), dir.path());
+    let out = upsample::output_path(&spec);
+    std::fs::copy(aiff(src.path()), &out).unwrap();
+    std::os::unix::fs::symlink(&out, &link).unwrap();
+    let before = std::fs::read(&out).unwrap();
+    let r = upsample::run(&spec, &Ctx::detached().0);
+    assert!(
+        matches!(&r, Err(EngineError::Failed(m)) if m.contains("is the input file")),
+        "{r:?}"
+    );
+    assert_eq!(names(dir.path()), [out.as_path()]);
+    assert_eq!(std::fs::read(&out).unwrap(), before);
 }

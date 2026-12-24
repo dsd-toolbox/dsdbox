@@ -160,6 +160,39 @@ pub(crate) fn resolve(path: PathBuf, policy: crate::model::Existing) -> Target {
     }
 }
 
+/// Refuses a job whose output is its own input, also through a symbolic link: replacing it would destroy the source.
+pub(crate) fn refuse_own_input(input: &Path, out: &Path) -> Result<(), EngineError> {
+    match (input.canonicalize(), out.canonicalize()) {
+        (Ok(a), Ok(b)) if a == b => Err(EngineError::failed(format!("output {} is the input file", out.display()))),
+        _ => Ok(()),
+    }
+}
+
+/// Gives the finished file `tmp` its name. Unless `replace` is set, a file that took the name meanwhile stays and this
+/// fails; `tmp` is then left for the caller to remove, as it is after a hard link.
+pub(crate) fn place(tmp: &Path, out: &Path, replace: bool) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind::AlreadyExists};
+    let taken = |e: Error| match e.kind() {
+        AlreadyExists => Error::new(AlreadyExists, format!("{} exists", out.display())),
+        _ => e,
+    };
+    if replace {
+        return std::fs::rename(tmp, out);
+    }
+    match std::fs::hard_link(tmp, out) {
+        Err(e) if e.kind() != AlreadyExists => {
+            // no hard links here (FAT, some network shares): claim the name with an empty file, then rename over it
+            std::fs::File::create_new(out).map_err(taken)?;
+            std::fs::rename(tmp, out).inspect_err(|_| {
+                if out.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0) {
+                    let _ = std::fs::remove_file(out);
+                }
+            })
+        }
+        r => r.map_err(taken),
+    }
+}
+
 /// The first of `name (2).ext`, `name (3).ext`, ... that does not exist.
 pub fn keep_both_name(path: &Path) -> PathBuf {
     numbered(path, |p| !p.exists())

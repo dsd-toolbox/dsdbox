@@ -67,6 +67,7 @@ pub fn run(spec: &UpsampleSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> 
             return Ok(super::one_file_output(None, false, &spec.out_dir, String::new()));
         }
     };
+    super::refuse_own_input(&spec.input, &want)?;
     if let Some(need) = super::estimate::upsample_need(spec) {
         super::space::check_item(&need, super::space::free_bytes(&spec.out_dir), &spec.out_dir)?;
     }
@@ -80,26 +81,11 @@ pub fn run(spec: &UpsampleSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> 
     let mut o = if is_decoded(&spec.input) {
         let tmp = spec.out_dir.join(format!(".{}.dsdtb-tmp.wav", stem(&spec.input)));
         let r = decode_to_wav(&spec.input, &tmp, ctx);
-        let r = r.and_then(|_| {
-            let inner = UpsampleSpec {
-                input: tmp.clone(),
-                existing: Existing::Replace,
-                ..spec.clone()
-            };
-            let tmp_out = output_path(&inner);
-            let mut o = run_native(&inner, &tmp_out, &opts, tags, ctx, 30.0)?;
-            // the output is named after the original file
-            std::fs::rename(&tmp_out, &want).map_err(|e| {
-                let _ = std::fs::remove_file(&tmp_out);
-                EngineError::failed(e)
-            })?;
-            o.outputs[0] = want.clone();
-            Ok(o)
-        });
+        let r = r.and_then(|_| run_native(spec, &tmp, &want, &opts, tags, ctx, 30.0));
         let _ = std::fs::remove_file(&tmp);
         r?
     } else {
-        run_native(spec, &want, &opts, tags, ctx, 0.0)?
+        run_native(spec, &spec.input, &want, &opts, tags, ctx, 0.0)?
     };
     let out = o.outputs.pop();
     let mut done = super::one_file_output(out, replaces, &spec.out_dir, o.detail);
@@ -131,8 +117,10 @@ fn options(spec: &UpsampleSpec) -> Result<Options, EngineError> {
     Ok(opts)
 }
 
+/// Upsamples `input`, which is the file of `spec` or the WAV it was decoded to.
 fn run_native(
     spec: &UpsampleSpec,
+    input: &Path,
     out: &Path,
     opts: &Options,
     tags: Vec<(String, String)>,
@@ -142,6 +130,8 @@ fn run_native(
     let out = out.to_path_buf();
     let file = FileOutput {
         tags,
+        // a file that took the name since `resolve` looked is replaced only if the user chose that
+        no_overwrite: spec.existing != Existing::Replace,
         ..Default::default()
     };
     let name = spec.input.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -153,7 +143,7 @@ fn run_native(
             &format!("Upsampling {name} to DSD{}", spec.mult),
         )
     };
-    match convert_file_to(&spec.input, &out, opts, &file, Some(&mut hook)) {
+    match convert_file_to(input, &out, opts, &file, Some(&mut hook)) {
         Ok(r) => {
             ctx.progress(100.0, "Done");
             let limited: u64 = r.counters.iter().map(|c| c.limited).sum();
