@@ -5,14 +5,15 @@ runtime: org.gnome.Platform
 runtime-version: '51'
 sdk: org.gnome.Sdk
 command: dsdbox-gui
+# The only list of permissions: both build scripts read it through finish-args.sh. No --share=network on purpose (the app
+# says so when a PS3 or MusicBrainz is asked for). The portals need no entry: Flatpak lets every app talk to them.
 finish-args:
   - --socket=wayland
   - --socket=fallback-x11
-  - --share=ipc
+  - --share=ipc  # X11 shared memory
   - --device=dri
-  - --filesystem=xdg-music
-  - --talk-name=org.freedesktop.Notifications
-  - --talk-name=org.freedesktop.portal.Desktop
+  - --filesystem=xdg-music  # the default output folder
+  - --talk-name=org.freedesktop.Notifications  # "queue finished" is sent there directly, not through the portal
 modules:
   - name: dsdbox
     buildsystem: simple

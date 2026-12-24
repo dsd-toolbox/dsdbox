@@ -37,7 +37,12 @@ Needs `org.gnome.Platform//51` installed.
     flatpak run --command=dsdbox io.github.dsd_toolbox.dsdbox --version
 
 `flatpak/io.github.dsd_toolbox.dsdbox.yml` is the same layout as a flatpak-builder manifest (not built here).
-Files are opened through the portal; the app also gets `xdg-music` for its default output folder.
+Files are opened through the portal; the app also gets `xdg-music` for its default output folder. The permissions are the
+`finish-args` of the manifest; both build scripts read them from there (`flatpak/finish-args.sh`). There is no network
+permission: `docs/install.md` tells users what that leaves out and how to allow it.
+
+`../ci/flatpak-test.sh` builds the bundle with a debug build of both programs, installs it, and starts both in the sandbox
+under a virtual screen. CI runs it on pull requests that change the packaging, the desktop shell or that script.
 
 ## 2. Linux tarball and curl installer
 
