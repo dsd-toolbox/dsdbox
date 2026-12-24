@@ -42,6 +42,11 @@ ok "a measurement ends in a report"
 quiet apt-get install -y --no-install-recommends "${app[0]}" || bad "installs dsdbox"
 libraries /usr/bin/dsdbox-gui
 ok "dsdbox installs"
+notices=$here/../../docs/third-party-notices.md
+for p in dsdbox-cli dsdbox; do
+    quiet cmp "$notices" <(tail -c "$(stat -c %s "$notices")" "/usr/share/doc/$p/copyright") || bad "the licence texts in the copyright file of $p"
+done
+ok "both packages carry the licence texts of libFLAC and libogg"
 dpkg -L dsdbox dsdbox-cli | sort -u | while IFS= read -r f; do [[ -d $f ]] || echo "$f"; done > "$t/files"
 grep -qx /usr/bin/dsdbox-gui "$t/files" || bad "the list of installed files"
 

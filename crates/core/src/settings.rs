@@ -13,6 +13,14 @@ pub fn settings_path_in(config_dir: &Path) -> PathBuf {
     config_dir.join("dsdbox").join("settings.toml")
 }
 
+/// The name of the file with the converters the user added, beside `settings.toml`. It is a file of its own: the app
+/// writes it and decides from it which programs may run, while `settings.toml` is the user's to edit.
+pub const ADDED_CONVERTERS: &str = "added-converters.json";
+
+pub fn added_converters_path() -> PathBuf {
+    settings_path().with_file_name(ADDED_CONVERTERS)
+}
+
 /// The text of the settings file, or `None` when there is none (every setting then has its default).
 pub fn read_settings(path: &Path) -> std::io::Result<Option<String>> {
     match std::fs::read_to_string(path) {

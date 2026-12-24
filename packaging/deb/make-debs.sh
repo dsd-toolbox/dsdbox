@@ -24,6 +24,9 @@ desktop-file-validate "$b/gui/usr/share/applications/io.github.dsd_toolbox.dsdbo
 for p in tui/usr/share/doc/dsdbox-cli gui/usr/share/doc/dsdbox; do
     mkdir -p "$b/$p"
     printf 'Licence: GPL-3.0-or-later\nSee /usr/share/common-licenses/GPL-3\n' > "$b/$p/copyright"
+    # The texts are in the copyright file too: minimal systems leave out every other file of /usr/share/doc.
+    { echo; cat stage/third-party-notices.md; } >> "$b/$p/copyright"
+    install -m644 stage/third-party-notices.md "$b/$p/"
 done
 
 # The libraries the command needs, with the C library version it was built for: an older system must refuse the package.
