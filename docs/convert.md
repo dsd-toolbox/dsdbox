@@ -2,7 +2,8 @@
 
 The Convert page turns DSF and DFF files (DSD64) into WAV, FLAC, Ogg FLAC, AIFF or ALAC files.
 
-1. Drop files on the page, or press **Add files…**.
+1. Drop files on the page, or press **Add files…**. On Linux you can also open a DSF or DFF file with dsdbox from the file
+   manager (**Open With**).
 2. Pick a **Preset**. The line under the list says what it is for. If unsure, take `FLAC 24-bit / 88.2 kHz`.
 3. Look at **Save to**. **Change…** picks another folder.
 4. Press **Start**.

@@ -18,6 +18,7 @@ use dsdbox_core::{
 };
 use library_page::LibraryPage;
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 #[cfg(target_os = "macos")]
@@ -33,8 +34,8 @@ struct App {
     library: LibraryPage,
     added: Arc<AddedConverters>,
     runs: Arc<RunHistory>,
-    /// A file named by this start or by a second one, until the web view has asked for it.
-    open: Mutex<Option<String>>,
+    /// The files named by this start and by later ones, until the web view has asked for them.
+    open: Mutex<VecDeque<String>>,
 }
 
 /// The log file for problem reports; `None` when it could not be opened (the app runs without it).
@@ -48,7 +49,7 @@ fn log(app: &tauri::AppHandle, msg: &str) {
 
 #[tauri::command]
 fn take_open_file(handle: tauri::AppHandle, app: State<App>) -> Option<String> {
-    let file = app.open.lock().ok().and_then(|mut o| o.take());
+    let file = app.open.lock().ok().and_then(|mut o| o.pop_front());
     if file.is_some() {
         log(&handle, "the page opens the file of a start");
     }
@@ -480,7 +481,7 @@ fn main() {
             // Kept, not sent: a page that is still loading does not hear the event, and asks once it has loaded.
             if let (Some(f), Some(state)) = (file_arg(&args, &cwd), app.try_state::<App>()) {
                 if let Ok(mut open) = state.open.lock() {
-                    *open = Some(f);
+                    open.push_back(f);
                 }
                 let _ = w.emit("open-file", ());
             }
@@ -505,7 +506,7 @@ fn main() {
             library: LibraryPage::default(),
             added: Arc::new(AddedConverters::new(added_converters_path())),
             runs: history,
-            open: Mutex::new(open),
+            open: Mutex::new(open.into_iter().collect()),
         })
         .invoke_handler(tauri::generate_handler![
             file_size,
