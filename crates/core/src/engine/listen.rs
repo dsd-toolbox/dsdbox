@@ -144,7 +144,8 @@ pub struct Listener<S = cpal::Stream> {
 }
 
 impl Listener {
-    /// Plays a DSF or DFF file on the system's default output.
+    /// Plays a DSF or DFF file on the system's default output. For one thread that lives as long as the process only:
+    /// see `engine::player`.
     pub fn start(path: &Path, opts: &ListenOptions) -> Result<Listener, EngineError> {
         let source = open(path)?;
         Listener::start_on(&default_device()?, source, opts)
