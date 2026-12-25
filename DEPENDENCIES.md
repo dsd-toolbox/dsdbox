@@ -41,6 +41,14 @@ Shared versions live in the root `[workspace.dependencies]` table; `cargo deny` 
   Apache-2.0, 93 million downloads, 535 dependants, last release 2 Dec 2026, one owner. Only `available_space` and
   the file lock are used (feature `sync`); it adds no other new package (rustix and windows-sys are in the tree already). Not chosen:
   `fs2` (no release since 2018), `sysinfo` (seven times the size, processes and hardware we do not need).
+- **cpal 0.18** (crates/core, feature `listen`, off by default): audio output for listening to a DSD track. No program we
+  ship turns it on. On Linux it links the system's ALSA library (`alsa-lib-devel` or `libasound2-dev` to build); Windows
+  and macOS need nothing more. Vetted 25 Dec 2026: Apache-2.0, 37 million downloads, 893 dependants, 6 releases in 12
+  months, the last on 16 Aug 2026; 79 of the 122 issues opened in 12 months are closed, 89 are open, two of them marked
+  "correctness" (cpal#1302, use of a Windows device list from another thread; cpal#1376, recording only). cpal#1390 can be
+  heard with us: gaps on Linux when ALSA goes through PipeWire. Not chosen: `rodio` (resamples and mixes, and
+  brings its own decoders; `deny.toml` denies it), one crate per system (`alsa`, `wasapi`, `coreaudio-rs`: three
+  backends to write and test).
 
 ## Vetting of the direct dependencies
 

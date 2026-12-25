@@ -33,6 +33,19 @@ impl Drop for TempFile {
     }
 }
 
+/// The conversion settings; listening (`listen.rs`) uses the same ones.
+pub(crate) fn pcm_options(rate: PcmRate, low_pass: LowPass, gain_db: i32) -> Result<PcmOptions, EngineError> {
+    if !GAINS.contains(&gain_db) {
+        return Err(EngineError::failed(format!("unsupported gain {gain_db} dB (use 0, 3 or 6)")));
+    }
+    let cutoff = match low_pass {
+        LowPass::Auto | LowPass::Standard => Cutoff::Standard,
+        LowPass::Low => Cutoff::Low,
+        LowPass::Wide => Cutoff::Wide,
+    };
+    Ok(PcmOptions::new(rate).with_cutoff(cutoff).with_gain_db(f64::from(gain_db)))
+}
+
 pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     let rate = PcmRate::from_hz(spec.rate_hz)
         .ok_or_else(|| EngineError::failed(format!("unsupported PCM rate {} Hz (use 88200, 176400 or 352800)", spec.rate_hz)))?;
@@ -44,9 +57,7 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
             "ALAC output is 16-bit only (the encoder has no 24-bit path); use FLAC, WAV or AIFF for 24-bit",
         ));
     }
-    if !GAINS.contains(&spec.gain_db) {
-        return Err(EngineError::failed(format!("unsupported gain {} dB (use 0, 3 or 6)", spec.gain_db)));
-    }
+    let opts = pcm_options(rate, spec.low_pass, spec.gain_db)?;
     ensure_dir(&spec.out_dir)?;
     let (out, replaces) = match super::resolve(ctx.output.clone().unwrap_or_else(|| output_path(spec)), spec.existing) {
         super::Target::Write(p, r) => (p, r),
@@ -70,12 +81,6 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     let _tmp = (!direct).then(|| TempFile(wav24.clone()));
     // The 24-bit pass owns 0..80 % when a second pass follows.
     let span = if direct { 100.0 } else { 80.0 };
-    let mut opts = PcmOptions::new(rate).with_cutoff(match spec.low_pass {
-        LowPass::Auto | LowPass::Standard => Cutoff::Standard,
-        LowPass::Low => Cutoff::Low,
-        LowPass::Wide => Cutoff::Wide,
-    });
-    opts.gain_db = f64::from(spec.gain_db);
     let name = spec.input.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     ctx.message(0.0, &format!("Converting {name}"));
     let mut hook = |p: dsd2pcm::Progress| {

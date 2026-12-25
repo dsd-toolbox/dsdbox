@@ -42,3 +42,9 @@ Engines never write the final file name until complete (temporary file, then ren
 
 ## Seams
 `Ps3Backend` trait (`status`, `probe`, `copy`) is where another PS3 client plugs in: `Core::with_ps3_backend(Arc<dyn Ps3Backend>)`. Default `SacdPs3`.
+
+## Listening (cargo feature `listen`, off by default)
+`engine::listen`, only in a build with `--features listen`; on Linux that needs the ALSA development package.
+- `Listener::start(path, &ListenOptions{rate_hz, low_pass, gain_db}) -> Result<Listener, EngineError>` plays a DSF or DFF file (DSD64, mono or stereo) on the default output. The device gets exactly the samples that Convert writes to a 24-bit WAV with the same settings. `rate_hz: None` takes the lowest of 88200, 176400 and 352800 that the device plays; a device that plays none of them is an error, nothing is resampled here.
+- `listener.pause()`, `play()`, `stop()` (or drop it), `position() -> Position{frames, total_frames, rate_hz}` with `seconds()` and `total_seconds()`, `state() -> ListenState` (`Playing`, `Paused`, `Ended`, `Failed(text)`), `underruns()`. No events: the shell asks when it draws. `stop` waits for the converting thread (well under a second for a local file).
+- `Listener::start_on(&device, source, &options)` takes another `cpal` device and any `dsd2pcm::io::DsdRead`, for example a reader of disc tracks.

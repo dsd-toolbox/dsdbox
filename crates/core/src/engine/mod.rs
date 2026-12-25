@@ -9,6 +9,8 @@ pub mod flac;
 pub mod iso;
 #[allow(unsafe_code)]
 mod libflac;
+#[cfg(feature = "listen")]
+pub mod listen;
 pub mod lookup;
 pub mod m4a;
 pub mod measure;
