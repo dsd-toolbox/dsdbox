@@ -87,6 +87,14 @@ select.set{min-width:120px;max-width:250px}
 .kv{display:grid;grid-template-columns:140px 1fr;gap:6px 14px;margin:0}
 .kv dt{color:var(--muted)}.kv dd{margin:0}
 .cmd{flex:1;min-width:0;user-select:text;overflow-wrap:anywhere}
+.form{display:grid;gap:14px}
+.form fieldset{border:0;margin:0;padding:0;min-width:0}
+.form label,.form legend{padding:0;font-weight:600}
+.form .row{margin-top:5px}
+.form .row label{margin:0;gap:6px;font-weight:400}
+.form input[type=text]{flex:0 1 420px;min-width:0}
+.form p{margin:4px 0 0}
+.form p:empty{display:none}
 table{width:100%;border-collapse:collapse}
 th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line)}
 th{color:var(--muted);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}

@@ -32,7 +32,7 @@ after(() => browser && browser.close());
 // The Library page as crates/app/src/library.rs shows it before it has looked for sacdfs.
 const LIBRARY = {
   title: 'Library', subtitle: 'Show your disc images as folders of tracks, with sacdfs.', check_label: 'Check again', can_check: true, ready: false,
-  status: 'Looking for sacdfs…', note: '', path: '', install_title: '', install: [], install_note: '',
+  status: 'Looking for sacdfs…', note: '', path: '', install_title: '', install: [], install_note: '', fields: [],
 };
 
 // Opens the app as the window does, runs `body`, and fails on any script error or blocked request.
@@ -152,6 +152,28 @@ test('keyboard: page keys, and a dialog takes the focus and gives it back', () =
     assert.ok(await page.evaluate(() => document.querySelector('#about').contains(document.activeElement)));
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'aboutbtn');
+  }));
+
+test('Library form: the click that ends the typing is not lost, and the caret stays', () =>
+  withApp({}, async page => {
+    await states['library: ready'](page);
+    await page.evaluate(() => {
+      let view = { ...window.fake.answers.library_view, ...window.fake.library };
+      window.fake.answers.library_dispatch = ({ intent: { type, data } }) => {
+        if (type !== 'set') return;
+        view = { ...view, fields: view.fields.map(f => (f.id === data.field ? { ...f, value: data.value } : f)) };
+        window.fake.emit('library-view', view);
+      };
+      window.fake.open = '/picked';
+    });
+    await page.locator('#lib-source').fill('/typed');
+    await page.locator('#lib-source-pick').hover();
+    await page.mouse.down();
+    await page.waitForTimeout(100);
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelector('#lib-source').value === '/picked');
+    const sent = await page.evaluate(() => window.fake.calls.filter(c => c[0] === 'library_dispatch' && c[1].intent.type === 'set').map(c => c[1].intent.data.value));
+    assert.deepEqual(sent, ['/typed', '/picked']);
   }));
 
 test('Cancel asks the core to cancel each unfinished job, and only those', () =>

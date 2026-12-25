@@ -26,4 +26,4 @@ pub use crate::engine::tags::Tags;
 pub use crate::engine::{Ctx, EngineError, EngineOutput};
 pub use crate::history::{Run, RunHistory, RunList};
 pub use crate::model::*;
-pub use crate::sacdfs::{SacdfsSearch, SacdfsState};
+pub use crate::sacdfs::{SacdfsOption, SacdfsSearch, SacdfsState};

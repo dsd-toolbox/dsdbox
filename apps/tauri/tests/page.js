@@ -55,7 +55,7 @@ const parity = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../crates/
 
 // The Library page as crates/app/src/library.rs shows it, before it has looked for sacdfs.
 const library = (more = {}) => ({ title: 'Library', subtitle: 'With sacdfs.', check_label: 'Check again', can_check: true, ready: false,
-  status: 'Looking for sacdfs…', note: '', path: '', install_title: '', install: [], install_note: '', ...more });
+  status: 'Looking for sacdfs…', note: '', path: '', install_title: '', install: [], install_note: '', fields: [], ...more });
 
 const settle = () => new Promise(r => setImmediate(r));
 

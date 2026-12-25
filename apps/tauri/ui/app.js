@@ -522,6 +522,40 @@ function onAdded(what, id) {
   });
 }
 
+// ---- the form of the Library page; crates/app/src/library.rs has the fields and checks them
+const setLib = (field, value) => shell.libraryDispatch({ type: 'set', data: { field, value } }).catch(e => toast(String(e)));
+function libField(f) {
+  const id = 'lib-' + f.id, about = `aria-describedby="${id}-hint ${id}-error"`;
+  const notes = `<p class="muted" id="${id}-hint">${esc(f.hint)}</p><p class="bad" id="${id}-error" role="alert"></p>`;
+  if (f.kind === 'many') return `<fieldset id="${id}" ${about}><legend>${esc(f.label)}</legend><div class="row">${f.choices.map((c, i) => `<label class="row"><input type="checkbox" id="${id}-${i}"> ${esc(c.label)}</label>`).join('')}</div>${notes}</fieldset>`;
+  const control = f.kind === 'one' ? `<select id="${id}" ${about}>${options(f.choices)}</select>` : `<input type="text" id="${id}" ${about} spellcheck="false" autocomplete="off">`;
+  const pick = f.kind === 'folder' ? `<button class="btn" id="${id}-pick" aria-label="Choose: ${esc(f.label)}">Choose…</button>` : '';
+  return `<div><label for="${id}">${esc(f.label)}</label><div class="row">${control}${pick}</div>${notes}</div>`;
+}
+// What can change while the fields stay the same.
+function drawLibField(f) {
+  const id = '#lib-' + f.id, control = $(id);
+  if (f.kind === 'many') f.choices.forEach((c, i) => { $(`${id}-${i}`).checked = c.selected; });
+  else { control.value = f.value; control.setAttribute('aria-invalid', String(!!f.error)); }
+  control.disabled = f.disabled;
+  $(id + '-error').textContent = f.error;
+}
+function wireLibField(f) {
+  const id = '#lib-' + f.id;
+  if (f.kind === 'many') f.choices.forEach((c, i) => { $(`${id}-${i}`).onchange = () => setLib(f.id, f.choices.filter((_, k) => $(`${id}-${k}`).checked).map(x => x.value).join(',')); });
+  else $(id).onchange = e => setLib(f.id, e.target.value);
+  if (f.kind === 'folder') $(id + '-pick').onclick = async () => { const d = await shell.openFolder($(id).value || undefined); if (d) await setLib(f.id, d); };
+  drawLibField(f);
+}
+// A field that was changed is redrawn in place: the click that ended the typing would otherwise miss its button.
+function showLibrary(v) {
+  const frame = x => JSON.stringify({ ...x, fields: x.fields.map(f => [f.id, f.kind, f.choices.map(c => c.value)]) });
+  const same = st.library && frame(st.library) === frame(v);
+  st.library = v;
+  if (st.page !== 'Library') return;
+  if (same && $('#libform')) v.fields.forEach(drawLibField); else render();
+}
+
 const pages = {
   Library() {
     const v = st.library;
@@ -531,7 +565,9 @@ const pages = {
       <button class="btn" id="libcheck" ${v.can_check ? '' : 'disabled'}>${esc(v.check_label)}</button></div>
       ${v.note ? `<p id="libnote" style="margin:8px 0 0">${esc(v.note)}</p>` : ''}${v.path ? `<p class="muted" id="libpath" style="margin:8px 0 0;overflow-wrap:anywhere">${esc(v.path)}</p>` : ''}</div>
     ${v.install.length ? `<div class="card" id="libinstall"><h2 style="margin:0 0 10px;font-size:16px">${esc(v.install_title)}</h2>
-      <dl class="kv">${v.install.map(step).join('')}</dl><p class="muted" style="margin:10px 0 0">${esc(v.install_note)}</p></div>` : ''}`, () => {
+      <dl class="kv">${v.install.map(step).join('')}</dl><p class="muted" style="margin:10px 0 0">${esc(v.install_note)}</p></div>` : ''}
+    ${v.fields.length ? `<div class="card form" id="libform">${v.fields.map(libField).join('')}</div>` : ''}`, () => {
+      v.fields.forEach(wireLibField);
       $('#libcheck').onclick = () => shell.libraryDispatch({ type: 'check_again' }).catch(e => toast(String(e)));
       document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
         try { await shell.copyText(v.install[+b.dataset.copy].command); toast('Copied'); } catch (e) { toast('Could not copy. Select the text instead.'); }
@@ -763,7 +799,7 @@ function render() {
   await shell.onCopyProgress(showCopyProgress);
   await shell.onNotice(toast);
   st.copy = await shell.copyView();
-  await shell.onLibraryView(v => { st.library = v; if (st.page === 'Library') render(); });
+  await shell.onLibraryView(showLibrary);
   st.library = await shell.libraryView();
   HOME = (await shell.defaultOutput()).replace(/[\\/]Music[\\/](?:dsdbox|DSD Toolbox)$/, '');
   const about = $('#aboutbtn'); if (about) about.onclick = () => $('#about').showModal();
