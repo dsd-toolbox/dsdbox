@@ -114,7 +114,8 @@ test('the first steps come up once, and not in front of a file that was opened',
   await p.click('[data-first]');
   assert.ok(!p.$('#first').open);
   assert.equal(p.$('h1').textContent, 'Convert');
-  assert.ok(!(await results(null, { ...fresh, takeOpenFile: async () => '/in/a.iso' })).$('#first').open);
+  const held = ['/in/a.iso']; // the shell gives each file once
+  assert.ok(!(await results(null, { ...fresh, takeOpenFile: async () => held.shift() || null })).$('#first').open);
   assert.ok(!(await results(listOf([]))).$('#first').open);
   // a list that cannot be saved would bring them up at every start
   assert.ok(!(await results(null, { runs: async () => listOf([], { welcomed: false, problem: 'No.' }) })).$('#first').open);
