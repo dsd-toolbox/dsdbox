@@ -1,7 +1,8 @@
 #!/bin/bash
 # Test of the file types of the installed dsdbox package; deb/test-install.sh and rpm/test-rpm.sh call it. Needs xdg-mime and
-# the `mimetype` program it uses where no desktop runs. The desktop entry must open disc images, an SACD image must get its
-# own type by its content, and any other ISO must keep the type it has without dsdbox.
+# the `mimetype` program it uses where no desktop runs. The desktop entry must name the types of disc images, DSF and DFF, and
+# DSF and DFF files must get those types. An SACD image must get its own type by its content, and any other ISO must keep the
+# type it has without dsdbox.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d)
@@ -15,6 +16,12 @@ for type in application/{x-sacd-image,x-cd-image,vnd.efi.iso,x-iso9660-image} au
     [[ $types == *";$type;"* ]] || bad "the desktop entry does not name $type"
 done
 
+cp "$here/../testdata/test-stereo-dsd64-1khz.dsf" "$t/a.dsf"
+printf 'FRM8\0\0\0\0\0\0\0\4DSD ' > "$t/a.dff"
+for ext in dsf dff; do
+    type=$(xdg-mime query filetype "$t/a.$ext")
+    [[ $type == "audio/x-$ext" ]] || bad "a .$ext file is $type"
+done
 cp "$here/../testdata/full-text.iso" "$t/sacd.iso"
 type=$(xdg-mime query filetype "$t/sacd.iso")
 [[ $type == application/x-sacd-image ]] || bad "an SACD image is $type"

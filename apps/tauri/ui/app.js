@@ -876,11 +876,14 @@ function render() {
   // the file manager's "Open With": a file on the command line, or handed over by a second launch
   let opened = false;
   const openFile = async () => {
-    const f = await shell.takeOpenFile().catch(() => null);
-    if (!f) return;
-    opened = true;
-    $('#first').close();
-    if (/\.iso$/i.test(f)) await loadIso(f).catch(e => toast(String(e))); else toast('dsdbox opens disc images (.iso) this way.');
+    // several files opened together are one start each: take all that wait
+    for (let f; (f = await shell.takeOpenFile().catch(() => null));) {
+      opened = true;
+      $('#first').close();
+      if (/\.iso$/i.test(f)) await loadIso(f).catch(e => toast(String(e)));
+      else if (/\.(dsf|dff)$/i.test(f)) { go('Convert'); await addFiles(st.convert, [f]); }
+      else toast('dsdbox opens disc images (.iso), DSF and DFF files this way.');
+    }
   };
   await shell.onOpenFile(openFile);
   await openFile();
