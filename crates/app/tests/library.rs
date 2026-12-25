@@ -204,7 +204,7 @@ fn each_field_is_checked() {
     for (field, bad, fine) in [
         ("source", vec!["", "music/iso"], PATHS[0]),
         ("mountpoint", vec!["", "tracks"], PATHS[1]),
-        ("format", vec!["", "flac", "dsf,flac"], "dsf"),
+        ("format", vec!["", "flac", "dsf,flac"], "wav"),
         ("pcm-rate", vec!["", "44100"], "88200"),
         ("pcm-filter", vec!["", "slow"], "fast"),
         ("pcm-cutoff", vec!["", "50"], "30"),
