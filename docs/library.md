@@ -2,7 +2,7 @@
 
 [sacdfs](https://github.com/dsd-toolbox/sacdfs) shows a folder of SACD images (`.iso`) as folders of DSF and WAV tracks
 that any player can open. It is a separate free program; dsdbox does not contain it. The Library page of the desktop app
-finds the sacdfs you have installed. Mounting from the page comes in a later beta.
+finds the sacdfs you have installed and has a form for what it shows. Mounting from the page comes in a later beta.
 
 The page says one of these:
 
@@ -14,6 +14,26 @@ The page says one of these:
 
 When sacdfs is missing or too old, the page lists the ways to install it, each with a **Copy** button. dsdbox runs none of
 them itself. Press **Check again** afterwards.
+
+## The form
+
+With a sacdfs that is new enough, the page has these fields. dsdbox checks them as you fill them in; nothing is saved yet, and
+nothing is mounted.
+
+| Field | Option of sacdfs | Values |
+|---|---|---|
+| Folder with the disc images | `SOURCE` | The whole path of a folder |
+| Folder where the tracks appear; on Windows a drive letter | `MOUNTPOINT` | An empty folder, not the one with the images or a folder above it; on Windows a free letter with its colon, `S:` |
+| Show the tracks as | `--format` | DSF and WAV, DSF, WAV |
+| WAV sample rate | `--pcm-rate` | 88.2, 176.4, 352.8 kHz |
+| WAV filter | `--pcm-filter` | Precise, fast |
+| WAV low-pass | `--pcm-cutoff` | 30 kHz, 40 kHz, wide (not with 88.2 kHz) |
+| WAV gain (dB) | `--pcm-gain` | -60 to 24 |
+| Also show the stereo tracks upsampled to | `--upsample` | DSD128, DSD256, DSD512 |
+
+The WAV fields are off while only DSF is shown. On Linux the page asks your sacdfs for its options (`sacdfs --help-json`), so
+the defaults are its own, and an option it does not have is left out. On macOS and Windows sacdfs cannot tell them yet; the page
+shows those of sacdfs 0.12. What each option does: [sacdfs options](https://github.com/dsd-toolbox/sacdfs/blob/main/docs/options.md).
 
 ## Where dsdbox looks
 

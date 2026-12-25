@@ -359,6 +359,9 @@ pub(crate) fn version_in(out: &str) -> String {
 
 // ---- running a program
 
+/// The most that is read of what a program prints; `sacdfs --help-json` is the longest, about 17 KiB.
+const OUTPUT_LIMIT: u64 = 256 << 10;
+
 pub(crate) enum Ran {
     Ended { ok: bool, out: String },
     TimedOut,
@@ -389,7 +392,7 @@ pub(crate) fn run(program: &Path, args: &[OsString], dir: &Path, limit: Duration
     if let Some(pipe) = child.stdout.take() {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
-            let _ = pipe.take(16 << 10).read_to_end(&mut buf);
+            let _ = pipe.take(OUTPUT_LIMIT).read_to_end(&mut buf);
             let _ = tx.send(buf);
         });
     }

@@ -1,5 +1,5 @@
-//! Finds the sacdfs the user has installed, asks it for its version and compares that with the oldest one dsdbox works
-//! with. dsdbox does not contain sacdfs: when it is missing, the shells show how to install it.
+//! Finds the sacdfs the user has installed, asks it for its version and its options, and compares the version with the
+//! oldest one dsdbox works with. dsdbox does not contain sacdfs: when it is missing, the shells show how to install it.
 
 use crate::converters::{program_files_dirs, run, usual_dirs, version_in, InstallStep, Machine, Os, ProbeDir, Ran};
 use serde::{Deserialize, Serialize};
@@ -55,6 +55,19 @@ pub struct SacdfsSearch {
     pub problem: String,
     /// How to install or update it on this system.
     pub install: Vec<InstallStep>,
+    /// What can be set when it mounts; empty unless it is `Ready`.
+    pub options: Vec<SacdfsOption>,
+}
+
+/// An option of the sacdfs command line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SacdfsOption {
+    /// The long name, without the dashes.
+    pub name: String,
+    /// Empty when there is none.
+    pub default: String,
+    /// The values it takes, if sacdfs lists them.
+    pub allowed: Vec<String>,
 }
 
 /// The program that mounts: sacdfs has one for each system's way of doing it (FUSE, NFS, WinFsp).
@@ -116,6 +129,7 @@ pub fn search(m: &dyn Machine, limit: Duration) -> SacdfsSearch {
         minimum: MIN_VERSION.to_string(),
         problem: String::new(),
         install: install_help(m.os()),
+        options: Vec::new(),
     };
     if m.sandboxed() {
         return SacdfsSearch {
@@ -130,7 +144,12 @@ pub fn search(m: &dyn Machine, limit: Duration) -> SacdfsSearch {
             Ok((_, text)) => (SacdfsState::TooOld, text, String::new()),
             Err(e) => (SacdfsState::Unknown, String::new(), e),
         };
+        let options = match state {
+            SacdfsState::Ready => ask_options(&path, limit).unwrap_or_else(known_options),
+            _ => Vec::new(),
+        };
         let this = SacdfsSearch {
+            options,
             path: path.display().to_string(),
             version,
             problem,
@@ -155,6 +174,52 @@ fn ask_version(program: &Path, limit: Duration) -> Result<((Version, bool), Stri
         Ran::TimedOut => Err("it did not tell its version in time".into()),
         Ran::NotStarted(e) => Err(format!("it could not be started: {e}")),
     }
+}
+
+/// The options as `--help-json` gives them; `None` when the program does not have it.
+fn ask_options(program: &Path, limit: Duration) -> Option<Vec<SacdfsOption>> {
+    let own = ProbeDir::new().ok()?;
+    match run(program, &["--help-json".into()], &own.dir, limit) {
+        Ran::Ended { ok: true, out } => options_in(&out),
+        _ => None,
+    }
+}
+
+/// Reads the document of `sacdfs --help-json`; `None` when its layout is not the one dsdbox knows.
+pub fn options_in(json: &str) -> Option<Vec<SacdfsOption>> {
+    let doc: serde_json::Value = serde_json::from_str(json).ok()?;
+    if doc["schema"] != 1 {
+        return None;
+    }
+    let option = |o: &serde_json::Value| {
+        let allowed = o["allowed_values"].as_array().into_iter().flatten();
+        Some(SacdfsOption {
+            name: o["long"].as_str()?.into(), // SOURCE and MOUNTPOINT have none
+            default: o["default"].as_str().unwrap_or_default().into(),
+            allowed: allowed.filter_map(|v| v.as_str().map(String::from)).collect(),
+        })
+    };
+    let options: Vec<_> = doc["options"].as_array()?.iter().filter_map(option).collect();
+    (!options.is_empty()).then_some(options)
+}
+
+/// The options that the Library page sets, as every sacdfs from `MIN_VERSION` on has them: for `sacdfs-nfs` and
+/// `sacdfs-win`, which take the same ones but do not have `--help-json`.
+pub fn known_options() -> Vec<SacdfsOption> {
+    [
+        ("format", "dsf,wav"),
+        ("pcm-rate", "176400"),
+        ("pcm-filter", "precise"),
+        ("pcm-cutoff", "40"),
+        ("pcm-gain", "0"),
+        ("upsample", ""),
+    ]
+    .map(|(name, default)| SacdfsOption {
+        name: name.into(),
+        default: default.into(),
+        allowed: Vec::new(),
+    })
+    .into()
 }
 
 /// How to install or update sacdfs on a system; `docs/library.md` has the same with more words. dsdbox runs none of it.
@@ -224,6 +289,31 @@ mod tests {
             assert_eq!(ready(text), want, "{text:?}");
         }
         assert_eq!(MIN_VERSION.to_string(), "0.12.0");
+    }
+
+    /// `testdata/sacdfs-help.json` is what a released sacdfs printed.
+    #[test]
+    fn the_known_options_are_those_of_sacdfs() {
+        let printed = options_in(include_str!("../../../testdata/sacdfs-help.json")).unwrap();
+        for known in known_options() {
+            assert!(printed.contains(&known), "{known:?}");
+        }
+        let pauses = printed.iter().find(|o| o.name == "pauses").unwrap();
+        assert_eq!(pauses.allowed, ["dropped", "kept"]);
+    }
+
+    #[test]
+    fn a_document_of_another_layout_is_not_read() {
+        for text in [
+            "",
+            "error: unexpected argument",
+            "{}",
+            r#"{"schema": 2, "options": [{"long": "format"}]}"#,
+            r#"{"schema": 1, "options": []}"#,
+            r#"{"schema": 1, "options": {}}"#,
+        ] {
+            assert_eq!(options_in(text), None, "{text}");
+        }
     }
 
     #[test]

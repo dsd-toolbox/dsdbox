@@ -66,9 +66,20 @@ const manyRuns = p => p.evaluate(() => {
 });
 const added = (id, state) => ({ id, name: `converter-${id}`, kind: 'in_out', state, size: 1500000, sha256: '0123456789abcdef'.repeat(4) });
 const LIBRARY = { ready: false, status: 'sacdfs is not installed.', install_title: 'Install sacdfs', install_note: 'Then press Check again.', install: [{ text: 'Fedora', command: 'sudo dnf copr enable example/sacdfs && sudo dnf install sacdfs' }, { text: 'Guide', command: 'https://example.org/guide' }] };
+// The form as crates/app/src/library.rs shows it: one field of each kind, one with an error, one that is off.
+const field = (id, kind, label, more) => ({ id, kind, label, hint: '', value: '', choices: [], disabled: false, error: '', ...more });
+const picks = (value, all) => all.map(([v, label]) => ({ value: v, label, selected: v === value }));
+const FIELDS = [
+  field('source', 'folder', 'Folder with the disc images', { hint: 'Folders in it are searched too.', value: M + 'SACD images' }),
+  field('mountpoint', 'folder', 'Folder where the tracks appear', { hint: 'Take an empty folder.', value: M, error: 'The disc images are in there. The tracks need a place of their own.' }),
+  field('format', 'one', 'Show the tracks as', { value: 'dsf', choices: picks('dsf', [['dsf,wav', 'DSF and WAV'], ['dsf', 'DSF'], ['wav', 'WAV']]) }),
+  field('pcm-cutoff', 'one', 'WAV low-pass', { value: '40', disabled: true, choices: picks('40', [['30', '30 kHz'], ['40', '40 kHz'], ['wide', 'Wide (about 80 kHz)']]) }),
+  field('pcm-gain', 'text', 'WAV gain (dB)', { value: '0', hint: 'From -60 to 24. Samples that get too loud are clipped.' }),
+  field('upsample', 'many', 'Also show the stereo tracks upsampled to', { value: 'dsd256', hint: 'A file is made when it is first played, and takes disk space.', choices: picks('dsd256', [['dsd128', 'DSD128'], ['dsd256', 'DSD256'], ['dsd512', 'DSD512']]) }),
+];
 async function library(p, change) {
   await nav('Library')(p);
-  await p.evaluate(c => window.fake.emit('library-view', { ...window.fake.answers.library_view, ...c }), change);
+  await p.evaluate(c => { window.fake.library = c; window.fake.emit('library-view', { ...window.fake.answers.library_view, ...c }); }, change);
   await p.getByText(change.status).waitFor();
 }
 
@@ -120,7 +131,7 @@ module.exports = {
     },
     'measure: converters not found out': async p => { await refuse(p, 'find_converters', 'refused'); await refuse(p, 'added_converters', 'refused'); await nav('Measure')(p); await p.locator('[role=alert]', { hasText: 'refused' }).waitFor(); },
     'library: not installed': p => library(p, LIBRARY),
-    'library: ready': p => library(p, { ready: true, status: 'sacdfs 0.12.3 is installed.', path: '/usr/bin/sacdfs' }),
+    'library: ready': p => library(p, { ready: true, status: 'sacdfs 0.12.3 is installed.', path: '/usr/bin/sacdfs', fields: FIELDS }),
     'results: empty': async p => { await nav('Results')(p); await p.locator('.empty').waitFor(); },
     'results: many, above the limit': async p => {
       await manyRuns(p);

@@ -41,3 +41,42 @@ test('a copy that fails is said', async () => {
   await settle();
   assert.match(p.$('#toast').textContent, /Could not copy/);
 });
+
+const choices = (value, ...all) => all.map(v => ({ value: v, label: v.toUpperCase(), selected: value.split(',').includes(v) }));
+const field = (id, kind, value, more = {}) => ({ id, kind, label: id, hint: '', value, choices: [], disabled: false, error: '', ...more });
+const form = (more = {}) => library({
+  ready: true,
+  fields: [field('source', 'folder', '/iso'), field('format', 'one', 'dsf', { choices: choices('dsf', 'dsf', 'wav') }),
+    field('pcm-gain', 'text', '0'), field('upsample', 'many', 'dsd256', { choices: choices('dsd256', 'dsd128', 'dsd256') })].map(f => ({ ...f, ...more[f.id] })),
+});
+async function open() {
+  const p = await start();
+  p.go('Library');
+  p.on.library(form());
+  return p;
+}
+
+test('the form shows every field and sends what was changed', async () => {
+  const p = await open();
+  assert.deepEqual(['source', 'format', 'pcm-gain'].map(id => p.$(`#lib-${id}`).value), ['/iso', 'dsf', '0']);
+  assert.deepEqual([0, 1].map(i => p.$(`#lib-upsample-${i}`).checked), [false, true]);
+  const change = (sel, value) => { p.$(sel).value = value; p.$(sel).onchange({ target: p.$(sel) }); return p.of('libraryDispatch').at(-1); };
+  assert.deepEqual(change('#lib-pcm-gain', '-6'), { type: 'set', data: { field: 'pcm-gain', value: '-6' } });
+  assert.deepEqual(change('#lib-format', 'wav'), { type: 'set', data: { field: 'format', value: 'wav' } });
+  p.$('#lib-upsample-0').checked = true;
+  p.$('#lib-upsample-0').onchange();
+  assert.deepEqual(p.of('libraryDispatch').at(-1), { type: 'set', data: { field: 'upsample', value: 'dsd128,dsd256' } });
+  await p.click('#lib-source-pick');
+  assert.deepEqual(p.of('libraryDispatch').at(-1), { type: 'set', data: { field: 'source', value: '/other' } });
+});
+
+test('an answer is drawn into the same fields', async () => {
+  const p = await open();
+  const gain = p.$('#lib-pcm-gain');
+  p.on.library(form({ 'pcm-gain': { value: 'loud', error: 'Write a number.' }, format: { disabled: true } }));
+  assert.equal(p.$('#lib-pcm-gain'), gain, 'not replaced');
+  assert.deepEqual([gain.value, gain['aria-invalid'], p.$('#lib-pcm-gain-error').textContent], ['loud', 'true', 'Write a number.']);
+  assert.ok(p.$('#lib-format').disabled);
+  p.on.library(library({ status: 'sacdfs is not installed.' }));
+  assert.equal(p.$('#libform'), null);
+});

@@ -522,7 +522,7 @@ impl Core {
         converters::search(&converters::ThisMachine, converters::Limits::default())
     }
 
-    /// The installed sacdfs and whether it is new enough. It starts it and waits some seconds at most: call it off the UI
+    /// The installed sacdfs, whether it is new enough, and its options. It starts it and waits some seconds at most: call it off the UI
     /// thread.
     pub fn find_sacdfs(&self) -> SacdfsSearch {
         sacdfs::search(&converters::ThisMachine, sacdfs::VERSION_LIMIT)

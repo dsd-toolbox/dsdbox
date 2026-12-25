@@ -18,6 +18,11 @@ function previewCore() {
   let showCopy = () => {};
   const library = { title: 'Library', subtitle: 'Show your disc images as folders of tracks, with sacdfs.', check_label: 'Check again', can_check: true, ready: false,
     status: 'sacdfs is not installed.', note: 'Preview.', path: '', install_title: 'Install sacdfs', install_note: 'Then press Check again.',
+    fields: [
+      { id: 'source', kind: 'folder', label: 'Folder with the disc images', hint: 'Folders in it are searched too.', value: '', choices: [], disabled: false, error: '' },
+      { id: 'pcm-rate', kind: 'one', label: 'WAV sample rate', hint: '', value: '176400', choices: pick('176400', ['88200', '88.2 kHz'], ['176400', '176.4 kHz']), disabled: false, error: '' },
+      { id: 'pcm-gain', kind: 'text', label: 'WAV gain (dB)', hint: 'Preview.', value: '0', choices: [], disabled: false, error: '' },
+      { id: 'upsample', kind: 'many', label: 'Also show the stereo tracks upsampled to', hint: '', value: '', choices: pick('', ['dsd128', 'DSD128'], ['dsd256', 'DSD256']), disabled: false, error: '' }],
     install: [{ text: 'Fedora (preview)', command: 'sudo dnf install sacdfs' }, { text: 'Guide (preview)', command: 'https://example.org/' }] };
   const does = {
     choose_source: s => ({ sources: sources(s), disc: null, can_copy: false, hint: s === 'iso' ? 'Choose an ISO to see the disc.' : 'Connect to the PS3 to list its disc.' }),

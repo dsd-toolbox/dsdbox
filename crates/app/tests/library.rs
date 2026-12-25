@@ -1,8 +1,8 @@
 //! Drives the Library page the way a front end does. The programs it finds are made up: shell scripts in a folder that
 //! is the whole computer.
 
-use dsdbox_app::library::{update, view, Effect, Intent, Reply, State, ViewModel};
-use dsdbox_core::{SacdfsSearch, SacdfsState};
+use dsdbox_app::library::{arguments, update, view, Effect, Field, Intent, Reply, State, ViewModel};
+use dsdbox_core::{sacdfs, SacdfsOption, SacdfsSearch, SacdfsState};
 
 struct App(State);
 
@@ -37,7 +37,241 @@ fn search(state: SacdfsState) -> SacdfsSearch {
         minimum: "0.12.0".into(),
         problem: "it did not tell its version in time".into(),
         install,
+        options: vec![],
     }
+}
+
+/// What sacdfs 0.12.3 prints for `--help-json`.
+const HELP: &str = include_str!("../../../testdata/sacdfs-help.json");
+#[cfg(not(windows))]
+const PATHS: [&str; 2] = ["/music/iso", "/music/tracks"];
+#[cfg(windows)]
+const PATHS: [&str; 2] = [r"D:\iso", "S:"];
+
+impl App {
+    /// The page with a sacdfs that has these options.
+    fn with(options: Vec<SacdfsOption>) -> App {
+        let mut app = App(State::default());
+        let ready = search(SacdfsState::Ready);
+        app.send(Intent::Reply(Reply::Found(Ok(SacdfsSearch { options, ..ready }))));
+        app
+    }
+    /// The same with both paths filled in.
+    fn filled(options: Vec<SacdfsOption>) -> App {
+        let mut app = App::with(options);
+        app.set("source", PATHS[0]);
+        app.set("mountpoint", PATHS[1]);
+        app
+    }
+    fn set(&mut self, field: &str, value: &str) -> Field {
+        let (field, value) = (field.to_string(), value.to_string());
+        assert_eq!(
+            self.send(Intent::Set {
+                field: field.clone(),
+                value
+            }),
+            []
+        );
+        self.field(&field)
+    }
+    fn field(&self, id: &str) -> Field {
+        self.view()
+            .fields
+            .into_iter()
+            .find(|f| f.id == id)
+            .unwrap_or_else(|| panic!("no field {id}"))
+    }
+    fn arguments(&self) -> Option<Vec<String>> {
+        arguments(&self.0)
+    }
+}
+
+fn printed() -> Vec<SacdfsOption> {
+    sacdfs::options_in(HELP).unwrap()
+}
+
+/// The options of sacdfs that the page leaves out on purpose.
+const NOT_ON_THE_PAGE: &[&str] = &[
+    // what the mount process of the page decides itself
+    "foreground",
+    "log-file",
+    "verbose",
+    "allow-other",
+    // tags, and which files of a disc or folder are shown: not asked for yet
+    "tags",
+    "musicbrainz",
+    "acoustid-budget",
+    "pauses",
+    "areas",
+    "flatten",
+    "sidecars",
+    "no-multichannel-album-suffix",
+    // caches and tuning: the defaults fit a desktop
+    "index-cache",
+    "upsample-cache",
+    "upsample-cache-gb",
+    "upsample-keep-free-gb",
+    "upsample-wait",
+    "upsample-renders",
+    "threads",
+    "cache-mb",
+    "listing-mb",
+    "start-burst",
+    "start-burst-secs",
+    "max-open-images",
+    "request-timeout",
+    "stop-grace",
+    // old spellings
+    "lookup-name",
+    "lookup-durations",
+    "no-allow-other",
+    "no-index-cache",
+];
+
+/// To take a newer sacdfs: `sacdfs --help-json > testdata/sacdfs-help.json`. An option that is new, or gone, fails here.
+#[test]
+fn every_option_of_sacdfs_is_on_the_page_or_left_out_on_purpose() {
+    let page: Vec<String> = App::with(printed()).view().fields.into_iter().map(|f| f.id).collect();
+    let mut decided: Vec<&str> = page
+        .iter()
+        .map(String::as_str)
+        .filter(|f| !["source", "mountpoint"].contains(f))
+        .collect();
+    assert_eq!(decided, ["format", "pcm-rate", "pcm-filter", "pcm-cutoff", "pcm-gain", "upsample"]);
+    decided.extend(NOT_ON_THE_PAGE);
+    let options = printed();
+    let mut there: Vec<&str> = options.iter().map(|o| o.name.as_str()).collect();
+    decided.sort_unstable();
+    there.sort_unstable();
+    assert_eq!(there, decided);
+}
+
+#[test]
+fn the_form_is_there_when_sacdfs_is_and_starts_with_its_defaults() {
+    for state in [
+        SacdfsState::TooOld,
+        SacdfsState::Missing,
+        SacdfsState::Unknown,
+        SacdfsState::Sandboxed,
+    ] {
+        assert_eq!(page(Ok(search(state))).fields, []);
+    }
+    let app = App::with(printed());
+    for (id, value) in [
+        ("source", ""),
+        ("mountpoint", ""),
+        ("format", "dsf,wav"),
+        ("pcm-rate", "176400"),
+        ("pcm-filter", "precise"),
+        ("pcm-cutoff", "40"),
+        ("pcm-gain", "0"),
+        ("upsample", ""),
+    ] {
+        let f = app.field(id);
+        assert_eq!((f.value.as_str(), f.error.as_str(), f.disabled), (value, "", false), "{id}");
+        let selected: Vec<_> = f.choices.iter().filter(|c| c.selected).map(|c| c.value.as_str()).collect();
+        let one = !f.choices.is_empty() && !value.is_empty();
+        assert_eq!(selected, if one { vec![value] } else { vec![] }, "{id}");
+    }
+    assert_eq!(app.arguments(), None, "the folders are missing");
+}
+
+#[test]
+fn the_form_follows_the_options_that_sacdfs_reports() {
+    let mut options = printed();
+    options.retain(|o| o.name != "pcm-filter");
+    for o in &mut options {
+        match o.name.as_str() {
+            "pcm-rate" => o.default = "705600".into(),
+            "upsample" => o.allowed = vec!["dsd128".into(), "dsd1024".into()],
+            _ => {}
+        }
+    }
+    let app = App::with(options);
+    assert!(app.view().fields.iter().all(|f| f.id != "pcm-filter"));
+    let rate = app.field("pcm-rate");
+    let last = rate.choices.last().unwrap();
+    assert_eq!((last.label.as_str(), last.selected, rate.error.as_str()), ("705600", true, ""));
+    let labels: Vec<_> = app.field("upsample").choices.into_iter().map(|c| c.label).collect();
+    assert_eq!(labels, ["DSD128", "dsd1024"]);
+}
+
+#[test]
+fn each_field_is_checked() {
+    let mut app = App::filled(printed());
+    let good = app.arguments();
+    assert!(good.is_some());
+    for (field, bad, fine) in [
+        ("source", vec!["", "music/iso"], PATHS[0]),
+        ("mountpoint", vec!["", "tracks"], PATHS[1]),
+        ("format", vec!["", "flac", "dsf,flac"], "wav"),
+        ("pcm-rate", vec!["", "44100"], "88200"),
+        ("pcm-filter", vec!["", "slow"], "fast"),
+        ("pcm-cutoff", vec!["", "50"], "30"),
+        ("pcm-gain", vec!["", "loud", "-60.5", "24.1", "nan", "inf", "1,5"], " -6.5 "),
+        ("upsample", vec!["dsd64", "dsd128,dsd1024"], "dsd128,dsd512"),
+    ] {
+        for value in bad {
+            assert_ne!(app.set(field, value).error, "", "{field}={value}");
+            assert_eq!(app.arguments(), None, "{field}={value}");
+        }
+        assert_eq!(app.set(field, fine).error, "", "{field}={fine}");
+        assert!(app.arguments().is_some(), "{field}={fine}");
+    }
+    for edge in ["-60", "24", "+3"] {
+        assert_eq!(app.set("pcm-gain", edge).error, "", "{edge}");
+    }
+}
+
+#[test]
+fn fields_are_checked_against_each_other() {
+    let mut app = App::filled(printed());
+    app.set("mountpoint", if cfg!(windows) { "D:" } else { "/music" });
+    assert!(app.field("mountpoint").error.contains("place of their own"));
+    app.set("mountpoint", PATHS[1]);
+
+    assert_eq!(app.set("pcm-cutoff", "wide").error, "");
+    app.set("pcm-rate", "88200");
+    assert_ne!(app.field("pcm-cutoff").error, "");
+    assert_eq!(app.arguments(), None);
+    // without WAV files their options do not count
+    app.set("format", "dsf");
+    let cutoff = app.field("pcm-cutoff");
+    assert_eq!((cutoff.disabled, cutoff.error.as_str()), (true, ""));
+    assert_eq!(app.arguments().unwrap(), ["--format=dsf", PATHS[0], PATHS[1]]);
+}
+
+#[test]
+fn the_fields_become_the_options_of_sacdfs() {
+    let mut app = App::filled(printed());
+    app.set("pcm-gain", "-6");
+    app.set("upsample", "dsd128,dsd256");
+    let want = [
+        "--format=dsf,wav",
+        "--pcm-rate=176400",
+        "--pcm-filter=precise",
+        "--pcm-cutoff=40",
+        "--pcm-gain=-6",
+        "--upsample=dsd128,dsd256",
+        PATHS[0],
+        PATHS[1],
+    ];
+    assert_eq!(app.arguments().unwrap(), want);
+    // looking again keeps what was filled in
+    app.send(Intent::CheckAgain);
+    app.send(Intent::Reply(Reply::Found(Ok(search(SacdfsState::Missing)))));
+    assert_eq!(app.arguments(), None);
+    let options = printed();
+    app.send(Intent::Reply(Reply::Found(Ok(SacdfsSearch {
+        options,
+        ..search(SacdfsState::Ready)
+    }))));
+    assert_eq!(app.arguments().unwrap(), want);
+    app.send(Intent::Set {
+        field: "threads".into(),
+        value: "1".into(),
+    });
+    assert_eq!(app.arguments().unwrap(), want, "only the fields of the page can be set");
 }
 
 #[test]
@@ -111,7 +345,12 @@ mod with_a_fake_binary {
     fn sacdfs(dir: &Path, body: &str) {
         std::fs::create_dir_all(dir).unwrap();
         let p = dir.join("sacdfs");
-        std::fs::write(&p, format!("#!/bin/sh\n[ \"$*\" = --version ] || exit 2\n{body}\n")).unwrap();
+        let help = dir.join("help.json");
+        let script = format!(
+            "#!/bin/sh\n[ \"$*\" = --help-json ] && exec cat '{}'\n[ \"$*\" = --version ] || exit 2\n{body}\n",
+            help.display()
+        );
+        std::fs::write(&p, script).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
@@ -148,7 +387,14 @@ mod with_a_fake_binary {
         assert_eq!(v.path, new.join("sacdfs").display().to_string());
         assert!(v.install.is_empty() && v.install_title.is_empty());
 
+        // without a document to print, as sacdfs-nfs and sacdfs-win, the options are the ones dsdbox knows
+        let rate = |v: &ViewModel| v.fields.iter().find(|f| f.id == "pcm-rate").unwrap().value.clone();
+        assert_eq!((v.fields.len(), rate(&v)), (8, "176400".into()));
+        std::fs::write(new.join("help.json"), HELP.replace("\"176400\"", "\"88200\"")).unwrap();
+        assert_eq!(rate(&look(&[&new])), "88200", "its own default");
+
         let v = look(&[&old]);
+        assert_eq!(v.fields, []);
         assert_eq!((v.ready, v.status.as_str()), (false, "sacdfs 0.9.10 is too old."));
         assert_eq!(v.note, "This page needs sacdfs 0.12.0 or later.");
         assert_eq!(v.install_title, "Update sacdfs");
