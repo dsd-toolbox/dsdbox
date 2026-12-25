@@ -27,6 +27,10 @@ It builds both release binaries in an Ubuntu 24.04 container (the oldest glibc o
 serves every package: Debian 13, Ubuntu 24.04, Fedora 45 and the GNOME 51 Flatpak runtime) with `build-in-ubuntu.sh` and
 stages them in `packaging/stage/bin`. To stage binaries built some other way: `./stage.sh <folder holding both binaries>`.
 
+The Flatpak, RPM and DEB install the desktop entry and the file type `application/x-sacd-image` from `data/`. The type goes by the
+content of the file. GNOME and KDE read only the start of a file, so there an SACD image counts as any other ISO: the entry names
+the ISO types too, and dsdbox is under Open With for every ISO. `test-mime.sh`, part of the RPM and DEB install tests, checks both.
+
 ## 1. Flatpak
 
 Needs `org.gnome.Platform//51` installed.

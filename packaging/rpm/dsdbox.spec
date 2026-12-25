@@ -49,6 +49,7 @@ cp -r %{stagedir}/share/. %{buildroot}%{_datadir}/
 install -Dm644 %{datadir_src}/%{appid}.desktop %{buildroot}%{_datadir}/applications/%{appid}.desktop
 mkdir -p %{buildroot}%{_datadir}/icons
 cp -r %{datadir_src}/icons/hicolor %{buildroot}%{_datadir}/icons/
+install -Dm644 %{datadir_src}/%{appid}.xml %{buildroot}%{_datadir}/mime/packages/%{appid}.xml
 install -Dm644 %{datadir_src}/%{appid}.metainfo.xml %{buildroot}%{_metainfodir}/%{appid}.metainfo.xml
 install -Dm644 %{stagedir}/third-party-notices.md %{buildroot}%{_defaultlicensedir}/%{name}/third-party-notices.md
 install -Dm644 %{stagedir}/third-party-notices.md %{buildroot}%{_defaultlicensedir}/%{name}-cli/third-party-notices.md
@@ -61,6 +62,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{appid}.metai
 %license %{_defaultlicensedir}/%{name}/
 %{_bindir}/dsdbox-gui
 %{_datadir}/applications/%{appid}.desktop
+%{_datadir}/mime/packages/%{appid}.xml
 %{_datadir}/icons/hicolor/*/apps/%{appid}.*
 %{_metainfodir}/%{appid}.metainfo.xml
 

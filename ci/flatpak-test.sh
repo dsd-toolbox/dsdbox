@@ -78,6 +78,10 @@ packaging/flatpak/build.sh > "$work/out" 2>&1 || { bad "build"; exit 1; }
 bundle=packaging/dist/$app-$(cat packaging/VERSION).flatpak
 flatpak install --user -y --noninteractive "$bundle" > "$work/out" 2>&1 || { bad "install"; exit 1; }
 ok "builds and installs"
+exports=$HOME/.local/share/flatpak/exports/share
+if grep -h '^MimeType=' "$exports/applications/$app.desktop" > "$work/out" && grep -q 'application/x-cd-image;' "$work/out" &&
+  grep 'type="application/x-sacd-image"' "$exports/mime/packages/$app.xml" >> "$work/out" 2>&1
+then ok "the desktop sees the file types of the entry and the SACD image type"; else bad "exported file types"; fi
 
 # A session bus with stand-ins for the services: the sandbox may see two of the three names.
 cat > "$work/bus.conf" <<XML

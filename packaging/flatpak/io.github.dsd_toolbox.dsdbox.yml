@@ -23,6 +23,7 @@ modules:
       - cp -r stage/share/. /app/share/
       - mkdir -p /app/share/icons && cp -r data/icons/hicolor /app/share/icons/
       - install -Dm644 data/io.github.dsd_toolbox.dsdbox.desktop /app/share/applications/io.github.dsd_toolbox.dsdbox.desktop
+      - install -Dm644 data/io.github.dsd_toolbox.dsdbox.xml /app/share/mime/packages/io.github.dsd_toolbox.dsdbox.xml
       - install -Dm644 data/io.github.dsd_toolbox.dsdbox.metainfo.xml /app/share/metainfo/io.github.dsd_toolbox.dsdbox.metainfo.xml
       - install -Dm644 stage/third-party-notices.md /app/share/licenses/io.github.dsd_toolbox.dsdbox/third-party-notices.md
     sources:
