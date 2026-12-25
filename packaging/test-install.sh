@@ -62,11 +62,27 @@ if "${cmd[@]}" measure -o "$t/report" "$here/../testdata/test-stereo-dsd64-1khz.
     && python3 -I -c 'import json, sys; assert json.load(open(sys.argv[1]))' "$t"/report/*.analysis.json 2>> "$t/out"
 then ok "a measurement ends in a report that opens"; else bad "measure"; fi
 echo mine > "$home/.local/bin/other"
-if run --uninstall && [[ $(installed) == ./bin/other ]]; then ok "uninstall removes its files and no other"; else bad "uninstall"; fi
+echo mine > "$home/.local/share/man/man1/other.1"
+if run --uninstall && [[ $(installed) == $'./bin/other\n./share/man/man1/other.1' ]]; then ok "uninstall removes its files and no other"; else bad "uninstall"; fi
 fresh
 if run --version latest && [[ -x $home/.local/bin/dsdbox ]]; then ok "--version latest finds the archive"; else bad "--version latest"; fi
 fresh
 if run --help && grep -q -- --uninstall "$t/out" && [[ -z $(ls -A "$home") ]]; then ok "--help through a pipe"; else bad "--help"; fi
+
+# A version with other commands: the man pages come from the archive, so both ways round install and uninstall.
+cp -r "$rel" "$t/keep"
+mkdir "$t/other"
+tar -C "$t/other" -xzf "$rel/$name.tar.gz"
+man=$t/other/$name/share/man/man1
+rm "$man/dsdbox-info.1"
+echo new > "$man/dsdbox-new-command.1"
+tar -C "$t/other" -czf "$rel/$name.tar.gz" "$name"
+(cd "$rel" && sha256sum "$name.tar.gz" > SHA256SUMS)
+fresh
+if run && [[ -f $home/.local/share/man/man1/dsdbox-new-command.1 && ! -e $home/.local/share/man/man1/dsdbox-info.1 ]] \
+    && run --uninstall && [[ -z $(installed) ]]
+then ok "a version with other commands installs and uninstalls"; else bad "a version with other commands"; fi
+rm -r "$rel"; mv "$t/keep" "$rel"
 
 # Refusals.
 refused "an unknown option" "unknown option" --sytem
@@ -82,6 +98,11 @@ rm "$t/cut/$name/share/man/man1/dsdbox.1"
 tar -C "$t/cut" -czf "$rel/$name.tar.gz" "$name"
 (cd "$rel" && sha256sum "$name.tar.gz" > SHA256SUMS)
 refused "an archive that lacks a file" "the archive has no"
+tar -C "$t/cut" -xzf "$t/keep/$name.tar.gz"
+rm "$t/cut/$name"/share/man/man1/dsdbox-*.1
+tar -C "$t/cut" -czf "$rel/$name.tar.gz" "$name"
+(cd "$rel" && sha256sum "$name.tar.gz" > SHA256SUMS)
+refused "an archive without the man pages of the commands" "the archive has no"
 rm "$rel/SHA256SUMS"
 refused "no SHA256SUMS" "could not download"
 rm -r "$rel"; mv "$t/keep" "$rel"

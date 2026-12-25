@@ -52,11 +52,14 @@ main() {
     files="$files share/man/man1/dsdbox.1 share/bash-completion/completions/dsdbox share/zsh/site-functions/_dsdbox"
     files="$files share/fish/vendor_completions.d/dsdbox.fish share/dsdbox/completions/_dsdbox.ps1"
     files="$files share/doc/dsdbox/third-party-notices.md"
-    for c in copy upsample convert measure converters info isrc-submit settings; do files="$files share/man/man1/dsdbox-$c.1"; done
+    # Each command has a man page dsdbox-COMMAND.1. They are taken from the archive (or, to uninstall, from the prefix),
+    # not listed here: the commands differ between versions.
+    pages=share/man/man1/dsdbox-
 
     if [ "$action" = uninstall ]; then
         echo "This removes the dsdbox programs, icons, man pages, shell completions and licence notices from $prefix${sudo:+ with sudo}. Settings and music stay."
         for f in $files; do $sudo rm -f "$prefix/$f"; done
+        for f in "$prefix/$pages"*.1; do [ ! -f "$f" ] || $sudo rm -f "$f"; done
         echo "Removed dsdbox from $prefix"
         exit 0
     fi
@@ -106,6 +109,7 @@ main() {
 
     tar -C "$tmp" -xzf "$tmp/$tarball"
     src=$tmp/${tarball%.tar.gz}
+    for f in "$src/$pages"*.1; do files="$files ${f#"$src/"}"; done
     for f in $files; do [ -f "$src/$f" ] || fail "the archive has no $f, nothing installed"; done
     for f in $files; do
         $sudo install -D -m "$(if [ "${f#bin/}" != "$f" ]; then echo 755; else echo 644; fi)" "$src/$f" "$prefix/$f"
