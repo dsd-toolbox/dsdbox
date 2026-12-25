@@ -39,7 +39,8 @@ const queue = (page, files) => async p => {
 };
 const convertTwo = queue('Convert', [M + 'one.dsf', M + 'a file with a long name that does not fit in its column.dff']);
 const upsampleTwo = queue('Upsample', [M + 'one.dsf', M + 'two.flac']);
-const start = async p => { await p.locator('#start').click(); await p.locator('#now').waitFor(); };
+// The stand-in core announces each job on a timer, and the news redraws the list: a later timer waits for all of it.
+const start = async p => { await p.locator('#start').click(); await p.locator('#now').waitFor(); await p.evaluate(() => new Promise(r => setTimeout(r))); };
 async function measured(p, data) {
   await nav('Measure')(p);
   await choose(p, [M + 'one.dsf']);
