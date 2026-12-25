@@ -524,6 +524,25 @@ pub enum Event {
     Removed(JobId),
     /// The lookup of a loaded disc started, finished or failed.
     Lookup(LookupInfo),
+    /// Listening to a disc's track started, came to its end or failed.
+    Play(PlayNews),
+}
+
+/// How listening to a track goes. There is none after [`crate::Core::stop_playing`], nor of a track that another one replaced.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayNews {
+    /// The number that `Core::play_iso` or `Core::play_ps3` was given.
+    pub request: u64,
+    pub state: PlayState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayState {
+    Playing,
+    /// The whole track was played.
+    Ended,
+    Failed(String),
 }
 
 // ---- disc information

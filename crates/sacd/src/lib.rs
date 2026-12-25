@@ -4,6 +4,7 @@
 //! - [`source`]: the disc ([`source::IsoSource`], [`source::Ps3Source`]) behind one trait.
 //! - [`info`]: areas, tracks and their text.
 //! - [`extract`]: [`extract::copy`] with its [`extract::Options`], events and cancel token.
+//! - [`track`]: one track as a stream of DSD, for listening.
 //! - [`event`]: progress events, one JSON object each for `--progress-json`.
 //! - [`ps3`]: the SACD Ripper protocol client and simulator.
 //!
@@ -25,6 +26,7 @@ pub mod sbcompat;
 pub mod source;
 pub mod tags;
 pub mod text;
+pub mod track;
 
 pub use error::{Error, Result};
 pub use event::{Event, Gap};
@@ -32,3 +34,4 @@ pub use extract::{copy, lookup_areas, Areas, Container, Options, Prefetched, Pre
 pub use info::{read_info, DiscInfo};
 pub use ps3::CancelToken;
 pub use source::{from_spec, DiscSource, IsoSource, Ps3Source, Want};
+pub use track::TrackReader;

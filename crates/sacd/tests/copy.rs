@@ -6,8 +6,8 @@
 use dsdbox_sacd::event::Event;
 use dsdbox_sacd::id3;
 use dsdbox_sacd::ps3::sim::{SimOptions, Simulator};
-use dsdbox_sacd::source::{open_disc, Ctx, DiscSource};
-use dsdbox_sacd::{copy, read_info, CancelToken, Container, Error, IsoSource, Options, Ps3Source, Want};
+use dsdbox_sacd::source::{open_disc, Ctx, DiscSource, RemoteImage};
+use dsdbox_sacd::{copy, read_info, CancelToken, Container, Error, IsoSource, Options, Ps3Source, TrackReader, Want};
 use std::path::{Path, PathBuf};
 
 fn iso() -> PathBuf {
@@ -680,4 +680,53 @@ fn another_disc_in_the_folder_is_found_in_a_dsdiff_file_too() {
         .iter()
         .any(|e| matches!(e, Event::Warning { message } if message.contains("already holds a different disc"))));
     assert_eq!(std::fs::read(album.join("01 - Title 1.dff")).unwrap(), f);
+}
+
+/// Every byte of a track, in pieces of `count` frames.
+fn read_track(image: &dsdbox_sacd::source::Image, number: u32, count: usize) -> Vec<u8> {
+    let mut track = TrackReader::open(image, Want::Stereo, number).unwrap();
+    let (mut bytes, mut frames) = (Vec::new(), 0);
+    loop {
+        match track.read(count, |f| bytes.extend_from_slice(f)).unwrap() {
+            0 => break,
+            n => frames += n,
+        }
+    }
+    assert_eq!(frames, track.frames() as usize);
+    bytes
+}
+
+#[test]
+fn a_track_reads_as_the_copy_writes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = opts(dir.path());
+    o.container = Container::Dff;
+    let copied = run(&o).1.unwrap().files;
+    let image: dsdbox_sacd::source::Image = std::sync::Arc::new(std::fs::File::open(iso()).unwrap());
+    assert_eq!(copied.len(), 3);
+    for (number, file) in (1..).zip(&copied) {
+        let file = std::fs::read(file).unwrap();
+        let track = read_track(&image, number, 7);
+        // the sound chunk: its name, its length, then the same interleaved bytes
+        let mut chunk = b"DSD ".to_vec();
+        chunk.extend((track.len() as u64).to_be_bytes());
+        let at = file
+            .windows(chunk.len())
+            .position(|w| w == chunk)
+            .expect("a sound chunk of this length")
+            + chunk.len();
+        assert!(track.len() > 4704 && file[at..at + track.len()] == track, "track {number}");
+    }
+    for (area, number) in [(Want::Stereo, 0), (Want::Stereo, 4), (Want::Multichannel, 1), (Want::Toc, 1)] {
+        assert!(TrackReader::open(&image, area, number).is_err(), "{area:?} {number}");
+    }
+}
+
+#[test]
+fn a_track_of_a_ps3_reads_as_that_of_the_iso() {
+    let sim = simulator();
+    let (host, port) = (sim.address.ip().to_string(), sim.address.port());
+    let remote: dsdbox_sacd::source::Image = std::sync::Arc::new(RemoteImage::connect(&host, port, &CancelToken::new()).unwrap());
+    let image: dsdbox_sacd::source::Image = std::sync::Arc::new(std::fs::File::open(iso()).unwrap());
+    assert!(read_track(&remote, 2, 75) == read_track(&image, 2, 75));
 }

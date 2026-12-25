@@ -3,9 +3,11 @@
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::*;
-use dsdbox_core::engine::listen::{open, ListenOptions, ListenState, Listener};
-use dsdbox_core::engine::{convert, Ctx};
-use dsdbox_core::{ConvertSpec, LowPass, PcmFormat};
+use dsdbox_core::engine::listen::{open, open_track, play_track, ListenOptions, ListenState, Listener};
+use dsdbox_core::engine::{convert, Ctx, EngineError};
+use dsdbox_core::{AreaChoice, ConvertSpec, LowPass, PcmFormat, PlayState};
+use dsdbox_sacd::source::Image;
+use dsdbox_sacd::{CancelToken, IsoSource, Options};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -44,8 +46,12 @@ impl Card {
     }
     /// Asks the player for `frames` frames, as 24-bit samples. Fails when a sample is not exactly 24-bit.
     fn pull(&self, frames: usize) -> Vec<i32> {
+        self.try_pull(frames).expect("an open stream")
+    }
+    /// `None` when the player has closed the stream.
+    fn try_pull(&self, frames: usize) -> Option<Vec<i32>> {
         let mut line = self.line.lock().unwrap();
-        let line = line.as_mut().expect("an open stream");
+        let line = line.as_mut()?;
         assert!(line.started);
         let n = frames * usize::from(line.config.channels);
         let now = OutputStreamTimestamp {
@@ -53,7 +59,7 @@ impl Card {
             playback: StreamInstant::ZERO,
         };
         let info = OutputCallbackInfo::new(now);
-        match line.format {
+        Some(match line.format {
             SampleFormat::I32 => {
                 let mut b = vec![-1i32; n];
                 // SAFETY: the pointer, length and format are those of `b`, which outlives `data`.
@@ -71,7 +77,7 @@ impl Card {
                 scaled.inspect(|v| assert_eq!(v.fract(), 0.0)).map(|v| v as i32).collect()
             }
             f => panic!("opened with {f:?}"),
-        }
+        })
     }
     fn report(&self, kind: ErrorKind) {
         (self.line.lock().unwrap().as_mut().unwrap().report)(Error::new(kind));
@@ -184,10 +190,14 @@ fn start(card: &Card, opts: &ListenOptions) -> Result<Listener<CardStream>, Stri
 
 /// The interleaved samples of the 24-bit WAV that Convert makes of the track.
 fn converted(opts: &ListenOptions, rate_hz: u32) -> Vec<i32> {
+    converted_file(track(), opts, rate_hz)
+}
+
+fn converted_file(input: PathBuf, opts: &ListenOptions, rate_hz: u32) -> Vec<i32> {
     let dir = tempfile::tempdir().unwrap();
     let spec = ConvertSpec {
         existing: Default::default(),
-        input: track(),
+        input,
         out_dir: dir.path().into(),
         rate_hz,
         format: PcmFormat::Wav,
@@ -349,4 +359,74 @@ fn a_lost_device_is_a_failure_and_a_rerouted_one_is_not() {
 fn the_listener_can_move_between_threads() {
     fn send<T: Send>() {}
     send::<Listener>();
+}
+
+fn iso() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/full-text.iso")
+}
+fn image() -> Image {
+    Arc::new(std::fs::File::open(iso()).unwrap())
+}
+
+#[test]
+fn a_track_of_a_disc_sounds_like_its_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = Options {
+        output_dir: dir.path().into(),
+        ..Options::default()
+    };
+    let copied = dsdbox_sacd::copy(&IsoSource(iso()), &copy, &CancelToken::new(), &mut |_| {})
+        .unwrap()
+        .files;
+    for (number, file) in (1..).zip(copied) {
+        let card = Card::new(2, (88_200, 88_200), SampleFormat::I32);
+        let source = open_track(&image(), AreaChoice::Stereo, number).unwrap();
+        let l = Listener::start_on(&card, source, &ListenOptions::default()).unwrap();
+        let want = converted_file(file, &ListenOptions::default(), 88_200);
+        assert!(!want.is_empty() && play_out(&card, &l) == want, "track {number}");
+    }
+    assert!(open_track(&image(), AreaChoice::Both, 1).is_err());
+}
+
+/// Plays track 1 on `card`, which `during` serves until the sound has ended. Returns the news and the result.
+fn played(card: &Card, stop: &CancelToken, during: impl Fn()) -> (Vec<PlayState>, Result<(), EngineError>) {
+    let news = Mutex::new(Vec::new());
+    let result = std::thread::scope(|s| {
+        let tell = |state| news.lock().unwrap().push(state);
+        let (news, card) = (&news, card.clone());
+        let player = s.spawn(move || play_track(&card, image(), AreaChoice::Stereo, 1, stop, &tell));
+        while news.lock().unwrap().is_empty() && !player.is_finished() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        while !player.is_finished() {
+            during();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        player.join().unwrap()
+    });
+    (news.into_inner().unwrap(), result)
+}
+
+#[test]
+fn a_track_plays_to_its_end_until_it_is_stopped_or_fails() {
+    let card = Card::new(2, (88_200, 88_200), SampleFormat::I32);
+    let serve = || {
+        card.try_pull(4410);
+    };
+    let (news, result) = played(&card, &CancelToken::new(), serve);
+    assert_eq!(news, [PlayState::Playing]);
+    result.unwrap();
+
+    let stop = CancelToken::new();
+    let (news, result) = played(&card, &stop, || stop.cancel());
+    assert_eq!(news, [PlayState::Playing]);
+    result.unwrap();
+    assert!(card.line.lock().unwrap().is_none(), "the stream is closed");
+
+    let (_, result) = played(&card, &CancelToken::new(), || {
+        if let Some(line) = card.line.lock().unwrap().as_mut() {
+            (line.report)(Error::new(ErrorKind::DeviceNotAvailable));
+        }
+    });
+    assert!(result.unwrap_err().to_string().starts_with("audio device: "));
 }

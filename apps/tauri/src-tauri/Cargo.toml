@@ -9,6 +9,8 @@ description = "dsdbox app prototype (Tauri track)"
 default = ["bundled-flac"]
 # Off for distro packages, which link the system libFLAC.
 bundled-flac = ["dsdbox-core/bundled-flac"]
+# Listening to the tracks of a disc. Off: it needs an audio library (Linux: ALSA) to build and to run.
+listen = ["dsdbox-core/listen"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

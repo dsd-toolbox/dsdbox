@@ -355,7 +355,9 @@ mod tests {
     fn the_page_shows_what_the_desktop_app_shows() {
         use serde_json::{to_value, Value};
         let script: Value = serde_json::from_str(include_str!("../../../crates/app/tests/parity/copy.json")).unwrap();
-        let mut app = fake_app();
+        let mut engine = FakeEngine::new();
+        engine.listening = true;
+        let mut app = crate::build_app(Box::new(engine), &[], false);
         app.model.set_out_dir("/music".into());
         let mut want = script["start"].clone();
         assert_eq!(to_value(&app.model.disc.view).unwrap(), want);
@@ -371,8 +373,12 @@ mod tests {
 
     /// The Copy page with the simulated disc listed; `existing` of its files are there already.
     fn listed_app(existing: usize, ascii: bool) -> App {
+        listed(existing, ascii, false)
+    }
+    fn listed(existing: usize, ascii: bool, listening: bool) -> App {
         let mut engine = FakeEngine::new();
         engine.existing = existing;
+        engine.listening = listening;
         let mut app = crate::build_app(Box::new(engine), &["/discs/a.iso".into()], ascii);
         app.model.set_out_dir("/music".into());
         app.tick(1000); // listed
@@ -383,6 +389,66 @@ mod tests {
 
     fn area(app: &App) -> Option<AreaChoice> {
         app.model.disc.areas().iter().find(|c| c.selected).map(|c| c.value)
+    }
+
+    /// The number and the words of the track that plays.
+    fn playing(app: &App) -> Option<(u32, &'static str)> {
+        let tracks = app.model.disc.tracks();
+        let mut plays = tracks
+            .iter()
+            .filter_map(|(_, t)| t.play.as_ref().filter(|p| p.playing).map(|p| (t.number, p.status)));
+        plays.next()
+    }
+
+    #[test]
+    fn space_plays_and_stops_the_marked_track() {
+        let mut app = listed(0, false, true);
+        k(&mut app, " ");
+        assert_eq!(playing(&app), Some((1, "Starting…")));
+        app.tick(1);
+        assert_eq!(playing(&app), Some((1, "Playing")));
+        assert!(page_text(&mut app, 80, 24).contains("▶ Playing"), "in words, not by colour alone");
+        k(&mut app, " ");
+        assert_eq!(playing(&app), None);
+        // the list is a row of the page: Up and Down go from track to track, then on
+        use crate::model::DiscRow;
+        app.model.disc.move_row(-4);
+        for (key, row, track) in [
+            ("↓↓↓", DiscRow::Track, 3),
+            ("↓", DiscRow::Output, 3),
+            ("↑", DiscRow::Track, 3),
+            ("↑↑↑", DiscRow::Track, 0),
+            ("↑", DiscRow::Source, 0),
+        ] {
+            k(&mut app, key);
+            assert_eq!((app.model.disc.row, app.model.disc.track), (row, track), "{key}");
+        }
+        // another track takes the place of the one that plays; Enter works in the list
+        k(&mut app, " ↓↓↓↓\n");
+        app.tick(1);
+        assert_eq!(playing(&app), Some((4, "Playing")));
+        assert!(page_text(&mut app, 80, 24).contains("4  ▸Finale"));
+    }
+
+    #[test]
+    fn space_does_nothing_without_sound_and_says_why_for_multichannel() {
+        let mut app = listed(0, false, false);
+        let before = page_text(&mut app, 80, 24);
+        k(&mut app, " ");
+        assert_eq!((page_text(&mut app, 80, 24), playing(&app)), (before, None));
+        assert!(!app.model.disc.rows().contains(&crate::model::DiscRow::Track));
+
+        let mut app = listed(0, true, true);
+        k(&mut app, "aa"); // both areas
+        app.model.disc.track = 4; // the first multichannel one
+        k(&mut app, " ");
+        app.tick(1);
+        assert_eq!(playing(&app), None);
+        assert_eq!(app.toast.as_ref().map(|t| t.0.as_str()), Some("Only stereo tracks can be played"));
+        app.model.disc.track = 0;
+        k(&mut app, " ");
+        let page = page_text(&mut app, 100, 30);
+        assert!(page.is_ascii() && page.contains("* Starting..."), "{page}");
     }
 
     #[test]

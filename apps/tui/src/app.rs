@@ -293,11 +293,13 @@ impl App {
             KeyCode::Enter => match self.model.disc.row {
                 DiscRow::Source if ps3 => self.edit_ps3(),
                 DiscRow::Source => self.open_browser(Purpose::Iso),
+                DiscRow::Track => self.model.play_or_stop(),
                 DiscRow::Output => self.open_browser(Purpose::OutDir),
                 DiscRow::Format => self.model.cycle_format(1),
                 DiscRow::Area => self.model.cycle_area(1),
                 DiscRow::Copy => self.model.send(Intent::Copy),
             },
+            KeyCode::Char(' ') => self.model.play_or_stop(),
             KeyCode::Char('y') => self.model.send(Intent::Copy),
             KeyCode::Char('x') => self.model.send(Intent::CancelCopy),
             _ => {}

@@ -198,6 +198,16 @@ impl Engine for CoreEngine {
                 let _ = self.copy_tx.send(Reply::Submitted(self.core.submit(spec)));
             }
             Effect::Cancel(id) => self.core.cancel(id),
+            Effect::Play {
+                request,
+                source,
+                area,
+                track,
+            } => match source {
+                Source::Iso(path) => self.core.play_iso(request, &path, area, track),
+                Source::Ps3 { host, port } => self.core.play_ps3(request, &host, port, area, track),
+            },
+            Effect::StopPlaying => self.core.stop_playing(),
             Effect::Notice(_) => {} // the screen's
         }
     }
@@ -269,6 +279,7 @@ impl Engine for CoreEngine {
                     self.core.remove(r.id);
                 }
                 c::Event::Lookup(i) => out.push(Ev::Copy(Reply::Lookup(i))),
+                c::Event::Play(p) => out.push(Ev::Copy(Reply::Play(p))),
                 c::Event::Removed(_) => {}
             }
         }
@@ -300,6 +311,9 @@ impl Engine for CoreEngine {
         } else {
             Some(s.tool.problem)
         }
+    }
+    fn can_listen(&self) -> bool {
+        c::CAN_LISTEN
     }
     fn is_real(&self) -> bool {
         true

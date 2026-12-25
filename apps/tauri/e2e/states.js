@@ -22,7 +22,8 @@ const V = {};
     (V[intent.type === 'reply' ? intent.data.type : intent.type] ||= []).push(view);
   }
 }
-const long = disc => ({ ...disc, shown: disc.shown.map(a => ({ ...a, tracks: Array.from({ length: 24 }, (_, i) => ({ number: i + 1, title: `Movement ${i + 1}: Allegro ma non troppo`, length: '3:20' })) })) });
+const numbered = (play, n) => play && { ...play, label: `${play.button} track ${n}: Movement ${n}` };
+const long = disc => ({ ...disc, shown: disc.shown.map(a => ({ ...a, tracks: Array.from({ length: 24 }, (_, i) => ({ number: i + 1, title: `Movement ${i + 1}: Allegro ma non troppo`, length: '3:20', play: numbered(a.tracks[i === 1 ? 1 : 0].play, i + 1) })) })) });
 const COVER = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const show = (p, view) => p.evaluate(v => window.fake.show(v), view);
 const disc = (view, sel, change = {}) => async p => {
@@ -96,6 +97,8 @@ module.exports = {
     'disc: file refused': disc({ ...V.load_iso[0], loading: false, failed: true, hint: 'Could not read the disc: not an SACD image' }, '#hint.bad'),
     'disc: listed, lookup running': disc(V.probed[0], '#tracks'),
     'disc: matched with cover': disc(V.lookup[0], '.cover'),
+    'disc: without sound': disc({ ...V.lookup[0], disc: { ...V.lookup[0].disc, shown: V.lookup[0].disc.shown.map(a => ({ ...a, tracks: a.tracks.map(t => ({ ...t, play: null })) })) } }, '#tracks'),
+    'disc: a track plays': disc(V.play[1], '#play-stereo-2-s:text("Playing")'),
     'disc: both areas': disc(V.set_area[0], 'caption'),
     'disc: copy starting': disc(V.copy[0], '#stop'),
     'disc: files exist': disc(V.checked[0], '#ask[open]'),

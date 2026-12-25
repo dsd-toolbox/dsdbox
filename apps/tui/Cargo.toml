@@ -13,6 +13,8 @@ path = "src/main.rs"
 default = ["bundled-flac"]
 # Off for distro packages, which link the system libFLAC.
 bundled-flac = ["dsdbox-core/bundled-flac"]
+# Listening to the tracks of a disc. Off: it needs an audio library (Linux: ALSA) to build and to run.
+listen = ["dsdbox-core/listen"]
 
 [dependencies]
 ratatui = "0.30"

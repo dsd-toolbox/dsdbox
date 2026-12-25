@@ -1,6 +1,6 @@
 #!/bin/bash
-# The feature `listen` of dsdbox-core, which the other jobs leave out: lint and tests with the feature, on the Fedora CI
-# image, which lacks the ALSA development package. No sound card is needed. On a machine that has the package
+# The feature `listen`, which the other jobs leave out: lint and tests of dsdbox-core and lint of the terminal app with
+# the feature, on the Fedora CI image, which lacks the ALSA development package. No sound card is needed. On a machine that has the package
 # (alsa-lib-devel, libasound2-dev) run `cargo test --locked -p dsdbox-core --features listen --test listen` instead.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -22,5 +22,5 @@ packages=(alsa-lib-devel)
 pkg-config --modversion alsa
 export LIBRARY_PATH="$lib" LD_LIBRARY_PATH="$lib" CARGO_PROFILE_DEV_DEBUG=0
 
-cargo clippy --locked -p dsdbox-core --features listen --all-targets -- -D warnings
+cargo clippy --locked -p dsdbox-core -p dsdbox --features dsdbox-core/listen,dsdbox/listen --all-targets -- -D warnings
 cargo test --locked -p dsdbox-core --features listen --test listen

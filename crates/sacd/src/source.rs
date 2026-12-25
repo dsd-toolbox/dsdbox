@@ -31,7 +31,7 @@ pub enum Want {
 }
 
 impl Want {
-    fn wants(self, slot: Slot) -> bool {
+    pub(crate) fn wants(self, slot: Slot) -> bool {
         match self {
             Want::Toc => false,
             Want::Stereo => slot == Slot::TwoChannel,

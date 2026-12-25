@@ -3,10 +3,12 @@
 //! A listed disc is looked up on MusicBrainz at once, unless the user turned that off; the copy uses what was found.
 //! Before a copy starts, the files it would write are checked: when some are there already, the page asks what to
 //! do with them.
+//!
+//! A track can be listened to before the copy, in a build that has sound (`State::with_listening`).
 
 use dsdbox_core::{
     check_ps3_address, lookup_key_iso, lookup_key_ps3, AreaChoice, AreaInfo, DiscInfo, DsdContainer, Existing, ExistingCheck, IsoSpec, Job,
-    JobId, JobResult, JobSpec, JobState, LookupInfo, LookupStatus, Outcome, Page, Ps3Spec, Summary,
+    JobId, JobResult, JobSpec, JobState, LookupInfo, LookupStatus, Outcome, Page, PlayNews, PlayState, Ps3Spec, Summary,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -39,7 +41,7 @@ impl Source {
     }
 }
 
-/// Tells the answer to the newest `Effect::Probe` or `Effect::CheckExisting` from the answers to earlier ones.
+/// Tells the answer to the newest `Effect::Probe`, `Effect::CheckExisting` or `Effect::Play` from the answers to earlier ones.
 pub type RequestId = u64;
 
 /// A listed disc, with the area chosen for it.
@@ -94,6 +96,17 @@ enum Copying {
     },
 }
 
+/// The track that is listened to.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Playing {
+    request: RequestId,
+    side: SourceKind,
+    area: AreaChoice,
+    track: u32,
+    /// The sound has started.
+    started: bool,
+}
+
 /// Everything the page knows. Read it through [`view`], change it through [`update`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct State {
@@ -109,6 +122,9 @@ pub struct State {
     container: DsdContainer,
     out_dir: PathBuf,
     copying: Copying,
+    /// Tracks can be listened to.
+    listening: bool,
+    playing: Option<Playing>,
     last_request: RequestId,
 }
 
@@ -125,8 +141,15 @@ impl State {
             container: DsdContainer::default(),
             out_dir,
             copying: Copying::default(),
+            listening: false,
+            playing: None,
             last_request: 0,
         }
+    }
+
+    /// Offers to play the tracks, or not: for `dsdbox_core::CAN_LISTEN`. Off at first.
+    pub fn with_listening(self, on: bool) -> Self {
+        State { listening: on, ..self }
     }
 
     fn slot(&self) -> &Slot {
@@ -148,6 +171,17 @@ impl State {
     fn next_request(&mut self) -> RequestId {
         self.last_request += 1;
         self.last_request
+    }
+
+    /// The PS3 serves one client at a time, so a copy and a track do not go together there.
+    fn ps3_is_busy(&self) -> bool {
+        self.source == SourceKind::Ps3 && self.copy_active()
+    }
+    /// The page shows this track, and it can be played now.
+    fn can_play(&self, area: AreaChoice, track: u32) -> bool {
+        let listed = self.slot().loaded.as_ref();
+        let area = listed.and_then(|l| l.disc.areas.iter().find(|a| a.area == area && is_shown(a, l.area)));
+        self.listening && !self.ps3_is_busy() && area.is_some_and(|a| has_sound(a) && a.tracks.iter().any(|t| t.number == track))
     }
 
     /// Asks for the listing of `source` on the page's current side. A copy that runs goes on.
@@ -226,6 +260,13 @@ pub enum Intent {
     /// The answer to `ViewModel::prompt`. `CancelCopy` closes the question without a copy.
     AnswerExisting(Existing),
     CancelCopy,
+    /// Listen to this track, in place of the one that plays. Ignored when the view does not offer it.
+    Play {
+        area: AreaChoice,
+        track: u32,
+    },
+    /// End the sound.
+    Stop,
     /// Not from the user: the answer to an effect, or news of the copy.
     Reply(Reply),
 }
@@ -252,6 +293,8 @@ pub enum Reply {
     Job(Job),
     /// `dsdbox_core::Event::Result`; jobs of other pages are ignored.
     Finished(JobResult),
+    /// `dsdbox_core::Event::Play`; news of a track that was stopped or replaced is ignored.
+    Play(PlayNews),
 }
 
 /// What the front end has to do now.
@@ -271,6 +314,15 @@ pub enum Effect {
     Submit(JobSpec),
     /// `Core::cancel`. The end of the job arrives as `Reply::Finished`.
     Cancel(JobId),
+    /// `Core::play_iso`, `Core::play_ps3`. The news arrives as `Reply::Play`. A track that plays is replaced.
+    Play {
+        request: RequestId,
+        source: Source,
+        area: AreaChoice,
+        track: u32,
+    },
+    /// `Core::stop_playing`. There is no answer.
+    StopPlaying,
     /// Show this for a moment (a toast, the status line).
     Notice(String),
 }
@@ -278,7 +330,7 @@ pub enum Effect {
 /// Applies one intent. The effects are to be run in order.
 pub fn update(mut state: State, intent: Intent) -> (State, Vec<Effect>) {
     let s = &mut state;
-    let effects = match intent {
+    let mut effects = match intent {
         Intent::ChooseSource(kind) => {
             s.source = kind;
             vec![]
@@ -371,8 +423,37 @@ pub fn update(mut state: State, intent: Intent) -> (State, Vec<Effect>) {
             }
             _ => vec![],
         },
+        Intent::Play { area, track } if s.can_play(area, track) => {
+            let request = s.next_request();
+            s.playing = Some(Playing {
+                request,
+                side: s.source,
+                area,
+                track,
+                started: false,
+            });
+            let source = s.slot().loaded.as_ref().map(|l| l.source.clone());
+            source
+                .map(|source| Effect::Play {
+                    request,
+                    source,
+                    area,
+                    track,
+                })
+                .into_iter()
+                .collect()
+        }
+        Intent::Play { .. } => vec![],
+        Intent::Stop => s.playing.take().map(|_| Effect::StopPlaying).into_iter().collect(),
         Intent::Reply(r) => reply(s, r),
     };
+    // No sound without its row on the page: that is where it is stopped. The stop comes first, for the PS3 to be free.
+    let to_ps3 = |e: &Effect| matches!(e, Effect::Lookup(Source::Ps3 { .. }));
+    let ends = |p: &Playing| p.side != s.source || !s.can_play(p.area, p.track) || p.side == SourceKind::Ps3 && effects.iter().any(to_ps3);
+    if s.playing.as_ref().is_some_and(ends) {
+        s.playing = None;
+        effects.insert(0, Effect::StopPlaying);
+    }
     (state, effects)
 }
 
@@ -480,7 +561,36 @@ fn reply(s: &mut State, r: Reply) -> Vec<Effect> {
             };
             vec![Effect::Notice(notice)]
         }
+        Reply::Play(news) => {
+            let Some(p) = s.playing.as_mut().filter(|p| p.request == news.request) else {
+                return vec![];
+            };
+            match news.state {
+                PlayState::Playing => {
+                    p.started = true;
+                    vec![]
+                }
+                PlayState::Ended => {
+                    s.playing = None;
+                    vec![]
+                }
+                PlayState::Failed(e) => {
+                    s.playing = None;
+                    vec![Effect::Notice(format!("Could not play the track: {e}"))]
+                }
+            }
+        }
     }
+}
+
+/// The area belongs to the chosen one.
+fn is_shown(a: &AreaInfo, chosen: Option<AreaChoice>) -> bool {
+    chosen == Some(AreaChoice::Both) || chosen == Some(a.area)
+}
+
+/// Listening knows no speakers but the front two.
+fn has_sound(a: &AreaInfo) -> bool {
+    a.channels <= 2
 }
 
 /// Stereo when the disc has it, else its first area.
@@ -525,10 +635,27 @@ pub struct TrackView {
     pub title: String,
     /// Minutes and seconds, `4:05`.
     pub length: String,
+    /// The button to listen to it; `None` in a build without sound and in an area that is not mono or stereo.
+    pub play: Option<PlayView>,
+}
+
+/// The one button that plays a track and stops it.
+#[derive(Clone, PartialEq, Debug, Serialize)]
+pub struct PlayView {
+    /// Pressing it sends `Intent::Stop`, else `Intent::Play`.
+    pub playing: bool,
+    pub enabled: bool,
+    /// On the button.
+    pub button: &'static str,
+    /// The button's name where the row is not seen: `Play track 2: Finale`.
+    pub label: String,
+    /// `Starting…` or `Playing`, beside the track; else empty.
+    pub status: &'static str,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize)]
 pub struct AreaView {
+    pub area: AreaChoice,
     pub name: &'static str,
     pub tracks: Vec<TrackView>,
     /// `12 tracks`
@@ -680,7 +807,7 @@ pub fn view(s: &State) -> ViewModel {
         loading,
         hint,
         failed: slot.error.is_some(),
-        disc: slot.loaded.as_ref().map(|l| disc_view(l, s.lookup)),
+        disc: slot.loaded.as_ref().map(|l| disc_view(l, s)),
         formats: choices(&[DsdContainer::Dsf, DsdContainer::Dff], Some(s.container), |c| match c {
             DsdContainer::Dsf => "DSF",
             DsdContainer::Dff => "DFF",
@@ -762,7 +889,7 @@ fn lookup_text(news: Option<&LookupInfo>) -> String {
     }
 }
 
-fn disc_view(l: &Loaded, lookup: bool) -> DiscView {
+fn disc_view(l: &Loaded, s: &State) -> DiscView {
     let d = &l.disc;
     let matched = l.lookup.as_ref().filter(|i| i.status == LookupStatus::Matched);
     // a release without a title does not hide the disc's own
@@ -775,12 +902,11 @@ fn disc_view(l: &Loaded, lookup: bool) -> DiscView {
         .iter()
         .map(|a| format!("{} ({} ch, {})", area_label(a.area), a.channels, count(a.tracks.len())));
     let all = area_choices(d);
-    let taken = |a: &&AreaInfo| l.area == Some(AreaChoice::Both) || l.area == Some(a.area);
     DiscView {
         title: if title.is_empty() { "Untitled disc".into() } else { title.clone() },
         artist: if artist == title { String::new() } else { artist.clone() },
         cover: matched.and_then(|m| m.cover.clone()),
-        lookup: if lookup { lookup_text(l.lookup.as_ref()) } else { String::new() },
+        lookup: if s.lookup { lookup_text(l.lookup.as_ref()) } else { String::new() },
         note: if matched.is_some() { String::new() } else { d.note.clone() },
         areas: if d.areas.is_empty() {
             "No areas".into()
@@ -788,24 +914,42 @@ fn disc_view(l: &Loaded, lookup: bool) -> DiscView {
             areas.collect::<Vec<_>>().join(", ")
         },
         area_choices: if all.len() > 1 { choices(&all, l.area, area_label) } else { vec![] },
-        shown: d.areas.iter().filter(taken).map(area_view).collect(),
+        shown: d.areas.iter().filter(|a| is_shown(a, l.area)).map(|a| area_view(a, s)).collect(),
     }
 }
 
-fn area_view(a: &AreaInfo) -> AreaView {
+fn play_view(s: &State, area: AreaChoice, track: u32, title: &str) -> PlayView {
+    let playing = s.playing.as_ref().filter(|p| (p.area, p.track) == (area, track));
+    let button = if playing.is_some() { "Stop" } else { "Play" };
+    PlayView {
+        playing: playing.is_some(),
+        enabled: s.can_play(area, track),
+        button,
+        label: format!("{button} track {track}: {title}"),
+        status: playing.map_or("", |p| if p.started { "Playing" } else { "Starting…" }),
+    }
+}
+
+fn area_view(a: &AreaInfo, s: &State) -> AreaView {
+    let offered = s.listening && has_sound(a);
     AreaView {
+        area: a.area,
         name: area_label(a.area),
         tracks: a
             .tracks
             .iter()
-            .map(|t| TrackView {
-                number: t.number,
-                title: if t.title.is_empty() {
+            .map(|t| {
+                let title = if t.title.is_empty() {
                     format!("Track {}", t.number)
                 } else {
                     t.title.clone()
-                },
-                length: min_sec(t.seconds),
+                };
+                TrackView {
+                    number: t.number,
+                    play: offered.then(|| play_view(s, a.area, t.number, &title)),
+                    title,
+                    length: min_sec(t.seconds),
+                }
             })
             .collect(),
         count: count(a.tracks.len()),

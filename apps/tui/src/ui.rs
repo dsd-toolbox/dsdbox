@@ -263,6 +263,19 @@ fn draw_status(f: &mut Frame, app: &App, th: &Th, area: Rect) {
             ("q", "quit"),
         ],
         (_, Focus::Main) => match app.model.page {
+            Page::Disc if app.model.disc.listening() => vec![
+                (ud, "field"),
+                ("Space", if app.model.disc.playing() { "stop" } else { "play" }),
+                ("Enter", "choose"),
+                ("t", "source"),
+                ("i/e", "ISO/PS3"),
+                ("c", "connect"),
+                ("o", "output"),
+                ("f", "format"),
+                ("a", "area"),
+                ("x", "cancel"),
+                ("?", "help"),
+            ],
             Page::Disc => vec![
                 (ud, "field"),
                 ("Enter", "choose"),
@@ -688,21 +701,32 @@ fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
         if !info.note.is_empty() {
             lines.push(Line::styled(th.words(&info.note), th.dim()));
         }
-        let tracks: Vec<_> = info.shown.iter().flat_map(|a| a.tracks.iter().map(move |t| (a.name, t))).collect();
+        let tracks = d.tracks();
         let tr_rows = (inner.height as usize).saturating_sub(lines.len() + 1);
         if tr_rows >= 2 && !tracks.is_empty() {
             lines.push(Line::styled(
                 format!("{:<3} {:<18} {:<13} {}", "#", "Title", "Area", "Length"),
                 th.accent(),
             ));
-            for (name, t) in tracks.into_iter().take(tr_rows) {
-                lines.push(Line::raw(format!(
-                    "{:<3} {:<18} {:<13} {}",
+            // the marked track stays in sight
+            let top = (d.track + 1).saturating_sub(tr_rows);
+            for (i, (area, t)) in tracks.into_iter().enumerate().skip(top).take(tr_rows) {
+                let mark = if t.play.is_some() && d.track == i { th.g("▸", ">") } else { " " };
+                let mut line = Line::raw(format!(
+                    "{:<3}{}{:<18} {:<13} {}",
                     t.number,
+                    mark,
                     trunc(th, &t.title, 18),
-                    name,
+                    area.name,
                     t.length
-                )));
+                ));
+                if let Some(status) = t.play.as_ref().map(|p| p.status).filter(|s| !s.is_empty()) {
+                    line.push_span(Span::styled(format!(" {} {}", th.g("▶", "*"), th.words(status)), th.accent()));
+                }
+                if d.row == DiscRow::Track && d.track == i {
+                    line = line.style(th.sel());
+                }
+                lines.push(line);
             }
         }
         f.render_widget(Paragraph::new(lines), inner);
@@ -1105,7 +1129,11 @@ fn draw_help(f: &mut Frame, m: &Model, th: &Th, area: Rect) {
         k("f n u g", "Upsample: format, noise shaping, cutoff, gain (capitals: back)"),
         k("s c r x d e", "start, cancel, retry, clear done, remove row, show error"),
         k("t i e c f a o", "disc: source, ISO, PS3, connect, format, area, output"),
-        k("Enter", "disc: start the copy; x cancels"),
+        if m.engine.can_listen() {
+            k("Enter Space x", "disc: start the copy, play or stop the marked track, cancel")
+        } else {
+            k("Enter", "disc: start the copy; x cancels")
+        },
         k("v p r x", "Measure: converter, profile, run, cancel"),
         k("Enter n r o d", "Results: details, name, run again, folder, remove"),
         k("m t x", "Results: how many to keep, remove the oldest, cancel"),

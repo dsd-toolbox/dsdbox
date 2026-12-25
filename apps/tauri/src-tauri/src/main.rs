@@ -501,7 +501,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(App {
             core,
-            copy: CopyPage::new(dsdbox_core::default_output_dir()),
+            copy: CopyPage::new(dsdbox_core::default_output_dir(), dsdbox_core::CAN_LISTEN),
             library: LibraryPage::default(),
             added: Arc::new(AddedConverters::new(added_converters_path())),
             runs: history,
@@ -597,7 +597,7 @@ fn main() {
                             Event::Job(_) => Some("job"),
                             Event::Result(_) => Some("result"),
                             Event::Removed(_) => Some("removed"),
-                            Event::Lookup(_) => None, // only the Copy a disc page asks for lookups
+                            Event::Lookup(_) | Event::Play(_) => None, // only the Copy a disc page asks for these
                         };
                         if let Some(name) = name {
                             let _ = handle.emit(name, ev);

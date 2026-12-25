@@ -448,16 +448,20 @@ async function loadIso(path) {
   go('Copy a disc');
   await send({ type: 'load_iso', data: path });
 }
-// The view without what a lookup changes.
-const besidesLookup = v => JSON.stringify({ ...v, disc: { ...v.disc, title: '', artist: '', cover: null, lookup: '', note: '' } });
+// The view without what a lookup and listening change.
+const sameList = v => JSON.stringify({ ...v, disc: { ...v.disc, title: '', artist: '', cover: null, lookup: '', note: '', shown: v.disc.shown.map(a => ({ ...a, tracks: a.tracks.map(t => ({ ...t, play: !!t.play })) })) } });
 function showCopy(v) {
   const old = st.copy;
   st.copy = v;
   if (st.stopped) return;
   const moved = !!old && old.out_dir !== v.out_dir;
   if (st.page === 'Copy a disc') {
-    // Lookup news comes at any time: it must not close a list the user has just opened.
-    if (old && old.disc && v.disc && besidesLookup(old) === besidesLookup(v)) $('#dischead').innerHTML = discHead(v.disc);
+    // Lookup news comes at any time: it must not close a list the user has just opened. Nor may a press on Play move the
+    // tracks or the focus.
+    if (old && old.disc && v.disc && sameList(old) === sameList(v)) {
+      if (discHead(old.disc) !== discHead(v.disc)) $('#dischead').innerHTML = discHead(v.disc);
+      drawPlay(v.disc);
+    }
     else render();
   } else if (moved) render();
   if (moved) refreshCheck(st.convert, 'Convert');
@@ -484,6 +488,25 @@ function askCopy(p) {
 }
 const discHead = d => `${d.cover ? `<img class="cover" src="${esc(d.cover)}" alt="Cover art" width="72" height="72">` : ''}<div><strong>${esc(d.title)}</strong>${d.artist ? ` <span class="muted">· ${esc(d.artist)}</span>` : ''}
           <div class="muted" id="lkstatus" role="status" style="margin-top:2px">${esc([d.lookup, d.note].filter(Boolean).join(' '))}</div></div>`;
+// Listening: the cells of a track, and what a press on its button sends. The model words the button; `label` is its accessible name.
+const playId = (a, t) => `play-${a.area}-${t.number}`;
+const playCells = (a, t) => t.play ? `<td class="p"><button class="btn small" id="${esc(playId(a, t))}"></button></td><td class="s muted" id="${esc(playId(a, t))}-s"></td>` : '';
+const eachPlay = (d, f) => d.shown.forEach(a => a.tracks.forEach(t => { if (t.play) f(a, t, $('#' + playId(a, t))); }));
+function drawPlay(d) {
+  eachPlay(d, (a, t, b) => {
+    b.textContent = `${t.play.playing ? '■' : '▶'} ${t.play.button}`;
+    b.setAttribute('aria-label', t.play.label);
+    b.disabled = !t.play.enabled;
+    $(`#${playId(a, t)}-s`).textContent = t.play.status;
+  });
+}
+function wirePlay(d) {
+  eachPlay(d, (a, t, b) => b.onclick = () => {
+    const now = st.copy.disc.shown.find(x => x.area === a.area).tracks.find(x => x.number === t.number).play;
+    return send(now.playing ? { type: 'stop' } : { type: 'play', data: { area: a.area, track: t.number } });
+  });
+  drawPlay(d);
+}
 const copyProgress = p => `<progress max="100" ${p.pct === null ? '' : `value="${p.pct}"`} aria-label="Copy progress"></progress> <span class="state running">${esc(p.label)}</span><span class="muted line">${esc(p.message)}</span>`;
 const options = choices => choices.map(c => `<option value="${esc(c.value)}" ${c.selected ? 'selected' : ''}>${esc(c.label)}</option>`).join('');
 
@@ -671,7 +694,7 @@ const pages = {
   'Copy a disc'() {
     const v = st.copy, d = v.disc, r = v.result;
     const iso = v.sources.some(s => s.selected && s.value === 'iso');
-    const area = a => `<table class="tracks">${d.shown.length > 1 ? `<caption class="muted" style="text-align:left">${esc(a.name)}</caption>` : ''}<tbody>${a.tracks.map(t => `<tr><td class="n">${t.number}</td><td class="t">${esc(t.title)}</td><td class="d">${esc(t.length)}</td></tr>`).join('')}</tbody><tfoot><tr><td></td><td class="t muted">${esc(a.count)}</td><td class="d">${esc(a.length)}</td></tr></tfoot></table>`;
+    const area = a => `<table class="tracks">${d.shown.length > 1 ? `<caption class="muted" style="text-align:left">${esc(a.name)}</caption>` : ''}<tbody>${a.tracks.map(t => `<tr><td class="n">${t.number}</td><td class="t">${esc(t.title)}</td><td class="d">${esc(t.length)}</td>${playCells(a, t)}</tr>`).join('')}</tbody><tfoot><tr><td></td><td class="t muted">${esc(a.count)}</td><td class="d">${esc(a.length)}</td>${a.tracks.some(t => t.play) ? '<td colspan="2"></td>' : ''}</tr></tfoot></table>`;
     const listing = d ? `<div class="card grow" style="background:var(--bg)">
           <div class="disc-head" id="dischead">${discHead(d)}</div>
           <div class="muted" style="margin:6px 0">${esc(d.areas)}${d.area_choices.length ? `<label class="f" style="display:inline-flex;margin-left:14px">Area <select id="area">${options(d.area_choices)}</select></label>` : ''}</div>
@@ -698,6 +721,7 @@ const pages = {
       document.querySelectorAll('.tab').forEach(t => t.onclick = () => send({ type: 'choose_source', data: t.dataset.t }));
       $('#fmt').onchange = e => send({ type: 'set_format', data: e.target.value });
       $('#lookup').onchange = e => send({ type: 'set_lookup', data: e.target.checked });
+      if (d) wirePlay(d);
       if ($('#area')) $('#area').onchange = e => send({ type: 'set_area', data: e.target.value });
       $('#outbtn').onclick = pickOut;
       if ($('#openout')) $('#openout').onclick = () => openFolder(st.outDir);

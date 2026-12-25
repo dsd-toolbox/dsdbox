@@ -117,6 +117,10 @@ dialog::backdrop{background:rgba(0,0,0,.4)}
 .tracks td.n{text-align:right;color:var(--muted);padding-right:12px;min-width:2ch}
 .tracks td.t{padding-right:28px;user-select:text}
 .tracks td.d{text-align:right;color:var(--muted)}
+/* the margin keeps a button that is scrolled to, or reached with Tab, clear of the sticky last line */
+.tracks td.p{padding-left:20px}
+.tracks td.p button{scroll-margin-bottom:40px}
+.tracks td.s{padding-left:10px;min-width:9ch}
 .tracks tfoot td{padding:8px 0 4px;font-size:12.5px;position:sticky;bottom:0;background:var(--bg)}
 /* a job that has started but reports no percentage yet (MusicBrainz lookup, cover art): a moving bar, not a stuck one */
 progress:indeterminate{background:linear-gradient(90deg,var(--line) 0%,var(--accent) 50%,var(--line) 100%);background-size:200% 100%;animation:busy 1.2s linear infinite}
