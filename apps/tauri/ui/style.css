@@ -87,6 +87,8 @@ select.set{min-width:120px;max-width:250px}
 .kv{display:grid;grid-template-columns:140px 1fr;gap:6px 14px;margin:0}
 .kv dt{color:var(--muted)}.kv dd{margin:0}
 .cmd{flex:1;min-width:0;user-select:text;overflow-wrap:anywhere}
+.log{margin:0;max-height:220px;overflow:auto;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+#mountlogname{margin:12px 0 4px;font-size:13px;font-weight:400}
 .form{display:grid;gap:14px}
 .form fieldset{border:0;margin:0;padding:0;min-width:0}
 .form label,.form legend{padding:0;font-weight:600}

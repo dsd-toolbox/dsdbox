@@ -538,6 +538,7 @@ function drawLibField(f) {
   if (f.kind === 'many') f.choices.forEach((c, i) => { $(`${id}-${i}`).checked = c.selected; });
   else { control.value = f.value; control.setAttribute('aria-invalid', String(!!f.error)); }
   control.disabled = f.disabled;
+  if (f.kind === 'folder') $(id + '-pick').disabled = f.disabled;
   $(id + '-error').textContent = f.error;
 }
 function wireLibField(f) {
@@ -547,13 +548,29 @@ function wireLibField(f) {
   if (f.kind === 'folder') $(id + '-pick').onclick = async () => { const d = await shell.openFolder($(id).value || undefined); if (d) await setLib(f.id, d); };
   drawLibField(f);
 }
+// Mounting: the button is drawn once, the rest changes in place while sacdfs runs.
+function drawMount(m) {
+  $('#mountstatus').textContent = m.status;
+  $('#mountstatus').classList.toggle('bad', m.failed);
+  $('#mountnote').textContent = m.note;
+  $('#mountbtn').textContent = m.button;
+  $('#mountbtn').disabled = !m.can_press;
+  const log = $('#mountlog'), text = m.log.join('\n');
+  $('#mountlogbox').hidden = !text;
+  if (log.textContent === text) return;
+  const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+  log.textContent = text;
+  if (atEnd) log.scrollTop = log.scrollHeight;  // not while the user reads further up
+}
 // A field that was changed is redrawn in place: the click that ended the typing would otherwise miss its button.
 function showLibrary(v) {
-  const frame = x => JSON.stringify({ ...x, fields: x.fields.map(f => [f.id, f.kind, f.choices.map(c => c.value)]) });
+  const frame = x => JSON.stringify({ ...x, mount: !!x.mount, fields: x.fields.map(f => [f.id, f.kind, f.choices.map(c => c.value)]) });
   const same = st.library && frame(st.library) === frame(v);
   st.library = v;
   if (st.page !== 'Library') return;
-  if (same && $('#libform')) v.fields.forEach(drawLibField); else render();
+  if (!same) { render(); return; }
+  v.fields.forEach(drawLibField);
+  if (v.mount) drawMount(v.mount);
 }
 
 const pages = {
@@ -566,8 +583,15 @@ const pages = {
       ${v.note ? `<p id="libnote" style="margin:8px 0 0">${esc(v.note)}</p>` : ''}${v.path ? `<p class="muted" id="libpath" style="margin:8px 0 0;overflow-wrap:anywhere">${esc(v.path)}</p>` : ''}</div>
     ${v.install.length ? `<div class="card" id="libinstall"><h2 style="margin:0 0 10px;font-size:16px">${esc(v.install_title)}</h2>
       <dl class="kv">${v.install.map(step).join('')}</dl><p class="muted" style="margin:10px 0 0">${esc(v.install_note)}</p></div>` : ''}
-    ${v.fields.length ? `<div class="card form" id="libform">${v.fields.map(libField).join('')}</div>` : ''}`, () => {
+    ${v.fields.length ? `<div class="card form" id="libform">${v.fields.map(libField).join('')}</div>` : ''}
+    ${v.mount ? `<div class="card" id="libmount"><div class="row"><div class="grow"><h2 id="mountstatus" role="status" style="margin:0;font-size:16px"></h2><p id="mountnote" style="margin:4px 0 0;overflow-wrap:anywhere"></p></div>
+      <button class="btn primary" id="mountbtn"></button></div>
+      <div id="mountlogbox"><h3 id="mountlogname" class="muted">Log of sacdfs</h3><pre class="log" id="mountlog" tabindex="0" role="region" aria-labelledby="mountlogname"></pre></div></div>` : ''}`, () => {
       v.fields.forEach(wireLibField);
+      if (v.mount) {
+        $('#mountbtn').onclick = () => shell.libraryDispatch({ type: st.library.mount.running ? 'unmount' : 'mount' }).catch(e => toast(String(e)));
+        drawMount(v.mount);
+      }
       $('#libcheck').onclick = () => shell.libraryDispatch({ type: 'check_again' }).catch(e => toast(String(e)));
       document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
         try { await shell.copyText(v.install[+b.dataset.copy].command); toast('Copied'); } catch (e) { toast('Could not copy. Select the text instead.'); }

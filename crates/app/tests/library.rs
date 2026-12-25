@@ -1,8 +1,8 @@
 //! Drives the Library page the way a front end does. The programs it finds are made up: shell scripts in a folder that
 //! is the whole computer.
 
-use dsdbox_app::library::{arguments, update, view, Effect, Field, Intent, Reply, State, ViewModel};
-use dsdbox_core::{sacdfs, SacdfsOption, SacdfsSearch, SacdfsState};
+use dsdbox_app::library::{arguments, update, view, Effect, Field, Intent, MountView, Reply, State, ViewModel};
+use dsdbox_core::{sacdfs, MountNeeds, MountPhase, MountSpec, MountStatus, SacdfsOption, SacdfsSearch, SacdfsState};
 
 struct App(State);
 
@@ -311,6 +311,115 @@ fn an_answer_without_a_usable_sacdfs_says_why() {
     let v = page(Err("unexpected error".into()));
     assert!(!v.ready && v.can_check);
     assert_eq!(v.status, "Could not look for sacdfs: unexpected error");
+}
+
+impl App {
+    fn mount(&self) -> MountView {
+        self.view().mount.expect("mounting is offered")
+    }
+    fn told(&mut self, status: MountStatus) -> MountView {
+        assert_eq!(self.send(Intent::Reply(Reply::Mount(status))), []);
+        self.mount()
+    }
+}
+
+fn mount_status(phase: MountPhase) -> MountStatus {
+    MountStatus {
+        phase,
+        log: vec!["sacdfs: a line".into()],
+        ..MountStatus::starting()
+    }
+}
+
+#[test]
+fn it_mounts_what_the_form_says_and_unmounts() {
+    let mut app = App::filled(printed());
+    let m = app.mount();
+    assert_eq!((m.status.as_str(), m.button, m.can_press), ("Not mounted.", "Mount", true));
+    assert_eq!(app.send(Intent::Unmount), [], "nothing is mounted");
+    let spec = MountSpec {
+        program: "/usr/bin/sacdfs".into(),
+        arguments: app.arguments().unwrap(),
+    };
+    assert_eq!(app.send(Intent::Mount), [Effect::Mount(spec)]);
+    let m = app.mount();
+    assert_eq!((m.status.as_str(), m.button, m.running), ("Starting sacdfs…", "Cancel", true));
+    assert_eq!(app.send(Intent::Mount), [], "it runs already");
+
+    let m = app.told(mount_status(MountPhase::Mounted));
+    assert_eq!((m.status.as_str(), m.button, m.running), ("Mounted.", "Unmount", true));
+    assert!(m.note.contains(PATHS[1]), "{}", m.note);
+    assert_eq!(m.log, ["sacdfs: a line"]);
+    // the form shows what is mounted
+    assert!(app.view().fields.iter().all(|f| f.disabled));
+    assert_eq!(app.set("mountpoint", "/other").value, PATHS[1]);
+
+    assert_eq!(app.send(Intent::Unmount), [Effect::Unmount]);
+    let m = app.told(mount_status(MountPhase::Mounted));
+    assert_eq!((m.status.as_str(), m.can_press), ("Unmounting…", false), "old news");
+    assert_eq!(app.send(Intent::Unmount), []);
+    let m = app.told(mount_status(MountPhase::Stopped));
+    assert_eq!((m.status.as_str(), m.note.as_str(), m.button), ("Not mounted.", "", "Mount"));
+    assert!(m.can_press && !m.running && !app.field("source").disabled);
+    let forced = MountStatus {
+        forced: true,
+        ..mount_status(MountPhase::Stopped)
+    };
+    assert!(app.told(forced).note.contains("by force"));
+    assert!(matches!(app.send(Intent::Mount)[..], [Effect::Mount(_)]), "and again");
+    assert_eq!(app.mount().log, [""; 0], "with a new log");
+}
+
+#[test]
+fn mounting_asks_for_the_folders_first() {
+    let mut app = App::with(printed());
+    assert_eq!(app.field("source").error, "");
+    assert_eq!(app.send(Intent::Mount), []);
+    assert_eq!(app.mount().status, "Not mounted.");
+    for id in ["source", "mountpoint"] {
+        assert_ne!(app.field(id).error, "", "{id}");
+    }
+}
+
+#[test]
+fn a_mount_that_failed_says_why() {
+    for (needs, was_mounted, status, note) in [
+        (None, false, "sacdfs could not mount the folder.", "last lines"),
+        (Some(MountNeeds::Fuse), false, "sacdfs could not mount the folder.", "fuse3"),
+        (
+            Some(MountNeeds::WinFsp),
+            false,
+            "sacdfs could not mount the folder.",
+            "WinFsp.WinFsp",
+        ),
+        (None, true, "sacdfs has stopped by itself.", "last lines"),
+    ] {
+        let mut app = App::filled(printed());
+        app.send(Intent::Mount);
+        let m = app.told(MountStatus {
+            needs,
+            was_mounted,
+            ..mount_status(MountPhase::Failed)
+        });
+        assert_eq!((m.status.as_str(), m.failed, m.button, m.running), (status, true, "Mount", false));
+        assert!(m.note.contains(note), "{}", m.note);
+        assert_eq!(m.log, ["sacdfs: a line"]);
+    }
+}
+
+#[test]
+fn mounting_needs_sacdfs_but_unmounting_does_not() {
+    assert_eq!(page(Ok(search(SacdfsState::Missing))).mount, None);
+    let mut app = App::filled(printed());
+    app.send(Intent::Mount);
+    app.told(mount_status(MountPhase::Mounted));
+    app.send(Intent::CheckAgain);
+    app.send(Intent::Reply(Reply::Found(Ok(search(SacdfsState::Missing)))));
+    assert_eq!(app.mount().button, "Unmount");
+    assert_eq!(app.send(Intent::Unmount), [Effect::Unmount]);
+    app.send(Intent::Reply(Reply::Mount(mount_status(MountPhase::Stopped))));
+    assert_eq!(app.view().mount, None);
+    assert_eq!(app.send(Intent::Mount), []);
 }
 
 #[cfg(unix)]

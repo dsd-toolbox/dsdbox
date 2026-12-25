@@ -3,16 +3,21 @@
 
 use crate::App;
 use dsdbox_app::library::{self, Effect, Intent, Reply, ViewModel};
+use dsdbox_core::Mount;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Default)]
-pub struct LibraryPage(Mutex<library::State>);
+pub struct LibraryPage {
+    state: Mutex<library::State>,
+    mount: Mount,
+}
 
 impl LibraryPage {
     fn state(&self) -> MutexGuard<'_, library::State> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn view(&self) -> ViewModel {
@@ -24,20 +29,37 @@ impl LibraryPage {
         let mut state = self.state();
         let (next, effects) = library::update(state.clone(), intent);
         *state = next;
-        effects.into_iter().for_each(|e| run(app, e));
+        effects.into_iter().for_each(|e| self.run(app, e));
         let _ = app.emit("library-view", library::view(&state));
     }
-}
 
-/// Runs an effect and never waits; the answer comes through `LibraryPage::send`.
-fn run(app: &AppHandle, effect: Effect) {
-    let handle = app.clone();
-    match effect {
-        Effect::FindSacdfs => std::thread::spawn(move || {
-            let app = handle.state::<App>();
-            // without an answer the page would look for ever
-            let found = catch_unwind(AssertUnwindSafe(|| app.core.find_sacdfs())).map_err(|_| "unexpected error".into());
-            app.library.send(&handle, Intent::Reply(Reply::Found(found)));
-        }),
-    };
+    /// Runs an effect and never waits; the answer comes through `send`.
+    fn run(&self, app: &AppHandle, effect: Effect) {
+        let handle = app.clone();
+        match effect {
+            Effect::FindSacdfs => {
+                std::thread::spawn(move || {
+                    let app = handle.state::<App>();
+                    // without an answer the page would look for ever
+                    let found = catch_unwind(AssertUnwindSafe(|| app.core.find_sacdfs())).map_err(|_| "unexpected error".into());
+                    app.library.send(&handle, Intent::Reply(Reply::Found(found)));
+                });
+            }
+            Effect::Mount(spec) => self.mount.start(spec, move |status| {
+                let library = &handle.state::<App>().library;
+                library.send(&handle, Intent::Reply(Reply::Mount(status)));
+            }),
+            Effect::Unmount => self.mount.stop(),
+        }
+    }
+
+    /// Asks sacdfs to unmount because the app ends.
+    pub fn stop(&self) {
+        self.mount.stop();
+    }
+
+    /// Whether sacdfs has ended in this time. If not, it unmounts and ends without the app.
+    pub fn stopped(&self, limit: Duration) -> bool {
+        self.mount.wait(limit)
+    }
 }

@@ -1,5 +1,6 @@
 # The desktop app's pages in the browser engine of each system, and the core's folder, start and cancel tests on macOS and
-# Windows. Linux is also checked before a change reaches this repository (.forgejo/workflows/desktop-tests.yml).
+# Windows, and a mount with the released sacdfs on Linux. The rest is also checked on Linux before a change reaches this
+# repository (.forgejo/workflows/ci.yml and desktop-tests.yml).
 name: ui-suite
 
 on:
@@ -52,5 +53,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - run: cargo test --locked -p dsdbox-core --lib --test settings_and_output
+      - run: cargo test --locked -p dsdbox-core --lib --test settings_and_output --test mount
       - run: cargo test --locked -p dsdbox-core --test engines -- cancel_stops_a_job_and_leaves_no_output --exact
+
+  mount:
+    name: mount with sacdfs (Linux)
+    runs-on: ubuntu-latest  # it has /dev/fuse and fusermount3; the machines that check pull requests do not
+    timeout-minutes: 20
+    env:
+      SACDFS: sacdfs-0.12.3-x86_64-linux
+      SHA256: 6bb681094ce464eefd0c6c187d798978161c11241b461494d213c890d1e50535
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The released sacdfs
+        run: |
+          ls -l /dev/fuse
+          cd "$RUNNER_TEMP"
+          curl -fsSLO --retry 3 "https://github.com/dsd-toolbox/sacdfs/releases/download/v0.12.3/$SACDFS.tar.gz"
+          echo "$SHA256  $SACDFS.tar.gz" | sha256sum -c
+          tar -xzf "$SACDFS.tar.gz"
+          echo "DSDBOX_TEST_SACDFS=$RUNNER_TEMP/$SACDFS/sacdfs" >> "$GITHUB_ENV"
+      - run: cargo test --locked -p dsdbox-core --test mount

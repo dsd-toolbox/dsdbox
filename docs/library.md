@@ -2,7 +2,7 @@
 
 [sacdfs](https://github.com/dsd-toolbox/sacdfs) shows a folder of SACD images (`.iso`) as folders of DSF and WAV tracks
 that any player can open. It is a separate free program; dsdbox does not contain it. The Library page of the desktop app
-finds the sacdfs you have installed and has a form for what it shows. Mounting from the page comes in a later beta.
+finds the sacdfs you have installed, has a form for what it shows, and mounts and unmounts it.
 
 The page says one of these:
 
@@ -17,8 +17,7 @@ them itself. Press **Check again** afterwards.
 
 ## The form
 
-With a sacdfs that is new enough, the page has these fields. dsdbox checks them as you fill them in; nothing is saved yet, and
-nothing is mounted.
+With a sacdfs that is new enough, the page has these fields. dsdbox checks them as you fill them in; they are not saved yet.
 
 | Field | Option of sacdfs | Values |
 |---|---|---|
@@ -34,6 +33,28 @@ nothing is mounted.
 The WAV fields are off while only DSF is shown. On Linux the page asks your sacdfs for its options (`sacdfs --help-json`), so
 the defaults are its own, and an option it does not have is left out. On macOS and Windows sacdfs cannot tell them yet; the page
 shows those of sacdfs 0.12. What each option does: [sacdfs options](https://github.com/dsd-toolbox/sacdfs/blob/main/docs/options.md).
+
+## Mount and unmount
+
+**Mount** starts sacdfs with the settings of the form. The page then shows:
+
+- **Starting sacdfs…**: it reads the disc images first, which can take minutes for a large folder. **Cancel** gives up.
+- **Mounted**: the tracks are in the folder, or on the drive, that you chose. The form cannot be changed until you unmount.
+- **sacdfs could not mount the folder**, or **has stopped by itself**: the reason is in the last lines of its log.
+
+**Unmount** asks sacdfs to stop. While a player still has a file open, sacdfs waits up to 10 seconds; after 15 seconds dsdbox ends
+it by force and removes the mount. The log on the page has the last 200 lines that sacdfs wrote; dsdbox does not save them.
+
+Quitting dsdbox unmounts too. If dsdbox itself is ended by force, sacdfs can go on without it. Unmount it by hand then:
+`fusermount3 -u FOLDER` on Linux, `umount FOLDER` on macOS; on Windows end `sacdfs-win.exe` in the Task Manager.
+
+What sacdfs needs from the system:
+
+| System | Needs | If it is missing |
+|---|---|---|
+| Linux | FUSE: the package `fuse3` and `/dev/fuse` | Install `fuse3`; if `/dev/fuse` is still missing, `sudo modprobe fuse` |
+| Windows | [WinFsp](https://winfsp.dev) 2.1 or later | `winget install WinFsp.WinFsp`; the setup program of sacdfs installs it too |
+| macOS | Nothing: the Mac's own NFS client mounts the folder | |
 
 ## Where dsdbox looks
 

@@ -14,7 +14,7 @@ a terminal UI with no arguments, and the subcommands `copy`, `convert`, `upsampl
 | Copy a disc | List an SACD ISO, or a disc in a PS3 running SACD Ripper, and copy its tracks to DSF or DFF (`scarletbook`), with names and cover from MusicBrainz |
 | Results | Every finished job, kept until you remove it: name it, run it again, open its folder; guide: `docs/results.md` |
 | Measure | Quick check of a DSD or PCM file: levels and dynamic range, for DSD also the spectrum (`audioproof`). Measuring a converter comes in a later beta |
-| Library (desktop app) | Finds your installed `sacdfs` and says whether it is new enough, or how to install it; a form for the folders and the options. Mounting comes in a later beta; guide: `docs/library.md` |
+| Library (desktop app) | Finds your installed `sacdfs` and says whether it is new enough, or how to install it; a form for the folders and the options; mounts and unmounts, with the log of sacdfs; guide: `docs/library.md` |
 
 The three ways to use it do not offer the same yet:
 
