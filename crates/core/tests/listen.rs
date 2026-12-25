@@ -200,8 +200,8 @@ fn converted(opts: &ListenOptions, rate_hz: u32) -> Vec<i32> {
     let data = dsd2pcm::wav::header_len(dsd2pcm::wav::WavFormat::I24, 2) as usize;
     assert_eq!(&wav[data - 8..data - 4], b"data");
     let len = u32::from_le_bytes(wav[data - 4..data].try_into().unwrap()) as usize;
-    let samples = wav[data..data + len].chunks_exact(3);
-    samples.map(|b| i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8).collect()
+    let samples = wav[data..data + len].as_chunks::<3>().0;
+    samples.iter().map(|b| i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8).collect()
 }
 
 /// Pulls blocks until the player says it ended. Blocks that came before the converter are left out.

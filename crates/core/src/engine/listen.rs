@@ -396,7 +396,11 @@ impl Write for Sink<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let (head, samples) = buf.split_at(self.header.min(buf.len()));
         self.header -= head.len();
-        let samples = samples.chunks_exact(3).map(|b| i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8);
+        let samples = samples
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|b| i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8);
         match self.shared.push(samples) {
             true => Ok(buf.len()),
             false => Err(std::io::Error::other("stopped")),
