@@ -92,7 +92,7 @@ async function start(core = {}) {
     libraryView: async () => library(), libraryDispatch: async intent => { calls.push(['libraryDispatch', plain(intent)]); },
     async onLibraryView(f) { on.library = f; },
     copyText: async text => { calls.push(['copyText', text]); },
-    onStopped() {}, onOpenFile() {}, onMenu() {}, onRemoved() {},
+    onStopped() {}, async onOpenFile(f) { on.openFile = f; }, onMenu() {}, onRemoved() {},
     onJob(f) { on.job = f; }, onResult(f) { on.result = f; }, onDrop(f) { on.drop = f; },
     ...core,
   };

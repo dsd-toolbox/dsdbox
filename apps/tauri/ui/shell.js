@@ -164,7 +164,7 @@ function previewCore() {
     checkStart: specs => invoke('check_start', { specs }),
     takeOpenFile: () => invoke('take_open_file'),
     onStopped: cb => T.event.listen('stopped', cb),
-    onOpenFile: cb => T.event.listen('open-file', e => cb(e.payload)),
+    onOpenFile: cb => T.event.listen('open-file', cb),
     onJob: cb => T.event.listen('job', e => cb(e.payload.data)),
     onResult: cb => T.event.listen('result', e => cb(e.payload.data)),
     onRemoved: cb => T.event.listen('removed', e => cb(e.payload.data)),

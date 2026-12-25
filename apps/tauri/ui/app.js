@@ -850,10 +850,16 @@ function render() {
   shell.onJob(onJob);
   shell.onResult(r => { st.results.push(r); if (st.page !== 'Results') { st.unseen = (st.unseen || 0) + 1; updateBadge(); } else loadRuns(); if (['Measure', 'Convert', 'Upsample'].includes(st.page)) render(); });
   // the file manager's "Open With": a file on the command line, or handed over by a second launch
-  const openFile = async f => { if (/\.iso$/i.test(f)) await loadIso(f); else toast('dsdbox opens disc images (.iso) this way.'); };
-  shell.onOpenFile(openFile);
-  const first = await shell.takeOpenFile();
-  if (first) await openFile(first).catch(e => toast(String(e)));
+  let opened = false;
+  const openFile = async () => {
+    const f = await shell.takeOpenFile().catch(() => null);
+    if (!f) return;
+    opened = true;
+    $('#first').close();
+    if (/\.iso$/i.test(f)) await loadIso(f).catch(e => toast(String(e))); else toast('dsdbox opens disc images (.iso) this way.');
+  };
+  await shell.onOpenFile(openFile);
+  await openFile();
   shell.onRemoved(id => { delete st.jobs[id]; });
   shell.onDrop((type, paths) => {
     const el = $('#drop');
@@ -873,8 +879,8 @@ function render() {
   const demo = await shell.demoFiles();
   if (demo.length) { await addFiles(st.convert, demo); await addFiles(st.upsample, demo); }
   // not in front of a file the user has just opened
-  if (first || demo.length) return;
+  if (opened || demo.length) return;
   const kept = await shell.runs().catch(() => null);
   // when the list cannot be saved, neither can it be noted that the window was shown: it would come up at every start
-  if (kept && !kept.welcomed && !kept.problem) { firstSteps(); shell.setWelcomed().catch(e => console.warn(e)); }
+  if (!opened && kept && !kept.welcomed && !kept.problem) { firstSteps(); shell.setWelcomed().catch(e => console.warn(e)); }
 })().catch(e => stopped(String(e)));

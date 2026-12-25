@@ -33,7 +33,7 @@ struct App {
     library: LibraryPage,
     added: Arc<AddedConverters>,
     runs: Arc<RunHistory>,
-    /// A file named on the command line, until the web view has asked for it.
+    /// A file named by this start or by a second one, until the web view has asked for it.
     open: Mutex<Option<String>>,
 }
 
@@ -47,8 +47,12 @@ fn log(app: &tauri::AppHandle, msg: &str) {
 }
 
 #[tauri::command]
-fn take_open_file(app: State<App>) -> Option<String> {
-    app.open.lock().ok().and_then(|mut o| o.take())
+fn take_open_file(handle: tauri::AppHandle, app: State<App>) -> Option<String> {
+    let file = app.open.lock().ok().and_then(|mut o| o.take());
+    if file.is_some() {
+        log(&handle, "the page opens the file of a start");
+    }
+    file
 }
 
 #[derive(Serialize)]
@@ -473,8 +477,12 @@ fn main() {
         if let Some(w) = app.get_webview_window("main") {
             let _ = w.unminimize();
             let _ = w.set_focus();
-            if let Some(f) = file_arg(&args, &cwd) {
-                let _ = w.emit("open-file", f);
+            // Kept, not sent: a page that is still loading does not hear the event, and asks once it has loaded.
+            if let (Some(f), Some(state)) = (file_arg(&args, &cwd), app.try_state::<App>()) {
+                if let Ok(mut open) = state.open.lock() {
+                    *open = Some(f);
+                }
+                let _ = w.emit("open-file", ());
             }
         }
     }));

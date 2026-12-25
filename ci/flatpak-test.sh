@@ -160,6 +160,13 @@ if kill -0 "$gui" 2>/dev/null && xwininfo -root -tree | grep -q '"dsdbox"' && ((
   log=$HOME/.var/app/$app/data/$app/logs/dsdbox.log
   if in_app dsdbox-gui && grep -q 'second start' "$log" 2>> "$work/out"; then ok "a second start hands over to the open window"
   else cat "$log" >> "$work/out" 2>&1 || true; bad "second start"; fi
+  # A file named by a second start reaches the page of the first: the page has asked for it.
+  handed=
+  if in_app dsdbox-gui "$music/full-text.iso"; then
+    for _ in {1..20}; do ! grep -q 'the page opens the file of a start' "$log" || { handed=1; break; }; sleep 0.5; done
+  fi
+  if [[ -n $handed ]]; then ok "a file given to a second start opens in the open window"
+  else cat "$log" >> "$work/out" 2>&1 || true; bad "second start with a file"; fi
 else
   xwininfo -root -tree >> "$work/out" 2>&1 || true
   cat "$HOME/.var/app/$app/data/$app/logs/dsdbox.log" >> "$work/out" 2>&1 || true
