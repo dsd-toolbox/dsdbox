@@ -11,6 +11,8 @@ name = "dsdbox_core"
 [features]
 default = ["bundled-flac"]
 bundled-flac = ["libflac-sys/build-ogg"]
+# Playing a DSD track on an audio device (engine/listen.rs). Off: no program needs an audio library to build or run.
+listen = ["dep:cpal"]
 
 [dependencies]
 # No FLAC reading through this dsd2pcm (its `flac` feature is claxon; deny.toml denies it). Upsample's FLAC input is
@@ -34,6 +36,8 @@ fs4 = { version = "1.1", default-features = false, features = ["sync"] }
 alac-encoder = "0.3"
 symphonia = { version = "0.6", default-features = false, features = ["aiff", "alac", "isomp4", "aac", "mp3", "vorbis", "ogg", "wav", "pcm", "flac", "id3v2"] }
 serde.workspace = true
+# Audio output, feature `listen` only (vetting note in DEPENDENCIES.md). On Linux it links the system's ALSA library.
+cpal = { version = "0.18.2", optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

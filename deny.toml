@@ -48,6 +48,9 @@ skip = [
     { crate = "hashbrown", reason = "indexmap generations" },
     { crate = "indexmap", reason = "tauri tree and serde_json" },
     { crate = "miniz_oxide", reason = "png and flate2 generations" },
+    # Android only, which we do not build for; seen when the check runs with dsdbox-core's feature `listen`.
+    { crate = "jni", reason = "tauri and cpal use different generations" },
+    { crate = "jni-sys", reason = "tauri and cpal use different generations" },
 ]
 wildcards = "allow"
 # Crates we chose against, one per job, so a second implementation cannot come back unnoticed. Each entry says why.
