@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=dsdbox
-Comment=Convert, upsample and copy DSD audio
-Exec=dsdbox-gui %f
-Icon=io.github.dsd_toolbox.dsdbox
-Categories=AudioVideo;Audio;
-# "Open With" for disc images; never the default for every ISO. GNOME types .iso as application/vnd.efi.iso.
-MimeType=application/x-cd-image;application/vnd.efi.iso;application/x-iso9660-image;application/x-sacd-image;

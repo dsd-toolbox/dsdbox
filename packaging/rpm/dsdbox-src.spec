@@ -98,6 +98,7 @@ install -Dpm 0755 target/release/dsdbox-gui %{buildroot}%{_bindir}/dsdbox-gui
 install -Dpm 0644 packaging/data/%{appid}.desktop %{buildroot}%{_datadir}/applications/%{appid}.desktop
 mkdir -p %{buildroot}%{_datadir}/icons
 cp -r packaging/data/icons/hicolor %{buildroot}%{_datadir}/icons/
+install -Dpm 0644 packaging/data/%{appid}.xml %{buildroot}%{_datadir}/mime/packages/%{appid}.xml
 install -Dpm 0644 packaging/data/%{appid}.metainfo.xml %{buildroot}%{_metainfodir}/%{appid}.metainfo.xml
 %endif
 
@@ -114,6 +115,7 @@ target/release/dsdbox --version
 %if %{with_gui}
 %{_bindir}/dsdbox-gui
 %{_datadir}/applications/%{appid}.desktop
+%{_datadir}/mime/packages/%{appid}.xml
 %{_datadir}/icons/hicolor/*/apps/%{appid}.*
 %{_metainfodir}/%{appid}.metainfo.xml
 %endif

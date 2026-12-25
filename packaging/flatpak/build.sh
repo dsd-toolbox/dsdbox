@@ -18,6 +18,8 @@ cp -r "$here/stage/share/." "$f/share/"
 install -Dm644 "$here/stage/third-party-notices.md" "$f/share/licenses/$app/third-party-notices.md"
 cp -r "$here/data/icons/hicolor" "$f/share/icons/"
 install -Dm644 "$here/data/$app.desktop" "$f/share/applications/$app.desktop"
+# Flatpak exports the type without its magic: outside the sandbox the ISO types of the desktop entry do the work.
+install -Dm644 "$here/data/$app.xml" "$f/share/mime/packages/$app.xml"
 install -Dm644 "$here/data/$app.metainfo.xml" "$f/share/metainfo/$app.metainfo.xml"
 finish_args=$("$here/flatpak/finish-args.sh")
 # shellcheck disable=SC2086 # one option per word

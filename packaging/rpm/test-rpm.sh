@@ -52,6 +52,9 @@ if [[ " $ID ${ID_LIKE:-} " == *" rhel "* ]]; then
     [[ ! -e /usr/bin/dsdbox-gui ]] || bad "dsdbox has a desktop app here: test it"
 else
     libraries /usr/bin/dsdbox-gui
+    install xdg-utils perl-File-MimeInfo || bad "tools for the file types"
+    quiet "$here/test-mime.sh" || bad "file types"
+    cat "$t/out"
     install dbus-daemon xorg-x11-server-Xvfb xorg-x11-xauth xwininfo xwd || bad "tools for the virtual screen"
     cat > "$t/window.sh" <<'W'
 # Waits up to 40 s for the window, then for its page: an empty window has a handful of colours, the page has more.

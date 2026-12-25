@@ -48,6 +48,10 @@ ok "both packages carry the licence texts of libFLAC and libogg"
 dpkg -L dsdbox dsdbox-cli | sort -u | while IFS= read -r f; do [[ -d $f ]] || echo "$f"; done > "$t/files"
 grep -qx /usr/bin/dsdbox-gui "$t/files" || bad "the list of installed files"
 
+quiet apt-get install -y --no-install-recommends xdg-utils libfile-mimeinfo-perl || bad "tools for the file types"
+quiet "$here/../test-mime.sh" || bad "file types"
+cat "$t/out"
+
 quiet apt-get install -y --no-install-recommends dbus xvfb xauth x11-utils x11-apps || bad "tools for the virtual screen"
 quiet "$here/test-window.sh" dsdbox-gui || bad "dsdbox-gui shows its page"
 ok "dsdbox-gui starts and draws its page: $(grep '^window after' "$t/out" | tail -n 1)"

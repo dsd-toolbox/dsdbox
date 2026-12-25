@@ -7,6 +7,7 @@ Exec=dsdbox-gui %f
 Icon=io.github.dsd_toolbox.dsdbox
 Terminal=false
 Categories=AudioVideo;Audio;AudioVideoEditing;
-MimeType=audio/x-dsf;audio/x-dff;
+# Disc images: "Open With", never the default for every ISO. File managers that go by the name type an SACD image as an ISO.
+MimeType=audio/x-dsf;audio/x-dff;application/x-sacd-image;application/x-cd-image;application/vnd.efi.iso;application/x-iso9660-image;
 Keywords=DSD;SACD;audio;DSF;DFF;
 StartupWMClass=dsdbox-gui

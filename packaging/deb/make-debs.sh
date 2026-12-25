@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends dpkg-dev desktop-file-utils >/dev/null
+apt-get install -y -qq --no-install-recommends dpkg-dev desktop-file-utils libxml2-utils >/dev/null
 ver=$(tr - "~" < VERSION)-1
 arch=$(dpkg --print-architecture)
 maintainer="aclater <105859+aclater@users.noreply.github.com>"
@@ -21,8 +21,10 @@ install -Dm755 stage/bin/dsdbox-gui "$b/gui/usr/bin/dsdbox-gui"
 install -Dm644 data/io.github.dsd_toolbox.dsdbox.desktop "$b/gui/usr/share/applications/io.github.dsd_toolbox.dsdbox.desktop"
 mkdir -p "$b/gui/usr/share/icons"
 cp -r data/icons/hicolor "$b/gui/usr/share/icons/"
+install -Dm644 data/io.github.dsd_toolbox.dsdbox.xml "$b/gui/usr/share/mime/packages/io.github.dsd_toolbox.dsdbox.xml"
 install -Dm644 data/io.github.dsd_toolbox.dsdbox.metainfo.xml "$b/gui/usr/share/metainfo/io.github.dsd_toolbox.dsdbox.metainfo.xml"
 desktop-file-validate "$b/gui/usr/share/applications/io.github.dsd_toolbox.dsdbox.desktop"
+xmllint --noout "$b/gui/usr/share/mime/packages/io.github.dsd_toolbox.dsdbox.xml"
 # The date of the newest release, not of the build: the same sources give the same changelog.
 released=$(sed -n 's/.*<release version="[^"]*" date="\([0-9-]*\)".*/\1/p' data/io.github.dsd_toolbox.dsdbox.metainfo.xml | head -n 1)
 [ -n "$released" ] || { echo "no release date in the metainfo file" >&2; exit 1; }
