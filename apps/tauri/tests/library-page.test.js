@@ -80,3 +80,28 @@ test('an answer is drawn into the same fields', async () => {
   p.on.library(library({ status: 'sacdfs is not installed.' }));
   assert.equal(p.$('#libform'), null);
 });
+
+const mount = (more = {}) => ({ status: 'Not mounted.', note: '', failed: false, button: 'Mount', can_press: true, running: false, log: [], ...more });
+
+test('the button mounts, then unmounts, and the log is drawn in place', async () => {
+  const p = await start();
+  p.go('Library');
+  const show = m => p.on.library({ ...form({ source: { disabled: !!m.running } }), mount: mount(m) });
+  show({});
+  const button = p.$('#mountbtn');
+  assert.deepEqual([p.$('#mountstatus').textContent, button.textContent, p.$('#mountlogbox').hidden], ['Not mounted.', 'Mount', true]);
+  await p.click('#mountbtn');
+  assert.deepEqual(p.of('libraryDispatch').at(-1), { type: 'mount' });
+  show({ status: 'Mounted.', note: 'In /tracks.', button: 'Unmount', running: true, log: ['one', 'two <b>'] });
+  assert.equal(p.$('#mountbtn'), button, 'not replaced');
+  assert.deepEqual([p.$('#mountstatus').textContent, p.$('#mountnote').textContent, p.$('#mountlog').textContent], ['Mounted.', 'In /tracks.', 'one\ntwo <b>']);
+  assert.ok(p.$('#lib-source').disabled && p.$('#lib-source-pick').disabled);
+  await p.click('#mountbtn');
+  assert.deepEqual(p.of('libraryDispatch').at(-1), { type: 'unmount' });
+  show({ status: 'Unmounting…', button: 'Unmount', can_press: false, running: true });
+  assert.ok(button.disabled);
+  show({ status: 'sacdfs could not mount the folder.', failed: true, log: ['why'] });
+  assert.ok(p.$('#mountstatus').classes.has('bad'));
+  p.on.library(library({ status: 'sacdfs is not installed.' }));
+  assert.equal(p.$('#libmount'), null);
+});

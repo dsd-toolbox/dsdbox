@@ -85,10 +85,15 @@ fn quit(app: tauri::AppHandle) {
 }
 
 /// Every normal end comes here (Quit, the window's close button, the macOS menu): engines stop and remove their
-/// partial output before the process ends.
+/// partial output, and sacdfs unmounts, before the process ends.
 fn on_exit(app: &tauri::AppHandle) {
-    let clean = app.state::<App>().core.shutdown(Duration::from_secs(3));
+    let state = app.state::<App>();
+    state.library.stop();
+    let clean = state.core.shutdown(Duration::from_secs(3));
     log(app, if clean { "stop" } else { "stop: a job did not end in time" });
+    if !state.library.stopped(Duration::from_secs(3)) {
+        log(app, "stop: sacdfs is still unmounting");
+    }
 }
 
 #[tauri::command]

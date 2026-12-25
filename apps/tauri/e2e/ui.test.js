@@ -32,7 +32,7 @@ after(() => browser && browser.close());
 // The Library page as crates/app/src/library.rs shows it before it has looked for sacdfs.
 const LIBRARY = {
   title: 'Library', subtitle: 'Show your disc images as folders of tracks, with sacdfs.', check_label: 'Check again', can_check: true, ready: false,
-  status: 'Looking for sacdfs…', note: '', path: '', install_title: '', install: [], install_note: '', fields: [],
+  status: 'Looking for sacdfs…', note: '', path: '', install_title: '', install: [], install_note: '', fields: [], mount: null,
 };
 
 // Opens the app as the window does, runs `body`, and fails on any script error or blocked request.
@@ -174,6 +174,22 @@ test('Library form: the click that ends the typing is not lost, and the caret st
     await page.waitForFunction(() => document.querySelector('#lib-source').value === '/picked');
     const sent = await page.evaluate(() => window.fake.calls.filter(c => c[0] === 'library_dispatch' && c[1].intent.type === 'set').map(c => c[1].intent.data.value));
     assert.deepEqual(sent, ['/typed', '/picked']);
+  }));
+
+test('Library log: it follows the newest line, but not while the user reads further up', () =>
+  withApp({}, async page => {
+    await states['library: mounted'](page);
+    const log = page.locator('#mountlog');
+    const more = n => page.evaluate(k => {
+      const v = { ...window.fake.answers.library_view, ...window.fake.library };
+      window.fake.emit('library-view', { ...v, mount: { ...v.mount, log: Array.from({ length: k }, (_, i) => `line ${i}`) } });
+    }, n);
+    const toEnd = () => log.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop);
+    await more(100);
+    assert.ok(await toEnd() < 5);
+    await log.evaluate(e => { e.scrollTop = 0; });
+    await more(150);
+    assert.equal(await log.evaluate(e => e.scrollTop), 0);
   }));
 
 test('Cancel asks the core to cancel each unfinished job, and only those', () =>

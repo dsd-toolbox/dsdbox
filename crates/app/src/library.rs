@@ -1,7 +1,7 @@
-//! The Library page: SACD images as folders of tracks, with the user's own sacdfs. So far it finds sacdfs, says whether
-//! it is new enough, shows how to install it, and has the form for what sacdfs mounts and how.
+//! The Library page: SACD images as folders of tracks, with the user's own sacdfs. It finds sacdfs, says whether it
+//! is new enough, shows how to install it, has the form for what sacdfs mounts and how, and mounts and unmounts it.
 
-use dsdbox_core::{InstallStep, Page, SacdfsOption, SacdfsSearch, SacdfsState};
+use dsdbox_core::{InstallStep, MountNeeds, MountPhase, MountSpec, MountStatus, Page, SacdfsOption, SacdfsSearch, SacdfsState};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -13,6 +13,15 @@ pub struct State {
     found: Option<Result<SacdfsSearch, String>>,
     /// What the user set in the form, by field. The other fields have sacdfs's defaults.
     set: BTreeMap<String, String>,
+    /// How the last mount is, or how it ended; `None` before the first.
+    mount: Option<MountStatus>,
+}
+
+impl State {
+    /// sacdfs runs.
+    fn mounting(&self) -> bool {
+        self.mount.as_ref().is_some_and(MountStatus::is_running)
+    }
 }
 
 /// What the user did, or what came back from the engine.
@@ -27,6 +36,10 @@ pub enum Intent {
         field: String,
         value: String,
     },
+    /// Mount what the form says. With a folder missing, the form says so instead.
+    Mount,
+    /// Unmount, or give up a mount that is still starting.
+    Unmount,
     /// Not from the user: the answer to an effect.
     Reply(Reply),
 }
@@ -36,6 +49,8 @@ pub enum Intent {
 pub enum Reply {
     /// The answer to `Effect::FindSacdfs`.
     Found(Result<SacdfsSearch, String>),
+    /// News of `Effect::Mount`.
+    Mount(MountStatus),
 }
 
 /// What the front end has to do now.
@@ -44,29 +59,72 @@ pub enum Reply {
 pub enum Effect {
     /// `Core::find_sacdfs`; answer with `Reply::Found`. It can take seconds.
     FindSacdfs,
+    /// `Mount::start`; each status it tells is a `Reply::Mount`.
+    Mount(MountSpec),
+    /// `Mount::stop`; the answer comes through the mount.
+    Unmount,
 }
 
 /// Applies one intent.
 pub fn update(mut state: State, intent: Intent) -> (State, Vec<Effect>) {
-    let look = match intent {
-        Intent::Open => state.found.is_none() && !state.looking,
-        Intent::CheckAgain => !state.looking,
+    let effect = match intent {
+        Intent::Open if state.found.is_none() => look(&mut state),
+        Intent::Open => None,
+        Intent::CheckAgain => look(&mut state),
         Intent::Reply(Reply::Found(found)) => {
             state.looking = false;
             state.found = Some(found);
-            false
+            None
         }
+        // sacdfs does what the form said when it was started
+        Intent::Set { .. } | Intent::Mount if state.mounting() => None,
         Intent::Set { field, value } => {
             if let Some(f) = fields(&state).iter().find(|f| f.id == field) {
                 let value = if f.kind == Kind::Folder { value } else { value.trim().into() };
                 state.set.insert(field, value);
             }
-            false
+            None
+        }
+        Intent::Mount => mount(&mut state),
+        Intent::Unmount => match &mut state.mount {
+            Some(m) if matches!(m.phase, MountPhase::Starting | MountPhase::Mounted) => {
+                m.phase = MountPhase::Stopping;
+                Some(Effect::Unmount)
+            }
+            _ => None,
+        },
+        Intent::Reply(Reply::Mount(mut status)) => {
+            // news from just before it was asked to stop
+            if status.is_running() && state.mount.as_ref().is_some_and(|m| m.phase == MountPhase::Stopping) {
+                status.phase = MountPhase::Stopping;
+            }
+            state.mount = Some(status);
+            None
         }
     };
-    state.looking |= look;
-    let effects = if look { vec![Effect::FindSacdfs] } else { vec![] };
-    (state, effects)
+    (state, effect.into_iter().collect())
+}
+
+fn look(s: &mut State) -> Option<Effect> {
+    let start = !s.looking;
+    s.looking = true;
+    start.then_some(Effect::FindSacdfs)
+}
+
+fn mount(s: &mut State) -> Option<Effect> {
+    let program = match &s.found {
+        Some(Ok(f)) if f.state == SacdfsState::Ready => f.path.clone(),
+        _ => return None,
+    };
+    let Some(arguments) = arguments(s) else {
+        // a folder that was never filled in shows its error from now on
+        for id in [SOURCE, MOUNTPOINT] {
+            s.set.entry(id.into()).or_default();
+        }
+        return None;
+    };
+    s.mount = Some(MountStatus::starting());
+    Some(Effect::Mount(MountSpec { program, arguments }))
 }
 
 /// The page as every front end shows it.
@@ -90,6 +148,24 @@ pub struct ViewModel {
     pub install_note: &'static str,
     /// The form; empty while there is no sacdfs to use it with.
     pub fields: Vec<Field>,
+    /// Mounting; `None` while there is no sacdfs to do it with.
+    pub mount: Option<MountView>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct MountView {
+    /// How it is, in one line.
+    pub status: String,
+    /// More about it; often empty.
+    pub note: String,
+    /// It went wrong.
+    pub failed: bool,
+    /// The one button: `Intent::Unmount` while sacdfs runs, else `Intent::Mount`.
+    pub button: &'static str,
+    pub can_press: bool,
+    pub running: bool,
+    /// The last lines sacdfs wrote, oldest first.
+    pub log: Vec<String>,
 }
 
 /// One field of the form.
@@ -360,12 +436,18 @@ pub fn view(s: &State) -> ViewModel {
         install: vec![],
         install_note: "",
         fields: fields(s),
+        mount: None,
     };
     let errors: Vec<_> = v.fields.iter().map(|f| problem(f, &v.fields, cfg!(windows))).collect();
     for (f, error) in v.fields.iter_mut().zip(errors) {
         if !f.disabled && (!f.value.is_empty() || s.set.contains_key(&f.id)) {
             f.error = error.into();
         }
+        f.disabled |= s.mounting();
+    }
+    let ready = matches!(&s.found, Some(Ok(f)) if f.state == SacdfsState::Ready);
+    if ready || s.mounting() {
+        v.mount = Some(mount_view(s));
     }
     let f = match &s.found {
         None => return v,
@@ -379,10 +461,7 @@ pub fn view(s: &State) -> ViewModel {
     v.install = f.install.clone();
     let (version, minimum) = (&f.version, &f.minimum);
     (v.status, v.note) = match f.state {
-        SacdfsState::Ready => (
-            format!("sacdfs {version} is installed."),
-            "Mounting from this page comes in a later beta.".into(),
-        ),
+        SacdfsState::Ready => (format!("sacdfs {version} is installed."), String::new()),
         SacdfsState::TooOld => (
             format!("sacdfs {version} is too old."),
             format!("This page needs sacdfs {minimum} or later."),
@@ -401,7 +480,7 @@ pub fn view(s: &State) -> ViewModel {
                 .into(),
         ),
     };
-    v.ready = f.state == SacdfsState::Ready;
+    v.ready = ready;
     if v.ready {
         v.install.clear();
     }
@@ -415,6 +494,58 @@ pub fn view(s: &State) -> ViewModel {
                           take the file from the sacdfs release page.";
     }
     v
+}
+
+fn mount_view(s: &State) -> MountView {
+    let at = s.set.get(MOUNTPOINT).map_or("", String::as_str);
+    let phase = s.mount.as_ref().map(|m| m.phase);
+    let (status, note) = match &s.mount {
+        None => ("Not mounted.", String::new()),
+        Some(m) => match m.phase {
+            MountPhase::Starting => (
+                "Starting sacdfs…",
+                "It reads the disc images first. With many of them this can take minutes.".into(),
+            ),
+            MountPhase::Mounted => ("Mounted.", format!("The tracks are in {at} until you unmount them or quit dsdbox.")),
+            MountPhase::Stopping => (
+                "Unmounting…",
+                "This takes some seconds while a player still has a file open.".into(),
+            ),
+            MountPhase::Stopped if m.forced => ("Not mounted.", "sacdfs did not stop in time and was ended by force.".into()),
+            MountPhase::Stopped => ("Not mounted.", String::new()),
+            MountPhase::Failed => {
+                let status = if m.was_mounted {
+                    "sacdfs has stopped by itself."
+                } else {
+                    "sacdfs could not mount the folder."
+                };
+                (status, why(m.needs).into())
+            }
+        },
+    };
+    MountView {
+        status: status.into(),
+        note,
+        failed: phase == Some(MountPhase::Failed),
+        button: match phase {
+            Some(MountPhase::Starting) => "Cancel",
+            Some(MountPhase::Mounted | MountPhase::Stopping) => "Unmount",
+            _ => "Mount",
+        },
+        can_press: phase != Some(MountPhase::Stopping),
+        running: s.mounting(),
+        log: s.mount.as_ref().map_or_else(Vec::new, |m| m.log.clone()),
+    }
+}
+
+fn why(needs: Option<MountNeeds>) -> &'static str {
+    match needs {
+        Some(MountNeeds::Fuse) => {
+            "sacdfs needs FUSE, which this system lacks. Install the package fuse3. If /dev/fuse is still missing then, run: sudo modprobe fuse"
+        }
+        Some(MountNeeds::WinFsp) => "sacdfs needs WinFsp, which is not installed. Run: winget install WinFsp.WinFsp",
+        None => "Its last lines below say why.",
+    }
 }
 
 #[cfg(test)]

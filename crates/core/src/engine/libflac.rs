@@ -1,5 +1,5 @@
 //! Safe wrapper around the libFLAC stream encoder (Xiph reference encoder, through `libflac-sys`).
-//! This is the only module in the crate with `unsafe` code. The encoder writes through a Rust
+//! Besides `mount::system` this is the only module in the crate with `unsafe` code. The encoder writes through a Rust
 //! `File` (callbacks), so paths are never passed to C (non-ASCII paths work on Windows) and every
 //! I/O error comes back as an `io::Error`.
 //!

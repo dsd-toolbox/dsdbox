@@ -77,6 +77,9 @@ const FIELDS = [
   field('pcm-gain', 'text', 'WAV gain (dB)', { value: '0', hint: 'From -60 to 24. Samples that get too loud are clipped.' }),
   field('upsample', 'many', 'Also show the stereo tracks upsampled to', { value: 'dsd256', hint: 'A file is made when it is first played, and takes disk space.', choices: picks('dsd256', [['dsd128', 'DSD128'], ['dsd256', 'DSD256'], ['dsd512', 'DSD512']]) }),
 ];
+const READY = { ready: true, status: 'sacdfs 0.12.3 is installed.', path: '/usr/bin/sacdfs', fields: FIELDS };
+const mount = more => ({ status: 'Not mounted.', note: '', failed: false, button: 'Mount', can_press: true, running: false, log: [], ...more });
+const LOG = ['[2026-12-25T10:00:00Z INFO  sacdfs] 120 image files', `[2026-12-25T10:00:01Z INFO  sacdfs] mounted ${M}SACD images on ${M}SACD`];
 async function library(p, change) {
   await nav('Library')(p);
   await p.evaluate(c => { window.fake.library = c; window.fake.emit('library-view', { ...window.fake.answers.library_view, ...c }); }, change);
@@ -131,7 +134,9 @@ module.exports = {
     },
     'measure: converters not found out': async p => { await refuse(p, 'find_converters', 'refused'); await refuse(p, 'added_converters', 'refused'); await nav('Measure')(p); await p.locator('[role=alert]', { hasText: 'refused' }).waitFor(); },
     'library: not installed': p => library(p, LIBRARY),
-    'library: ready': p => library(p, { ready: true, status: 'sacdfs 0.12.3 is installed.', path: '/usr/bin/sacdfs', fields: FIELDS }),
+    'library: ready': p => library(p, { ...READY, mount: mount() }),
+    'library: mounted': p => library(p, { ...READY, fields: FIELDS.map(f => ({ ...f, disabled: true })), mount: mount({ status: 'Mounted.', note: `The tracks are in ${M}SACD until you unmount them or quit dsdbox.`, button: 'Unmount', running: true, log: LOG }) }),
+    'library: mount failed': p => library(p, { ...READY, mount: mount({ status: 'sacdfs could not mount the folder.', note: 'Its last lines below say why.', failed: true, log: [`sacdfs: the folder to mount on, ${M}SACD, does not exist.`] }) }),
     'results: empty': async p => { await nav('Results')(p); await p.locator('.empty').waitFor(); },
     'results: many, above the limit': async p => {
       await manyRuns(p);
