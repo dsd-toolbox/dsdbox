@@ -8,7 +8,9 @@ use crate::engine::names::Names;
 use crate::engine::ps3::{self, Ps3Backend, SacdPs3};
 use crate::engine::{self, Ctx, EngineError, EngineOutput};
 use crate::history::RunHistory;
+use crate::login::LoginEntry;
 use crate::model::*;
+use crate::mount::MountSpec;
 use crate::sacdfs::{self, SacdfsSearch};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,6 +18,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
+
+const NO_LOGIN: &str = "the system does not say where your settings are";
 
 struct Rec {
     job: Job,
@@ -526,6 +530,22 @@ impl Core {
     /// thread.
     pub fn find_sacdfs(&self) -> SacdfsSearch {
         sacdfs::search(&converters::ThisMachine, sacdfs::VERSION_LIMIT)
+    }
+
+    /// What is mounted at login; `None` when nothing is. See [`LoginEntry`].
+    pub fn login_mount(&self) -> Result<Option<MountSpec>, String> {
+        let entry = LoginEntry::of_user().ok_or(NO_LOGIN)?;
+        entry.read().map_err(|e| e.to_string())
+    }
+
+    /// Mounts this at each login from the next one on, or nothing any more. Returns what is set now.
+    pub fn set_login_mount(&self, spec: Option<&MountSpec>) -> Result<Option<MountSpec>, String> {
+        let entry = LoginEntry::of_user().ok_or(NO_LOGIN)?;
+        let done = match spec {
+            Some(spec) => entry.write(spec),
+            None => entry.remove(),
+        };
+        done.and_then(|()| entry.read()).map_err(|e| e.to_string())
     }
 
     pub fn measure_status(&self) -> MeasureStatus {

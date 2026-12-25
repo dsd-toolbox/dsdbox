@@ -450,6 +450,12 @@ fn stay_in_app() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 }
 
 fn main() {
+    // Started by Windows at login: no window, only sacdfs.
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some_and(|a| a == dsdbox_core::login::ARGUMENT) {
+        let started = dsdbox_core::LoginEntry::of_user().is_some_and(|e| e.start().is_ok());
+        std::process::exit(i32::from(!started));
+    }
     #[cfg(target_os = "linux")]
     nvidia_dmabuf_guard();
     let (core, rx) = Core::new();

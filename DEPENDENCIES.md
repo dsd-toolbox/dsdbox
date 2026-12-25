@@ -8,8 +8,9 @@ Shared versions live in the root `[workspace.dependencies]` table; `cargo deny` 
 - **libFLAC** (FLAC and Ogg FLAC output) is the one C dependency, through `libflac-sys` in `crates/core`. By default
   (feature `bundled-flac`) it compiles libFLAC and libogg from the crate's sources, which needs cmake and a C compiler.
   Distribution packages build with `--no-default-features` and link the system libFLAC (`-lFLAC`, package `flac-devel`
-  or `libflac-dev`). The `unsafe` code for it is in `crates/core/src/engine/libflac.rs`. The only other is in
-  `crates/core/src/mount.rs`, which asks a child process to stop; the rest of the crate denies it.
+  or `libflac-dev`). The `unsafe` code for it is in `crates/core/src/engine/libflac.rs`. There is more only
+  in `crates/core/src/mount.rs`, which asks a child process to stop, and in `crates/core/src/login.rs`, which writes a
+  registry value; the rest of the crate denies it.
   Licences: `docs/third-party-notices.md`.
   - **Who watches it:** the maintainers of this repository. cargo-deny sees only advisories filed against the crate, not
     against the C code inside it. Before each release, compare the bundled versions (`docs/third-party-notices.md`) with

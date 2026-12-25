@@ -239,11 +239,13 @@ fn supervise(run: &Arc<Run>, spec: &MountSpec, stop_limit: Duration, tell: &dyn 
     status
 }
 
-fn command(spec: &MountSpec) -> Command {
+/// What dsdbox adds on Linux: without the first sacdfs would leave for the background, without the second it only logs warnings.
+pub(crate) const LINUX_ARGUMENTS: [&str; 2] = ["--foreground", "--verbose"];
+
+pub(crate) fn command(spec: &MountSpec) -> Command {
     let mut cmd = Command::new(&spec.program);
     if cfg!(target_os = "linux") {
-        // Without the first it would leave for the background; without the second it only logs warnings.
-        cmd.args(["--foreground", "--verbose"]);
+        cmd.args(LINUX_ARGUMENTS);
     }
     cmd.args(&spec.arguments)
         .env_remove("RUST_LOG") // it could turn off the line that says it has mounted

@@ -25,10 +25,12 @@ const ENGINE: [Wanted; 6] = [
 ];
 const DESKTOP_NOTICE: Wanted = ("Notice", &[".emit(\"notice\""]);
 const TERMINAL_NOTICE: Wanted = ("Notice", &["self.notice = Some("]);
-const LIBRARY: [Wanted; 3] = [
+const LIBRARY: [Wanted; 5] = [
     ("FindSacdfs", &[".find_sacdfs("]),
     ("Mount", &[".mount.start("]),
     ("Unmount", &[".mount.stop("]),
+    ("ReadLogin", &[".login_mount("]),
+    ("SetLogin", &[".set_login_mount("]),
 ];
 
 /// The source without its tests and `//` comments.

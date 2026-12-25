@@ -11,6 +11,7 @@ pub mod core;
 pub mod engine;
 pub mod history;
 pub mod launch;
+pub mod login;
 pub mod model;
 pub mod mount;
 pub mod sacdfs;
@@ -26,6 +27,7 @@ pub use crate::engine::ps3::{check_address as check_ps3_address, Ps3Backend, Sac
 pub use crate::engine::tags::Tags;
 pub use crate::engine::{Ctx, EngineError, EngineOutput};
 pub use crate::history::{Run, RunHistory, RunList};
+pub use crate::login::LoginEntry;
 pub use crate::model::*;
 pub use crate::mount::{Mount, MountNeeds, MountPhase, MountSpec, MountStatus};
 pub use crate::sacdfs::{SacdfsOption, SacdfsSearch, SacdfsState};
