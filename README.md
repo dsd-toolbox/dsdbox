@@ -69,6 +69,9 @@ Needs a current stable Rust, a C compiler, make and cmake (the bundled libFLAC i
     cargo test --workspace --release --exclude dsdbox-gui
     target/release/dsdbox --help
 
+Listening to the tracks of a disc is not in the default build, since it needs an audio library: build with
+`--features listen` (on Linux it needs `alsa-lib-devel` or `libasound2-dev`).
+
 The FLAC tests that compare with the reference encoder are skipped unless `flac` and `metaflac` are installed.
 
 The desktop app also needs the webkit2gtk-4.1 and gtk3 development packages; `apps/tauri/NOTES.md` has the

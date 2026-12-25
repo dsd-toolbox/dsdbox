@@ -92,6 +92,32 @@ test('each control sends its intent and decides nothing itself', async () => {
   assert.deepEqual(p.of('submit'), []);
 });
 
+test('a track is played and stopped by its own button, which says so in words', async () => {
+  const p = await open();
+  p.on.copy(V.lookup[0]);
+  const [first, second] = [p.$('#play-stereo-1'), p.$('#play-stereo-2')];
+  assert.deepEqual([second.textContent, second['aria-label'], second.disabled], ['▶ Play', 'Play track 2: Track 2', false]);
+  await p.click('#play-stereo-2');
+  assert.deepEqual(last(p), { type: 'play', data: { area: 'stereo', track: 2 } });
+  p.on.copy(V.play[0]);
+  assert.equal(p.$('#play-stereo-2-s').textContent, 'Starting…');
+  p.on.copy(V.play[1]);
+  assert.equal(p.$('#play-stereo-2-s').textContent, 'Playing');
+  assert.deepEqual([p.$('#play-stereo-2'), p.$('#play-stereo-1')], [second, first], 'the list is not drawn again: focus and place stay');
+  assert.deepEqual([second.textContent, second['aria-label'], first.textContent], ['■ Stop', 'Stop track 2: Track 2', '▶ Play']);
+  await p.click('#play-stereo-2');
+  assert.deepEqual(last(p), { type: 'stop' });
+  p.on.copy(V.stop[0]);
+  assert.deepEqual([second.textContent, p.$('#play-stereo-2-s').textContent], ['▶ Play', '']);
+  // no button where the model offers none; one that waits for the copy is off
+  p.on.copy(V.set_area[0]);
+  assert.ok(p.$('#play-stereo-1') && !p.$('#play-multichannel-1'));
+  const { disc } = V.lookup[0];
+  const tracks = disc.shown[0].tracks.map(t => ({ ...t, play: { ...t.play, enabled: false } }));
+  p.on.copy({ ...V.lookup[0], disc: { ...disc, shown: [{ ...disc.shown[0], tracks }] } });
+  assert.equal(p.$('#play-stereo-1').disabled, true);
+});
+
 test('existing files: the question and its answers are the model\'s', async () => {
   const p = await open();
   const asked = V.checked[0];

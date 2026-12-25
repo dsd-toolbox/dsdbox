@@ -22,8 +22,9 @@ pub trait Front {
 pub struct CopyPage(Mutex<copy::State>);
 
 impl CopyPage {
-    pub fn new(out_dir: PathBuf) -> Self {
-        CopyPage(Mutex::new(copy::State::new(out_dir)))
+    /// `listening`: the tracks can be played.
+    pub fn new(out_dir: PathBuf, listening: bool) -> Self {
+        CopyPage(Mutex::new(copy::State::new(out_dir).with_listening(listening)))
     }
 
     fn state(&self) -> MutexGuard<'_, copy::State> {
@@ -66,6 +67,7 @@ pub fn reply(ev: &Event) -> Option<Reply> {
         Event::Job(j) if is_copy(j.kind) => Some(Reply::Job(j.clone())),
         Event::Result(r) if is_copy(r.kind) => Some(Reply::Finished(r.clone())),
         Event::Lookup(i) => Some(Reply::Lookup(i.clone())),
+        Event::Play(p) => Some(Reply::Play(p.clone())),
         Event::Job(_) | Event::Result(_) | Event::Removed(_) => None,
     }
 }
@@ -96,6 +98,16 @@ impl Front for AppHandle {
             }),
             Effect::Submit(spec) => return Some(Reply::Submitted(core.submit(spec))),
             Effect::Cancel(id) => core.cancel(id),
+            Effect::Play {
+                request,
+                source,
+                area,
+                track,
+            } => match source {
+                Source::Iso(path) => core.play_iso(request, &path, area, track),
+                Source::Ps3 { host, port } => core.play_ps3(request, &host, port, area, track),
+            },
+            Effect::StopPlaying => core.stop_playing(),
             Effect::Notice(text) => {
                 let _ = self.emit("notice", text);
             }
@@ -178,7 +190,7 @@ mod tests {
     #[test]
     fn the_page_shows_what_the_terminal_app_shows() {
         let script: Value = serde_json::from_str(include_str!("../../../../crates/app/tests/parity/copy.json")).unwrap();
-        let page = CopyPage::new("/music".into());
+        let page = CopyPage::new("/music".into(), true);
         let web = Web::default();
         let mut want = script["start"].clone();
         *web.view.borrow_mut() = serde_json::to_value(page.view()).unwrap();
@@ -194,7 +206,7 @@ mod tests {
 
     #[test]
     fn a_submitted_job_is_known_before_its_news_and_progress_travels_alone() {
-        let page = CopyPage::new("/music".into());
+        let page = CopyPage::new("/music".into(), false);
         let web = Web {
             job: Some(7),
             ..Web::default()

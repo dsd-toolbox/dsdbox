@@ -4,7 +4,7 @@
 use crate::engine::*;
 use crate::runs::{self, Again, Runs, RunsCall};
 use crate::upsample::{self, Key, Settings};
-use dsdbox_app::copy::{self, Choice, Effect, Intent, Reply, SourceKind, ViewModel};
+use dsdbox_app::copy::{self, AreaView, Choice, Effect, Intent, Reply, SourceKind, TrackView, ViewModel};
 pub use dsdbox_core::JobState as State;
 use dsdbox_core::{AreaChoice, Estimate, Existing, FileEstimate, JobSpec, Run};
 use std::path::Path;
@@ -165,14 +165,18 @@ pub struct Disc {
     state: copy::State,
     /// What `state` looks like now.
     pub view: ViewModel,
-    /// The focused row on the page: Source (ISO or PS3), Output, Format, Area, Copy. Up and Down move it;
+    /// The focused row on the page: Source (ISO or PS3), Track, Output, Format, Area, Copy. Up and Down move it;
     /// Enter acts on it.
     pub row: DiscRow,
+    /// The marked track, a place in `tracks()`; Space plays it.
+    pub track: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DiscRow {
     Source,
+    /// The list of tracks, when they can be played.
+    Track,
     Output,
     Format,
     Area,
@@ -180,12 +184,13 @@ pub enum DiscRow {
 }
 
 impl Disc {
-    fn new(out_dir: String) -> Self {
-        let state = copy::State::new(out_dir.into());
+    fn new(out_dir: String, listening: bool) -> Self {
+        let state = copy::State::new(out_dir.into()).with_listening(listening);
         Disc {
             view: copy::view(&state),
             state,
             row: DiscRow::Source,
+            track: 0,
         }
     }
     pub fn ps3(&self) -> bool {
@@ -194,17 +199,42 @@ impl Disc {
     pub fn areas(&self) -> &[Choice<AreaChoice>] {
         self.view.disc.as_ref().map_or(&[], |d| &d.area_choices)
     }
-    /// The rows that are shown now, in order (Area only when there is something to choose).
+    /// The tracks that are shown, each with its area.
+    pub fn tracks(&self) -> Vec<(&AreaView, &TrackView)> {
+        let shown = self.view.disc.iter().flat_map(|d| &d.shown);
+        shown.flat_map(|a| a.tracks.iter().map(move |t| (a, t))).collect()
+    }
+    /// Some track can be played.
+    pub fn listening(&self) -> bool {
+        self.tracks().iter().any(|(_, t)| t.play.is_some())
+    }
+    /// The marked track plays.
+    pub fn playing(&self) -> bool {
+        let marked = self.tracks().get(self.track).and_then(|(_, t)| t.play.as_ref());
+        marked.is_some_and(|p| p.playing)
+    }
+    /// The rows that are shown now, in order (Track and Area only when there is something to choose).
     pub fn rows(&self) -> Vec<DiscRow> {
-        let mut r = vec![DiscRow::Source, DiscRow::Output, DiscRow::Format];
+        let mut r = vec![DiscRow::Source];
+        if self.listening() {
+            r.push(DiscRow::Track);
+        }
+        r.extend([DiscRow::Output, DiscRow::Format]);
         if !self.areas().is_empty() {
             r.push(DiscRow::Area);
         }
         r.push(DiscRow::Copy);
         r
     }
-    /// Moves the focus by `d` rows, stopping at the ends.
+    /// Moves the focus by `d` rows, stopping at the ends. In the list it goes from track to track first.
     pub fn move_row(&mut self, d: i32) {
+        if self.row == DiscRow::Track {
+            let next = self.track.checked_add_signed(d as isize);
+            if let Some(next) = next.filter(|n| *n < self.tracks().len()) {
+                self.track = next;
+                return;
+            }
+        }
         let rows = self.rows();
         let i = rows.iter().position(|r| *r == self.row).unwrap_or(0) as i32;
         let j = (i + d).clamp(0, rows.len() as i32 - 1) as usize;
@@ -283,7 +313,7 @@ impl Model {
                 result: None,
                 err: None,
             },
-            disc: Disc::new(out_dir),
+            disc: Disc::new(out_dir, engine.can_listen()),
             notice: None,
             measure_note: engine.measure_note(),
             profiles: engine.profiles(),
@@ -482,8 +512,9 @@ impl Model {
         self.disc.view = copy::view(&state);
         self.disc.state = state;
         if !self.disc.rows().contains(&self.disc.row) {
-            self.disc.row = DiscRow::Format; // the Area row is gone
+            self.disc.row = DiscRow::Format; // the Area or the Track row is gone
         }
+        self.disc.track = self.disc.track.min(self.disc.tracks().len().saturating_sub(1));
         for effect in effects {
             match effect {
                 Effect::Notice(text) => self.notice = Some(text),
@@ -501,6 +532,7 @@ impl Model {
         if loading && !v.loading && v.disc.is_some() {
             // the disc is listed: the next Enter copies
             self.disc.row = DiscRow::Copy;
+            self.disc.track = 0;
         }
         if copying && v.progress.is_none() {
             self.finished += usize::from(done);
@@ -522,6 +554,23 @@ impl Model {
             let path = v.iso_path.clone().into();
             self.send(Intent::LoadIso(path));
         }
+    }
+    /// Plays the marked track, or stops it when it plays.
+    pub fn play_or_stop(&mut self) {
+        let Some((area, t)) = self.disc.tracks().get(self.disc.track).copied() else {
+            return;
+        };
+        let intent = match &t.play {
+            Some(p) if p.playing => Intent::Stop,
+            Some(p) if p.enabled => Intent::Play {
+                area: area.area,
+                track: t.number,
+            },
+            Some(_) => return self.notice = Some("The PS3 is busy with the copy".into()),
+            None if self.disc.listening() => return self.notice = Some("Only stereo tracks can be played".into()),
+            None => return,
+        };
+        self.send(intent);
     }
     pub fn cycle_format(&mut self, d: i32) {
         if let Some(f) = step(&self.disc.view.formats, d) {

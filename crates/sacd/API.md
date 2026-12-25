@@ -127,6 +127,12 @@ exceed the audio by more than 750 frames stops with `Error::Refused` unless `all
 that lie past the end of the image are skipped, every gap is reported as `Event::Gap` and in
 `Report::gaps`, and `Report::exit_code()` is 3 (pysacd's "converted, with damage"; 1 when a file failed).
 
+## Listening
+
+`TrackReader::open(&image, Want::Stereo, number)` reads one track as a stream of DSD: `read(count, take)` hands over
+frames of `FRAME_BYTES` bytes per channel, the same audio that a copy with the default options writes. It starts a track far into
+the area provisionally, as a copy does, but does not check the start.
+
 ## CLI
 
 ```

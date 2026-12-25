@@ -21,6 +21,9 @@ pub mod words;
 
 pub use crate::added_converters::{AddedCheck, AddedConverters, AddedList, ToolKind};
 pub use crate::converters::{Converter, ConverterSearch, InstallStep, ReadsDsf};
+/// Whether this build can play a track (cargo feature `listen`).
+pub const CAN_LISTEN: bool = cfg!(feature = "listen");
+
 pub use crate::core::{default_output_dir, output_dir_in, Core};
 pub use crate::engine::lookup::{key_iso as lookup_key_iso, key_ps3 as lookup_key_ps3};
 pub use crate::engine::ps3::{check_address as check_ps3_address, Ps3Backend, SacdPs3};

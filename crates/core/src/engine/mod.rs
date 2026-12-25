@@ -16,6 +16,7 @@ pub mod m4a;
 pub mod measure;
 pub(crate) mod names;
 pub(crate) mod pcm;
+pub(crate) mod player;
 pub mod ps3;
 pub mod space;
 pub mod tags;

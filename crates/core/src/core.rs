@@ -5,6 +5,7 @@
 use crate::converters::{self, ConverterSearch};
 use crate::engine::estimate::{self, Speed};
 use crate::engine::names::Names;
+use crate::engine::player::{Disc, Player};
 use crate::engine::ps3::{self, Ps3Backend, SacdPs3};
 use crate::engine::{self, Ctx, EngineError, EngineOutput};
 use crate::history::RunHistory;
@@ -55,6 +56,7 @@ struct Inner {
     speed: Mutex<Speed>,
     /// Where finished jobs are kept, when the shell asked for it.
     history: OnceLock<Arc<RunHistory>>,
+    player: Player,
 }
 
 /// Cheap to clone; every clone is the same core.
@@ -107,6 +109,7 @@ impl Core {
             max_parallel: AtomicUsize::new(1),
             speed: Mutex::new(Speed::default()),
             history: OnceLock::new(),
+            player: Player::default(),
         };
         (Core { inner: Arc::new(inner) }, rx)
     }
@@ -327,9 +330,10 @@ impl Core {
         }
     }
 
-    /// Cancels everything and waits until the engines have stopped and removed their partial output, for at most
+    /// Cancels everything, listening too, and waits until the engines have stopped and removed their partial output, for at most
     /// `timeout`. Called when the app ends. True when nothing runs any more.
     pub fn shutdown(&self, timeout: Duration) -> bool {
+        self.stop_playing();
         let t0 = Instant::now();
         loop {
             // again on every round: a queued job may have started between the listing and its cancel
@@ -428,6 +432,29 @@ impl Core {
     /// Ignores the lookup of a disc (the user turned it off).
     pub fn lookup_cancel(&self, key: &str) {
         engine::lookup::cancel(key);
+    }
+
+    /// Plays a track of an ISO on the default audio output, in place of the one that plays. Returns at once;
+    /// `Event::Play` with this `request` tells how it goes. Mono and stereo only.
+    pub fn play_iso(&self, request: u64, path: &Path, area: AreaChoice, track: u32) {
+        self.play(request, Disc::Iso(path.to_path_buf()), area, track);
+    }
+
+    /// The same for the disc in a PS3. The PS3 serves one client at a time: nothing else reaches it until the track
+    /// ends or is stopped.
+    pub fn play_ps3(&self, request: u64, host: &str, port: u16, area: AreaChoice, track: u32) {
+        self.play(request, Disc::Ps3(host.to_string(), port), area, track);
+    }
+
+    fn play(&self, request: u64, disc: Disc, area: AreaChoice, track: u32) {
+        let core = self.clone();
+        let tell = move |state| core.emit(Event::Play(PlayNews { request, state }));
+        self.inner.player.start(disc, area, track, tell);
+    }
+
+    /// Ends the sound soon after; there is no news of it.
+    pub fn stop_playing(&self) {
+        self.inner.player.stop();
     }
 
     /// The output files given out so far, to look ahead without giving out more.

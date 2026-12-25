@@ -87,6 +87,8 @@ pub trait Engine {
     fn converters(&self) -> Vec<String>;
     /// Why Measure cannot run, if it cannot.
     fn measure_note(&self) -> Option<String>;
+    /// Whether the tracks of a disc can be played.
+    fn can_listen(&self) -> bool;
     /// True when the engine really reads and writes audio.
     fn is_real(&self) -> bool;
 }
@@ -113,6 +115,8 @@ pub struct FakeEngine {
     news: Vec<Ev>,
     /// How many of a copy's files are there already.
     pub existing: usize,
+    /// Tracks can be "played": there is no sound, and they do not end.
+    pub listening: bool,
     pub history: c::RunHistory,
 }
 
@@ -123,6 +127,7 @@ impl FakeEngine {
             jobs: HashMap::new(),
             news: vec![],
             existing: 0,
+            listening: false,
             history: c::RunHistory::in_memory(),
         }
     }
@@ -276,7 +281,11 @@ impl Engine for FakeEngine {
                 }
                 _ => return,
             },
-            Effect::CancelLookup(_) | Effect::Notice(_) => return,
+            Effect::Play { request, .. } => Reply::Play(c::PlayNews {
+                request,
+                state: c::PlayState::Playing,
+            }),
+            Effect::CancelLookup(_) | Effect::StopPlaying | Effect::Notice(_) => return,
         };
         self.news.push(Ev::Copy(reply));
     }
@@ -419,6 +428,9 @@ impl Engine for FakeEngine {
     }
     fn converters(&self) -> Vec<String> {
         vec!["dsd2pcm 0.2.2".into(), "ffmpeg 7.1".into(), "SoX 14.4".into()]
+    }
+    fn can_listen(&self) -> bool {
+        self.listening
     }
     fn is_real(&self) -> bool {
         false

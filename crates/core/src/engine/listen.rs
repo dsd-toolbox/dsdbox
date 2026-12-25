@@ -6,16 +6,20 @@
 
 use super::convert::{pcm_options, RATES};
 use super::EngineError;
-use crate::model::LowPass;
+use crate::model::{AreaChoice, LowPass, PlayState};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, ErrorKind, SampleFormat, SizedSample, StreamConfig, SupportedStreamConfigRange};
 use dsd2pcm::convert::{check_options, dsd64_to_pcm_with};
 use dsd2pcm::decimator::output_len;
-use dsd2pcm::io::DsdRead;
+use dsd2pcm::io::{DsdInfo, DsdRead};
 use dsd2pcm::wav::{header_len, WavFormat, WavWriter};
 use dsd2pcm::{open_input, Input, PcmOptions, PcmRate, Threads};
+use dsdbox_sacd::source::Image;
+use dsdbox_sacd::track::{TrackReader, FRAME_BYTES};
+use dsdbox_sacd::{CancelToken, Want};
 use std::io::{Seek, SeekFrom, Write};
 use std::ops::ControlFlow;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -69,6 +73,66 @@ pub fn open(path: &Path) -> Result<Source, EngineError> {
     }
 }
 
+/// A track of a disc, as a copy writes it.
+struct DiscTrack(TrackReader);
+
+impl DsdRead for DiscTrack {
+    fn info(&self) -> DsdInfo {
+        let samples = u64::from(self.0.frames()) * FRAME_BYTES as u64 * 8;
+        DsdInfo::new(u16::from(self.0.channels()), 64 * 44_100, samples)
+    }
+    fn read_bytes(&mut self, max_bytes: usize, out: &mut [Vec<u8>]) -> dsd2pcm::Result<usize> {
+        let count = (max_bytes / FRAME_BYTES).max(1);
+        let channels = usize::from(self.0.channels());
+        let read = self.0.read(count, |frame| {
+            for (c, channel) in out.iter_mut().enumerate() {
+                channel.extend(frame.iter().skip(c).step_by(channels));
+            }
+        });
+        read.map(|frames| frames * FRAME_BYTES)
+            .map_err(|e| std::io::Error::other(e.to_string()).into())
+    }
+}
+
+/// Opens a track of a disc for [`Listener::start_on`]. `area` is one area, not both.
+pub fn open_track(image: &Image, area: AreaChoice, track: u32) -> Result<Source, EngineError> {
+    let area = match area {
+        AreaChoice::Stereo => Want::Stereo,
+        AreaChoice::Multichannel => Want::Multichannel,
+        AreaChoice::Both => return Err(EngineError::failed("a track is in one area")),
+    };
+    Ok(Box::new(DiscTrack(
+        TrackReader::open(image, area, track).map_err(EngineError::failed)?,
+    )))
+}
+
+/// The system's default output.
+pub fn default_device() -> Result<cpal::Device, EngineError> {
+    let device = cpal::default_host().default_output_device();
+    device.ok_or_else(|| EngineError::failed("there is no audio output device"))
+}
+
+/// Plays a track of a disc to its end, or until `stop`; `tell` hears when it has started.
+pub fn play_track(
+    device: &impl DeviceTrait,
+    image: Image,
+    area: AreaChoice,
+    track: u32,
+    stop: &CancelToken,
+    tell: &dyn Fn(PlayState),
+) -> Result<(), EngineError> {
+    let listener = Listener::start_on(device, open_track(&image, area, track)?, &ListenOptions::default())?;
+    tell(PlayState::Playing);
+    while !stop.is_cancelled() {
+        match listener.state() {
+            ListenState::Playing | ListenState::Paused => std::thread::sleep(Duration::from_millis(50)),
+            ListenState::Ended => break,
+            ListenState::Failed(e) => return Err(EngineError::Failed(e)),
+        }
+    }
+    Ok(())
+}
+
 /// One track being played. Dropping it stops the sound and ends its thread.
 pub struct Listener<S = cpal::Stream> {
     shared: Arc<Shared>,
@@ -83,10 +147,7 @@ impl Listener {
     /// Plays a DSF or DFF file on the system's default output.
     pub fn start(path: &Path, opts: &ListenOptions) -> Result<Listener, EngineError> {
         let source = open(path)?;
-        let device = cpal::default_host()
-            .default_output_device()
-            .ok_or_else(|| EngineError::failed("there is no audio output device"))?;
-        Listener::start_on(&device, source, opts)
+        Listener::start_on(&default_device()?, source, opts)
     }
 }
 
@@ -145,7 +206,12 @@ impl<S: StreamTrait> Listener<S> {
             let shared = shared.clone();
             std::thread::Builder::new()
                 .name("listen".into())
-                .spawn(move || feed(source, &pcm, &shared))
+                .spawn(move || {
+                    // without this a reader that panics on a damaged disc leaves silence that never ends
+                    if catch_unwind(AssertUnwindSafe(|| feed(source, &pcm, &shared))).is_err() {
+                        shared.fail("unexpected error while reading the track".into());
+                    }
+                })
                 .map_err(EngineError::failed)?
         };
         let listener = Listener {

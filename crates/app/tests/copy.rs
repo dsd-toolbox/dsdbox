@@ -3,7 +3,7 @@
 use dsdbox_app::copy::{update, view, Effect, Intent, Reply, RequestId, Source, SourceKind, State, ViewModel};
 use dsdbox_core::{
     AreaChoice, AreaInfo, DiscInfo, DsdContainer, Existing, ExistingCheck, Job, JobKind, JobResult, JobSpec, JobState, LookupInfo,
-    LookupStatus, Outcome, Summary, TrackInfo,
+    LookupStatus, Outcome, PlayNews, PlayState, Summary, TrackInfo,
 };
 use std::path::PathBuf;
 
@@ -13,6 +13,10 @@ struct App(Option<State>);
 impl App {
     fn new() -> Self {
         App(Some(State::new("/music".into())))
+    }
+    /// In a build that has sound.
+    fn listening() -> Self {
+        App(Some(State::new("/music".into()).with_listening(true)))
     }
     fn send(&mut self, i: Intent) -> Vec<Effect> {
         let (state, effects) = update(self.0.take().unwrap(), i);
@@ -658,4 +662,159 @@ fn the_crate_does_no_io() {
             }
         }
     }
+}
+
+fn play(area: AreaChoice, track: u32) -> Intent {
+    Intent::Play { area, track }
+}
+fn heard(request: RequestId, state: PlayState) -> Reply {
+    Reply::Play(PlayNews { request, state })
+}
+/// The one effect is a track that starts: its request.
+fn plays(effects: Vec<Effect>, on: Source, from: AreaChoice, number: u32) -> RequestId {
+    match one(effects) {
+        Effect::Play {
+            request,
+            source,
+            area,
+            track,
+        } => {
+            assert_eq!((source, area, track), (on, from, number));
+            request
+        }
+        e => panic!("{e:?}"),
+    }
+}
+fn stops(effects: &[Effect]) -> bool {
+    matches!(effects.first(), Some(Effect::StopPlaying))
+}
+/// The button of each track: what is on it and the words beside the track; `None` where there is none.
+fn buttons(a: &App) -> Vec<Option<(&'static str, &'static str)>> {
+    let shown = a.view().disc.unwrap().shown;
+    let tracks = shown.into_iter().flat_map(|a| a.tracks);
+    tracks.map(|t| t.play.map(|p| (p.button, p.status))).collect()
+}
+const IDLE: Option<(&str, &str)> = Some(("Play", ""));
+
+#[test]
+fn a_track_is_played_stopped_and_replaced() {
+    use AreaChoice::Stereo;
+    let iso = || Source::Iso("/discs/a.iso".into());
+    let mut a = App::listening();
+    a.load(hybrid());
+    assert_eq!(buttons(&a), [IDLE, IDLE]);
+    let first = plays(a.send(play(Stereo, 1)), iso(), Stereo, 1);
+    assert_eq!(buttons(&a), [Some(("Stop", "Starting…")), IDLE]);
+    assert!(a.reply(heard(first, PlayState::Playing)).is_empty());
+    assert_eq!(buttons(&a), [Some(("Stop", "Playing")), IDLE]);
+    let labels: Vec<_> = a.view().disc.unwrap().shown[0]
+        .tracks
+        .iter()
+        .map(|t| t.play.clone().unwrap().label)
+        .collect();
+    assert_eq!(labels, ["Stop track 1: Opening", "Play track 2: Track 2"]);
+
+    let second = plays(a.send(play(Stereo, 2)), iso(), Stereo, 2);
+    assert!(a.reply(heard(first, PlayState::Ended)).is_empty());
+    assert_eq!(buttons(&a), [IDLE, Some(("Stop", "Starting…"))], "old news changes nothing");
+    a.reply(heard(second, PlayState::Playing));
+    let effects = a.send(Intent::Stop);
+    assert!(stops(&effects) && effects.len() == 1);
+    assert_eq!(buttons(&a), [IDLE, IDLE]);
+    assert!(a.send(Intent::Stop).is_empty());
+}
+
+#[test]
+fn a_track_that_ends_or_fails_gives_its_button_back() {
+    let mut a = App::listening();
+    a.load(hybrid());
+    for (state, says) in [
+        (PlayState::Ended, None),
+        (PlayState::Failed("no device".into()), Some("Could not play the track: no device")),
+    ] {
+        a.send(play(AreaChoice::Stereo, 1));
+        // the newest request is the track's
+        let request = (1..20).find(|n| {
+            a.reply(heard(*n, PlayState::Playing));
+            buttons(&a)[0] == Some(("Stop", "Playing"))
+        });
+        let effects = a.reply(heard(request.unwrap(), state));
+        assert_eq!(buttons(&a), [IDLE, IDLE]);
+        assert_eq!(says.map(str::to_string), (!effects.is_empty()).then(|| notice(effects)));
+    }
+}
+
+#[test]
+fn without_sound_no_track_can_be_played() {
+    let mut a = App::new();
+    a.load(hybrid());
+    assert_eq!(buttons(&a), [None, None]);
+    assert!(a.send(play(AreaChoice::Stereo, 1)).is_empty());
+    assert!(a.send(Intent::Stop).is_empty());
+}
+
+#[test]
+fn only_a_mono_or_stereo_track_on_the_page_can_be_played() {
+    use AreaChoice::*;
+    let mut a = App::listening();
+    assert!(a.send(play(Stereo, 1)).is_empty(), "no disc");
+    a.load(hybrid());
+    a.send(Intent::SetArea(Both));
+    assert_eq!(buttons(&a), [None, None, IDLE, IDLE]);
+    for (area, track) in [(Multichannel, 1), (Both, 1), (Stereo, 0), (Stereo, 3)] {
+        assert!(a.send(play(area, track)).is_empty(), "{area:?} {track}");
+    }
+}
+
+#[test]
+fn the_sound_ends_when_its_track_leaves_the_page() {
+    for leave in [
+        Intent::SetArea(AreaChoice::Multichannel),
+        Intent::ChooseSource(SourceKind::Ps3),
+        Intent::LoadIso("/discs/b.iso".into()),
+        connect("ps3", "2002"),
+    ] {
+        let mut a = App::listening();
+        a.load(hybrid());
+        a.send(play(AreaChoice::Stereo, 1));
+        assert!(stops(&a.send(leave.clone())), "{leave:?}");
+        assert!(a.send(Intent::Stop).is_empty(), "{leave:?}: it knows");
+    }
+    // what leaves the track on the page leaves the sound alone
+    let mut a = App::listening();
+    a.load(hybrid());
+    a.send(play(AreaChoice::Stereo, 1));
+    for stay in [
+        Intent::SetArea(AreaChoice::Both),
+        Intent::SetFormat(DsdContainer::Dff),
+        Intent::Copy,
+    ] {
+        assert!(!a.send(stay).iter().any(|e| matches!(e, Effect::StopPlaying)));
+    }
+    assert_eq!(buttons(&a)[2], Some(("Stop", "Starting…")));
+}
+
+#[test]
+fn a_ps3_plays_or_copies_but_not_both() {
+    let ps3 = || Source::Ps3 {
+        host: "ps3".into(),
+        port: 2002,
+    };
+    let mut a = App::listening();
+    let (request, _) = probe(a.send(connect("ps3", "2002")));
+    a.reply(Reply::Probed {
+        request,
+        result: Ok(hybrid()),
+    });
+    plays(a.send(play(AreaChoice::Stereo, 2)), ps3(), AreaChoice::Stereo, 2);
+    let effects = a.send(Intent::Copy);
+    assert!(stops(&effects), "before the copy asks the PS3 anything");
+    assert!(matches!(effects[1..], [Effect::CheckExisting { .. }]));
+    let track = a.view().disc.unwrap().shown[0].tracks[0].play.clone().unwrap();
+    assert!(!track.enabled && !track.playing);
+    assert!(a.send(play(AreaChoice::Stereo, 1)).is_empty());
+    a.send(Intent::CancelCopy);
+    plays(a.send(play(AreaChoice::Stereo, 1)), ps3(), AreaChoice::Stereo, 1);
+    a.send(Intent::SetLookup(false));
+    assert!(stops(&a.send(Intent::SetLookup(true))), "the lookup reads the disc");
 }

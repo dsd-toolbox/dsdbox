@@ -15,13 +15,15 @@ const TERMINAL_SCREEN: &str = include_str!("../../../apps/tui/src/model.rs");
 type Wanted = (&'static str, &'static [&'static str]);
 
 /// What has to be in the handler of each effect. A new effect gets a line here.
-const ENGINE: [Wanted; 6] = [
+const ENGINE: [Wanted; 8] = [
     ("Probe", &[".probe_iso(", ".probe_ps3("]),
     ("Lookup", &[".lookup_iso(", ".lookup_ps3("]),
     ("CancelLookup", &[".lookup_cancel("]),
     ("CheckExisting", &[".check_existing("]),
     ("Submit", &[".submit("]),
     ("Cancel", &[".cancel("]),
+    ("Play", &[".play_iso(", ".play_ps3("]),
+    ("StopPlaying", &[".stop_playing("]),
 ];
 const DESKTOP_NOTICE: Wanted = ("Notice", &[".emit(\"notice\""]);
 const TERMINAL_NOTICE: Wanted = ("Notice", &["self.notice = Some("]);
