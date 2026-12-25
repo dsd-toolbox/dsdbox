@@ -105,3 +105,25 @@ test('the button mounts, then unmounts, and the log is drawn in place', async ()
   p.on.library(library({ status: 'sacdfs is not installed.' }));
   assert.equal(p.$('#libmount'), null);
 });
+
+test('the option to mount at login shows what is set, not what was clicked', async () => {
+  const p = await start();
+  p.go('Library');
+  const login = (more = {}) => ({ label: 'Mount at login', on: false, can_change: true, note: '', error: '', ...more });
+  const show = more => p.on.library({ ...form(), login: login(more) });
+  show();
+  const box = p.$('#loginbox');
+  box.checked = true;
+  box.onchange({ target: box });
+  assert.deepEqual(p.of('libraryDispatch').at(-1), { type: 'at_login', data: true });
+  assert.equal(box.checked, false, 'not set yet');
+  show({ can_change: false });
+  assert.ok(box.disabled);
+  show({ on: true, note: 'In /tracks.' });
+  assert.equal(p.$('#loginbox'), box, 'not replaced');
+  assert.deepEqual([box.checked, box.disabled, p.$('#loginnote').textContent], [true, false, 'In /tracks.']);
+  show({ on: true, error: 'permission denied' });
+  assert.equal(p.$('#loginerror').textContent, 'permission denied');
+  p.on.library(library());
+  assert.equal(p.$('#liblogin'), null);
+});

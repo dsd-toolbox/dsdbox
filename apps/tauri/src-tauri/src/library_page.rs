@@ -50,6 +50,19 @@ impl LibraryPage {
                 library.send(&handle, Intent::Reply(Reply::Mount(status)));
             }),
             Effect::Unmount => self.mount.stop(),
+            Effect::ReadLogin => {
+                std::thread::spawn(move || {
+                    let app = handle.state::<App>();
+                    app.library.send(&handle, Intent::Reply(Reply::Login(app.core.login_mount())));
+                });
+            }
+            Effect::SetLogin(spec) => {
+                std::thread::spawn(move || {
+                    let app = handle.state::<App>();
+                    let answer = app.core.set_login_mount(spec.as_ref());
+                    app.library.send(&handle, Intent::Reply(Reply::Login(answer)));
+                });
+            }
         }
     }
 

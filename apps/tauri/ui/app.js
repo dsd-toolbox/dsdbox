@@ -562,15 +562,23 @@ function drawMount(m) {
   log.textContent = text;
   if (atEnd) log.scrollTop = log.scrollHeight;  // not while the user reads further up
 }
+function drawLogin(l) {
+  const box = $('#loginbox');
+  box.checked = l.on;
+  box.disabled = !l.can_change;
+  $('#loginnote').textContent = l.note;
+  $('#loginerror').textContent = l.error;
+}
 // A field that was changed is redrawn in place: the click that ended the typing would otherwise miss its button.
 function showLibrary(v) {
-  const frame = x => JSON.stringify({ ...x, mount: !!x.mount, fields: x.fields.map(f => [f.id, f.kind, f.choices.map(c => c.value)]) });
+  const frame = x => JSON.stringify({ ...x, mount: !!x.mount, login: !!x.login, fields: x.fields.map(f => [f.id, f.kind, f.choices.map(c => c.value)]) });
   const same = st.library && frame(st.library) === frame(v);
   st.library = v;
   if (st.page !== 'Library') return;
   if (!same) { render(); return; }
   v.fields.forEach(drawLibField);
   if (v.mount) drawMount(v.mount);
+  if (v.login) drawLogin(v.login);
 }
 
 const pages = {
@@ -586,11 +594,18 @@ const pages = {
     ${v.fields.length ? `<div class="card form" id="libform">${v.fields.map(libField).join('')}</div>` : ''}
     ${v.mount ? `<div class="card" id="libmount"><div class="row"><div class="grow"><h2 id="mountstatus" role="status" style="margin:0;font-size:16px"></h2><p id="mountnote" style="margin:4px 0 0;overflow-wrap:anywhere"></p></div>
       <button class="btn primary" id="mountbtn"></button></div>
-      <div id="mountlogbox"><h3 id="mountlogname" class="muted">Log of sacdfs</h3><pre class="log" id="mountlog" tabindex="0" role="region" aria-labelledby="mountlogname"></pre></div></div>` : ''}`, () => {
+      <div id="mountlogbox"><h3 id="mountlogname" class="muted">Log of sacdfs</h3><pre class="log" id="mountlog" tabindex="0" role="region" aria-labelledby="mountlogname"></pre></div></div>` : ''}
+    ${v.login ? `<div class="card" id="liblogin"><label class="row"><input type="checkbox" id="loginbox" aria-describedby="loginnote loginerror"> ${esc(v.login.label)}</label>
+      <p class="muted" id="loginnote" style="margin:4px 0 0;overflow-wrap:anywhere"></p><p class="bad" id="loginerror" role="alert" style="margin:4px 0 0"></p></div>` : ''}`, () => {
       v.fields.forEach(wireLibField);
       if (v.mount) {
         $('#mountbtn').onclick = () => shell.libraryDispatch({ type: st.library.mount.running ? 'unmount' : 'mount' }).catch(e => toast(String(e)));
         drawMount(v.mount);
+      }
+      if (v.login) {
+        // the box shows what is set, so it goes back until the model says otherwise
+        $('#loginbox').onchange = e => { const on = e.target.checked; drawLogin(st.library.login); shell.libraryDispatch({ type: 'at_login', data: on }).catch(err => toast(String(err))); };
+        drawLogin(v.login);
       }
       $('#libcheck').onclick = () => shell.libraryDispatch({ type: 'check_again' }).catch(e => toast(String(e)));
       document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {

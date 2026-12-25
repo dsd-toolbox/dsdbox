@@ -1,7 +1,7 @@
 //! Drives the Library page the way a front end does. The programs it finds are made up: shell scripts in a folder that
 //! is the whole computer.
 
-use dsdbox_app::library::{arguments, update, view, Effect, Field, Intent, MountView, Reply, State, ViewModel};
+use dsdbox_app::library::{arguments, update, view, Effect, Field, Intent, LoginView, MountView, Reply, State, ViewModel};
 use dsdbox_core::{sacdfs, MountNeeds, MountPhase, MountSpec, MountStatus, SacdfsOption, SacdfsSearch, SacdfsState};
 
 struct App(State);
@@ -20,7 +20,7 @@ impl App {
 /// The page after it was opened and this was found.
 fn page(found: Result<SacdfsSearch, String>) -> ViewModel {
     let mut app = App(State::default());
-    assert_eq!(app.send(Intent::Open), [Effect::FindSacdfs]);
+    assert_eq!(app.send(Intent::Open), [Effect::FindSacdfs, Effect::ReadLogin]);
     assert_eq!(app.send(Intent::Reply(Reply::Found(found))), []);
     app.view()
 }
@@ -277,15 +277,16 @@ fn the_fields_become_the_options_of_sacdfs() {
 #[test]
 fn it_looks_once_by_itself_and_again_when_asked() {
     let mut app = App(State::default());
-    assert_eq!(app.send(Intent::Open), [Effect::FindSacdfs]);
+    assert_eq!(app.send(Intent::Open), [Effect::FindSacdfs, Effect::ReadLogin]);
     let v = app.view();
     assert_eq!((v.status.as_str(), v.can_check), ("Looking for sacdfs…", false));
     assert_eq!(app.send(Intent::Open), [], "a search is under way");
     assert_eq!(app.send(Intent::CheckAgain), [], "a search is under way");
     app.send(Intent::Reply(Reply::Found(Ok(search(SacdfsState::Missing)))));
+    app.send(Intent::Reply(Reply::Login(Ok(None))));
     assert!(app.view().can_check);
     assert_eq!(app.send(Intent::Open), [], "it has looked");
-    assert_eq!(app.send(Intent::CheckAgain), [Effect::FindSacdfs]);
+    assert_eq!(app.send(Intent::CheckAgain), [Effect::FindSacdfs, Effect::ReadLogin]);
     let v = app.view();
     assert_eq!((v.check_label, v.can_check), ("Checking…", false));
     assert_eq!(
@@ -420,6 +421,76 @@ fn mounting_needs_sacdfs_but_unmounting_does_not() {
     app.send(Intent::Reply(Reply::Mount(mount_status(MountPhase::Stopped))));
     assert_eq!(app.view().mount, None);
     assert_eq!(app.send(Intent::Mount), []);
+}
+
+impl App {
+    fn login(&self) -> LoginView {
+        self.view().login.expect("the option is there")
+    }
+    fn set_at_login(&mut self, answer: Result<Option<MountSpec>, String>) -> LoginView {
+        assert_eq!(self.send(Intent::Reply(Reply::Login(answer))), []);
+        self.login()
+    }
+}
+
+#[test]
+fn it_mounts_at_login_what_the_form_says_until_it_is_switched_off() {
+    let mut app = App::filled(printed());
+    assert!(!app.login().can_change);
+    assert_eq!(app.send(Intent::AtLogin(true)), [], "the system has not said yet what is set");
+    let l = app.set_at_login(Ok(None));
+    assert_eq!((l.on, l.can_change, l.note.as_str(), l.error.as_str()), (false, true, "", ""));
+
+    let spec = MountSpec {
+        program: "/usr/bin/sacdfs".into(),
+        arguments: app.arguments().unwrap(),
+    };
+    assert_eq!(app.send(Intent::AtLogin(true)), [Effect::SetLogin(Some(spec.clone()))]);
+    assert!(!app.login().on && !app.login().can_change, "not before the system has it");
+    assert_eq!(app.send(Intent::AtLogin(false)), [], "one change at a time");
+    let l = app.set_at_login(Ok(Some(spec.clone())));
+    assert!(l.on && l.can_change);
+    assert!(
+        PATHS.iter().all(|p| l.note.contains(p)) && !l.note.contains("off and on"),
+        "{}",
+        l.note
+    );
+    assert_eq!(app.mount().status, "Not mounted.", "from the next login on");
+    app.set("format", "dsf");
+    assert!(app.login().note.contains("off and on"), "{}", app.login().note);
+
+    // it can be switched off without sacdfs
+    app.send(Intent::Reply(Reply::Found(Ok(search(SacdfsState::Missing)))));
+    assert!(app.login().on);
+    assert_eq!(app.send(Intent::AtLogin(false)), [Effect::SetLogin(None)]);
+    app.send(Intent::Reply(Reply::Login(Ok(None))));
+    assert_eq!(app.view().login, None);
+    assert_eq!(app.send(Intent::AtLogin(true)), [], "nothing to start");
+}
+
+#[test]
+fn mounting_at_login_asks_for_the_folders_first() {
+    let mut app = App::with(printed());
+    app.set_at_login(Ok(None));
+    assert_eq!(app.send(Intent::AtLogin(true)), []);
+    assert!(app.login().can_change && !app.login().on);
+    assert_ne!(app.field("source").error, "");
+}
+
+#[test]
+fn a_change_at_login_that_failed_says_why_and_keeps_the_old_one() {
+    let mut app = App::filled(printed());
+    let rewritten = MountSpec {
+        program: String::new(),
+        arguments: vec![],
+    };
+    let l = app.set_at_login(Ok(Some(rewritten)));
+    assert!(l.on && l.note.contains("not as dsdbox has set it"), "{}", l.note);
+    assert_eq!(app.send(Intent::AtLogin(false)), [Effect::SetLogin(None)]);
+    let l = app.set_at_login(Err("permission denied".into()));
+    assert!(l.on && l.can_change && l.error.contains("permission denied"));
+    app.send(Intent::AtLogin(false));
+    assert_eq!(app.set_at_login(Ok(None)).error, "");
 }
 
 #[cfg(unix)]

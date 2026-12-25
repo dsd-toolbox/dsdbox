@@ -2,7 +2,7 @@
 
 [sacdfs](https://github.com/dsd-toolbox/sacdfs) shows a folder of SACD images (`.iso`) as folders of DSF and WAV tracks
 that any player can open. It is a separate free program; dsdbox does not contain it. The Library page of the desktop app
-finds the sacdfs you have installed, has a form for what it shows, and mounts and unmounts it.
+finds the sacdfs you have installed, has a form for what it shows, mounts and unmounts it, and can mount it at login.
 
 The page says one of these:
 
@@ -48,7 +48,28 @@ it by force and removes the mount. The log on the page has the last 200 lines th
 Quitting dsdbox unmounts too. If dsdbox itself is ended by force, sacdfs can go on without it. Unmount it by hand then:
 `fusermount3 -u FOLDER` on Linux, `umount FOLDER` on macOS; on Windows end `sacdfs-win.exe` in the Task Manager.
 
-What sacdfs needs from the system:
+## Mount at login
+
+Switch on **Mount at login** to have the system start sacdfs with the settings of the form each time you log in; dsdbox itself
+need not run. It changes nothing before the next login. The option keeps the settings it was switched on with: after you change
+the form, switch it off and on again.
+
+| System | What dsdbox writes |
+|---|---|
+| Linux | `~/.config/autostart/dsdbox-library.desktop` (XDG autostart; not used without a desktop session) |
+| macOS | `~/Library/LaunchAgents/io.github.dsd_toolbox.dsdbox.library.plist` |
+| Windows | `%APPDATA%\dsdbox\mount-at-login.json`, and the value `dsdbox Library` in the registry key `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`, which starts `dsdbox-gui.exe` for a moment to start sacdfs without a window |
+
+Switching the option off removes all of it, but a sacdfs that runs goes on until you log out or unmount it by hand (see above).
+
+- The sacdfs started at login runs apart from dsdbox: the page does not show or unmount it. While it runs, do not press
+  **Mount** for the same folder or drive.
+- The entry has the path of sacdfs, and on Windows that of dsdbox. After you move one of them, switch the option off and on again.
+- Switch it off before you remove dsdbox.
+- If the tracks are not there after a login, press **Mount**: the log on the page says why.
+- The system's own list of startup programs can also turn it off. On macOS and Windows the page then still shows it as on.
+
+## What sacdfs needs from the system
 
 | System | Needs | If it is missing |
 |---|---|---|

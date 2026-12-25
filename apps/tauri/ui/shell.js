@@ -24,7 +24,8 @@ function previewCore() {
       { id: 'pcm-gain', kind: 'text', label: 'WAV gain (dB)', hint: 'Preview.', value: '0', choices: [], disabled: false, error: '' },
       { id: 'upsample', kind: 'many', label: 'Also show the stereo tracks upsampled to', hint: '', value: '', choices: pick('', ['dsd128', 'DSD128'], ['dsd256', 'DSD256']), disabled: false, error: '' }],
     install: [{ text: 'Fedora (preview)', command: 'sudo dnf install sacdfs' }, { text: 'Guide (preview)', command: 'https://example.org/' }],
-    mount: { status: 'Not mounted.', note: 'Preview.', failed: false, button: 'Mount', can_press: true, running: false, log: [] } };
+    mount: { status: 'Not mounted.', note: 'Preview.', failed: false, button: 'Mount', can_press: true, running: false, log: [] },
+    login: { label: 'Mount at login', on: false, can_change: true, note: '', error: '' } };
   const does = {
     choose_source: s => ({ sources: sources(s), disc: null, can_copy: false, hint: s === 'iso' ? 'Choose an ISO to see the disc.' : 'Connect to the PS3 to list its disc.' }),
     load_iso: p => ({ sources: sources('iso'), iso_path: p, iso_name: base(p), hint: '', disc: disc('stereo'), can_copy: true, result: null }),

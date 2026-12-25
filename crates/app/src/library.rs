@@ -1,5 +1,6 @@
 //! The Library page: SACD images as folders of tracks, with the user's own sacdfs. It finds sacdfs, says whether it
-//! is new enough, shows how to install it, has the form for what sacdfs mounts and how, and mounts and unmounts it.
+//! is new enough, shows how to install it, has the form for what sacdfs mounts and how, mounts and unmounts it, and has
+//! the option that mounts it at login.
 
 use dsdbox_core::{InstallStep, MountNeeds, MountPhase, MountSpec, MountStatus, Page, SacdfsOption, SacdfsSearch, SacdfsState};
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,19 @@ pub struct State {
     set: BTreeMap<String, String>,
     /// How the last mount is, or how it ended; `None` before the first.
     mount: Option<MountStatus>,
+    login: Login,
+}
+
+/// What the system starts at login.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Login {
+    /// The system was asked at least once.
+    known: bool,
+    /// An answer is on its way.
+    busy: bool,
+    set: Option<MountSpec>,
+    /// Why the last question or change failed; else empty.
+    error: String,
 }
 
 impl State {
@@ -40,6 +54,8 @@ pub enum Intent {
     Mount,
     /// Unmount, or give up a mount that is still starting.
     Unmount,
+    /// Mount what the form says at each login, or nothing any more.
+    AtLogin(bool),
     /// Not from the user: the answer to an effect.
     Reply(Reply),
 }
@@ -51,6 +67,8 @@ pub enum Reply {
     Found(Result<SacdfsSearch, String>),
     /// News of `Effect::Mount`.
     Mount(MountStatus),
+    /// The answer to `Effect::ReadLogin` and `Effect::SetLogin`: what is mounted at login now.
+    Login(Result<Option<MountSpec>, String>),
 }
 
 /// What the front end has to do now.
@@ -63,14 +81,18 @@ pub enum Effect {
     Mount(MountSpec),
     /// `Mount::stop`; the answer comes through the mount.
     Unmount,
+    /// `Core::login_mount`; answer with `Reply::Login`.
+    ReadLogin,
+    /// `Core::set_login_mount`; answer with `Reply::Login`.
+    SetLogin(Option<MountSpec>),
 }
 
 /// Applies one intent.
 pub fn update(mut state: State, intent: Intent) -> (State, Vec<Effect>) {
     let effect = match intent {
-        Intent::Open if state.found.is_none() => look(&mut state),
+        Intent::Open if state.found.is_none() => return look(state),
         Intent::Open => None,
-        Intent::CheckAgain => look(&mut state),
+        Intent::CheckAgain => return look(state),
         Intent::Reply(Reply::Found(found)) => {
             state.looking = false;
             state.found = Some(found);
@@ -101,17 +123,45 @@ pub fn update(mut state: State, intent: Intent) -> (State, Vec<Effect>) {
             state.mount = Some(status);
             None
         }
+        Intent::AtLogin(_) if !state.login.known || state.login.busy => None,
+        Intent::AtLogin(on) => {
+            let spec = if on { spec(&mut state) } else { None };
+            state.login.busy = spec.is_some() || !on;
+            state.login.busy.then_some(Effect::SetLogin(spec))
+        }
+        Intent::Reply(Reply::Login(answer)) => {
+            state.login.busy = false;
+            state.login.known = true;
+            state.login.error.clear();
+            match answer {
+                Ok(set) => state.login.set = set,
+                Err(e) => state.login.error = e,
+            }
+            None
+        }
     };
     (state, effect.into_iter().collect())
 }
 
-fn look(s: &mut State) -> Option<Effect> {
-    let start = !s.looking;
-    s.looking = true;
-    start.then_some(Effect::FindSacdfs)
+fn look(mut s: State) -> (State, Vec<Effect>) {
+    let mut effects = vec![];
+    if !std::mem::replace(&mut s.looking, true) {
+        effects.push(Effect::FindSacdfs);
+    }
+    if !std::mem::replace(&mut s.login.busy, true) {
+        effects.push(Effect::ReadLogin);
+    }
+    (s, effects)
 }
 
 fn mount(s: &mut State) -> Option<Effect> {
+    let spec = spec(s)?;
+    s.mount = Some(MountStatus::starting());
+    Some(Effect::Mount(spec))
+}
+
+/// What to start for what the form says; `None` without a usable sacdfs, or while a field is wrong or missing.
+fn spec(s: &mut State) -> Option<MountSpec> {
     let program = match &s.found {
         Some(Ok(f)) if f.state == SacdfsState::Ready => f.path.clone(),
         _ => return None,
@@ -123,8 +173,7 @@ fn mount(s: &mut State) -> Option<Effect> {
         }
         return None;
     };
-    s.mount = Some(MountStatus::starting());
-    Some(Effect::Mount(MountSpec { program, arguments }))
+    Some(MountSpec { program, arguments })
 }
 
 /// The page as every front end shows it.
@@ -150,6 +199,20 @@ pub struct ViewModel {
     pub fields: Vec<Field>,
     /// Mounting; `None` while there is no sacdfs to do it with.
     pub mount: Option<MountView>,
+    /// The option to mount at login; `None` while there is no sacdfs for it and none is set.
+    pub login: Option<LoginView>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct LoginView {
+    pub label: &'static str,
+    /// `Intent::AtLogin` changes it.
+    pub on: bool,
+    pub can_change: bool,
+    /// What happens at login; empty while it is off.
+    pub note: String,
+    /// Why it could not be read or changed; empty otherwise.
+    pub error: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
@@ -437,6 +500,7 @@ pub fn view(s: &State) -> ViewModel {
         install_note: "",
         fields: fields(s),
         mount: None,
+        login: None,
     };
     let errors: Vec<_> = v.fields.iter().map(|f| problem(f, &v.fields, cfg!(windows))).collect();
     for (f, error) in v.fields.iter_mut().zip(errors) {
@@ -448,6 +512,9 @@ pub fn view(s: &State) -> ViewModel {
     let ready = matches!(&s.found, Some(Ok(f)) if f.state == SacdfsState::Ready);
     if ready || s.mounting() {
         v.mount = Some(mount_view(s));
+    }
+    if ready || s.login.set.is_some() {
+        v.login = Some(login_view(s));
     }
     let f = match &s.found {
         None => return v,
@@ -535,6 +602,32 @@ fn mount_view(s: &State) -> MountView {
         can_press: phase != Some(MountPhase::Stopping),
         running: s.mounting(),
         log: s.mount.as_ref().map_or_else(Vec::new, |m| m.log.clone()),
+    }
+}
+
+fn login_view(s: &State) -> LoginView {
+    let note = s.login.set.as_ref().map_or_else(String::new, |set| {
+        let what = match set.arguments.as_slice() {
+            [.., source, mountpoint] => format!("At each login sacdfs shows the discs of {source} in {mountpoint}."),
+            _ => "sacdfs starts at each login, but not as dsdbox has set it.".into(),
+        };
+        let changed = arguments(s).is_some_and(|a| a != set.arguments);
+        let old = if changed {
+            " The form says something else now: switch this off and on again to use it."
+        } else {
+            ""
+        };
+        format!("{what} It runs apart from dsdbox: this page does not show or unmount it.{old}")
+    });
+    LoginView {
+        label: "Mount at login",
+        on: s.login.set.is_some(),
+        can_change: s.login.known && !s.login.busy,
+        note,
+        error: match s.login.error.as_str() {
+            "" => String::new(),
+            e => format!("What happens at login could not be read or changed: {e}"),
+        },
     }
 }
 
